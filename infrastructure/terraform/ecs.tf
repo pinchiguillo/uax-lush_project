@@ -1,0 +1,197 @@
+# Servicio ECS Fargate para la API. Tareas en ARM64 (Graviton, más barato), sin
+# IP pública, con el sistema de ficheros de la raíz de solo lectura y escalado
+# por CPU. Las tareas solo reciben tráfico del ALB.
+
+resource "aws_security_group" "backend" {
+  name        = "${local.name}-backend"
+  description = "Tareas de la API: solo desde el ALB"
+  vpc_id      = module.vpc.vpc_id
+}
+
+resource "aws_vpc_security_group_ingress_rule" "backend_from_alb" {
+  security_group_id            = aws_security_group.backend.id
+  referenced_security_group_id = aws_security_group.alb.id
+  from_port                    = 8000
+  to_port                      = 8000
+  ip_protocol                  = "tcp"
+}
+
+resource "aws_vpc_security_group_egress_rule" "backend_all" {
+  security_group_id = aws_security_group.backend.id
+  cidr_ipv4         = "0.0.0.0/0"
+  ip_protocol       = "-1"
+}
+
+resource "aws_cloudwatch_log_group" "backend" {
+  name              = "/ecs/${local.name}-backend"
+  retention_in_days = 30
+}
+
+resource "aws_ecs_cluster" "main" {
+  name = local.name
+}
+
+data "aws_iam_policy_document" "ecs_tasks_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "task_execution" {
+  name               = "${local.name}-backend-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "task_execution_base" {
+  role       = aws_iam_role.task_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+# Solo puede leer los dos secretos que inyecta en el contenedor.
+data "aws_iam_policy_document" "task_execution_secrets" {
+  statement {
+    actions = ["secretsmanager:GetSecretValue"]
+    resources = [
+      aws_secretsmanager_secret.django_secret_key.arn,
+      aws_db_instance.postgres.master_user_secret[0].secret_arn,
+    ]
+  }
+}
+
+resource "aws_iam_role_policy" "task_execution_secrets" {
+  name   = "read-backend-secrets"
+  role   = aws_iam_role.task_execution.id
+  policy = data.aws_iam_policy_document.task_execution_secrets.json
+}
+
+resource "aws_ecs_task_definition" "backend" {
+  family                   = "${local.name}-backend"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = var.task_cpu
+  memory                   = var.task_memory
+  execution_role_arn       = aws_iam_role.task_execution.arn
+
+  runtime_platform {
+    cpu_architecture        = var.cpu_architecture
+    operating_system_family = "LINUX"
+  }
+
+  # gunicorn escribe en /tmp (heartbeat de los workers); el resto, de solo lectura.
+  volume {
+    name = "tmp"
+  }
+
+  container_definitions = jsonencode([{
+    name      = "backend"
+    image     = "${var.image_registry}/lush-backend:${var.image_tag}"
+    essential = true
+
+    portMappings = [{ containerPort = 8000, protocol = "tcp" }]
+
+    readonlyRootFilesystem = true
+    mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
+
+    environment = [
+      { name = "DJANGO_DEBUG", value = "0" },
+      # 127.0.0.1 hace falta para el healthcheck de la imagen.
+      { name = "DJANGO_ALLOWED_HOSTS", value = join(",", concat(["127.0.0.1", aws_lb.main.dns_name], var.allowed_hosts)) },
+      { name = "POSTGRES_HOST", value = aws_db_instance.postgres.address },
+      { name = "POSTGRES_PORT", value = tostring(aws_db_instance.postgres.port) },
+      { name = "POSTGRES_DB", value = var.db_name },
+      { name = "POSTGRES_USER", value = var.db_username },
+    ]
+
+    secrets = [
+      { name = "DJANGO_SECRET_KEY", valueFrom = aws_secretsmanager_secret.django_secret_key.arn },
+      # Campo "password" del JSON que guarda RDS.
+      { name = "POSTGRES_PASSWORD", valueFrom = "${aws_db_instance.postgres.master_user_secret[0].secret_arn}:password::" },
+    ]
+
+    logConfiguration = {
+      logDriver = "awslogs"
+      options = {
+        awslogs-group         = aws_cloudwatch_log_group.backend.name
+        awslogs-region        = var.region
+        awslogs-stream-prefix = "backend"
+      }
+    }
+  }])
+}
+
+resource "aws_ecs_service" "backend" {
+  name            = "backend"
+  cluster         = aws_ecs_cluster.main.id
+  task_definition = aws_ecs_task_definition.backend.arn
+  desired_count   = var.desired_count
+  launch_type     = "FARGATE"
+
+  deployment_minimum_healthy_percent = 100
+  deployment_maximum_percent         = 200
+  deployment_circuit_breaker {
+    enable   = true
+    rollback = true
+  }
+
+  network_configuration {
+    subnets          = module.vpc.private_subnets
+    security_groups  = [aws_security_group.backend.id]
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.backend.arn
+    container_name   = "backend"
+    container_port   = 8000
+  }
+
+  health_check_grace_period_seconds = 60
+
+  # Espera a que el servicio se estabilice: si las tareas no arrancan, el apply falla
+  # (y el circuit breaker vuelve a la revisión anterior) en vez de dar éxito a ciegas.
+  wait_for_steady_state = true
+
+  # El número de tareas lo manda el autoescalado, no Terraform.
+  lifecycle {
+    ignore_changes = [desired_count]
+  }
+
+  # Sin estas dependencias, el servicio puede crearse antes de que exista el listener
+  # HTTPS (con certificado) o de que el rol pueda leer los secretos.
+  depends_on = [
+    aws_lb_listener.http,
+    aws_lb_listener.https,
+    aws_iam_role_policy_attachment.task_execution_base,
+    aws_iam_role_policy.task_execution_secrets,
+  ]
+}
+
+resource "aws_appautoscaling_target" "backend" {
+  service_namespace  = "ecs"
+  scalable_dimension = "ecs:service:DesiredCount"
+  resource_id        = "service/${aws_ecs_cluster.main.name}/${aws_ecs_service.backend.name}"
+  min_capacity       = var.min_capacity
+  max_capacity       = var.max_capacity
+}
+
+resource "aws_appautoscaling_policy" "backend_cpu" {
+  name               = "${local.name}-backend-cpu"
+  policy_type        = "TargetTrackingScaling"
+  service_namespace  = aws_appautoscaling_target.backend.service_namespace
+  scalable_dimension = aws_appautoscaling_target.backend.scalable_dimension
+  resource_id        = aws_appautoscaling_target.backend.resource_id
+
+  target_tracking_scaling_policy_configuration {
+    target_value       = 60
+    scale_in_cooldown  = 300
+    scale_out_cooldown = 60
+
+    predefined_metric_specification {
+      predefined_metric_type = "ECSServiceAverageCPUUtilization"
+    }
+  }
+}
