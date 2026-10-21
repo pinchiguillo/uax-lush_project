@@ -1,0 +1,46 @@
+import json
+import os
+import urllib.request
+from unittest import skipUnless
+
+from django.test import SimpleTestCase, TestCase, override_settings
+
+SMOKE_URL = os.environ.get('SMOKE_URL')
+
+
+class HealthTests(TestCase):
+    def test_health_ok(self):
+        response = self.client.get('/health')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'status': 'ok'})
+
+    def test_health_only_get(self):
+        response = self.client.post('/health')
+        self.assertEqual(response.status_code, 405)
+
+
+class VersionTests(TestCase):
+    @override_settings(APP_VERSION='9.9.9')
+    def test_version_reads_settings(self):
+        response = self.client.get('/version')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'version': '9.9.9'})
+
+
+@skipUnless(SMOKE_URL, 'SMOKE_URL no definido: smoke test omitido')
+class SmokeTests(SimpleTestCase):
+    """Contra el servidor levantado, no contra el test client."""
+
+    def get(self, path):
+        with urllib.request.urlopen(f'{SMOKE_URL}{path}', timeout=5) as response:
+            return response.status, json.loads(response.read())
+
+    def test_health_en_vivo(self):
+        status, body = self.get('/health')
+        self.assertEqual(status, 200)
+        self.assertEqual(body, {'status': 'ok'})
+
+    def test_version_en_vivo(self):
+        status, body = self.get('/version')
+        self.assertEqual(status, 200)
+        self.assertIn('version', body)

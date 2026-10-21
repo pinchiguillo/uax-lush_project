@@ -1,0 +1,121 @@
+variable "region" {
+  description = "Región de AWS."
+  type        = string
+  default     = "eu-west-1"
+}
+
+variable "project" {
+  description = "Nombre del proyecto, prefijo de los recursos."
+  type        = string
+  default     = "lush"
+}
+
+variable "environment" {
+  description = "Entorno."
+  type        = string
+  default     = "prod"
+}
+
+variable "image_registry" {
+  description = "Registro de donde ECS saca la imagen del backend (PUBLISH_REGISTRY). Lo pasa make deploy."
+  type        = string
+}
+
+variable "image_tag" {
+  description = "Tag de la imagen del backend (RELEASE). Lo pasa make deploy."
+  type        = string
+}
+
+variable "cpu_architecture" {
+  description = "Arquitectura de las tareas Fargate. X86_64 coincide con PLATFORM=linux/amd64; ARM64 es más barato y exige construir con PLATFORM=linux/arm64."
+  type        = string
+  default     = "X86_64"
+
+  validation {
+    condition     = contains(["X86_64", "ARM64"], var.cpu_architecture)
+    error_message = "cpu_architecture tiene que ser X86_64 o ARM64."
+  }
+}
+
+variable "vpc_cidr" {
+  description = "CIDR de la VPC."
+  type        = string
+  default     = "10.40.0.0/16"
+}
+
+variable "allowed_hosts" {
+  description = "Hosts extra que acepta Django (dominio público). El DNS del ALB se añade solo."
+  type        = list(string)
+  default     = []
+}
+
+variable "certificate_arn" {
+  description = "ARN de un certificado ACM. Si se pone, el ALB sirve HTTPS y redirige HTTP."
+  type        = string
+  default     = null
+}
+
+# --- Base de datos ---
+
+variable "db_name" {
+  type    = string
+  default = "backoffice"
+}
+
+variable "db_username" {
+  type    = string
+  default = "backoffice"
+}
+
+variable "db_instance_class" {
+  description = "Clase de RDS. t4g es Graviton, más barato que t3 con el mismo rendimiento."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "db_allocated_storage" {
+  type    = number
+  default = 20
+}
+
+variable "db_max_allocated_storage" {
+  description = "Tope del autoescalado de almacenamiento de RDS (GiB)."
+  type        = number
+  default     = 100
+}
+
+variable "db_multi_az" {
+  description = "Réplica síncrona en otra zona. Doble coste de la instancia; en prod, activado."
+  type        = bool
+  default     = true
+}
+
+# --- Servicio ECS ---
+
+variable "task_cpu" {
+  description = "CPU de la tarea Fargate (unidades: 256 = 0.25 vCPU)."
+  type        = number
+  default     = 256
+}
+
+variable "task_memory" {
+  description = "Memoria de la tarea Fargate (MiB)."
+  type        = number
+  default     = 512
+}
+
+variable "desired_count" {
+  description = "Tareas al crear el servicio. Luego manda el autoescalado."
+  type        = number
+  default     = 2
+}
+
+variable "min_capacity" {
+  type    = number
+  default = 2
+}
+
+variable "max_capacity" {
+  type    = number
+  default = 6
+}

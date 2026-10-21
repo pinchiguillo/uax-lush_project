@@ -1,0 +1,21 @@
+# Entorno local y secretos (las plantillas son example.env)
+.env
+
+# Generados por make y por las herramientas
+.logs/
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+db.sqlite3
+
+# Terraform: el estado va a S3; los tfvars pueden llevar valores reales
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+
+.playwright-mcp/
+.DS_Store
