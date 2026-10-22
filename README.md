@@ -3,8 +3,9 @@
 Monorepo con dos frontends Vite + React + TypeScript, una API Django con Django REST
 framework y la infraestructura para desplegarlos en AWS.
 
-Todo corre en contenedores o en procesos que orquesta el `Makefile`. El host solo
-necesita `make`, Docker y, para desplegar, la CLI de AWS y Terraform.
+Todo corre en contenedores o en procesos que orquesta el `Makefile`. El host necesita
+`make`, Docker, `curl` y Node 24 (las apps Vite corren en el host con `make up`); para
+desplegar, además, la CLI de AWS y Terraform.
 
 ## Servicios
 
@@ -70,8 +71,10 @@ fallen. Si ya estaba levantado, solo ejecuta los tests. Los contenedores usan
   y crea los repositorios `lush-<servicio>` con tags inmutables y escaneo al subir.
 - **`make publish`**: `tests` → `build` → `push`.
 
-`RELEASE` es el tag de las imágenes. ECR no admite reescribir tags: sube la versión
-en cada release. `PLATFORM` es `linux/amd64`, porque es lo que construye este equipo.
+`RELEASE` es el tag de las imágenes y sale del fichero `VERSION`, que va al repo: ningún
+`.env` local lo tapa. ECR no admite reescribir tags: sube `VERSION` en cada release. En
+producción, `/version` devuelve ese mismo valor. `PLATFORM` es `linux/amd64`, porque es
+lo que construye este equipo.
 
 ## Despliegue: `make deploy`
 
@@ -81,10 +84,11 @@ en cada release. `PLATFORM` es `linux/amd64`, porque es lo que construye este eq
 pide confirmación antes de cambiar nada.
 
 Hace falta `TF_STATE_BUCKET`, un bucket S3 para el estado remoto que tiene que existir
-antes del primer despliegue:
+antes del primer despliegue, y en `prod` el ARN de un certificado ACM, que el Makefile no
+pasa y va como `TF_VAR_certificate_arn`:
 
 ```sh
-make deploy TF_STATE_BUCKET=mi-bucket-de-estado PUBLISH_REGISTRY=<cuenta>.dkr.ecr.eu-west-1.amazonaws.com
+TF_VAR_certificate_arn=<arn-del-certificado> make deploy TF_STATE_BUCKET=mi-bucket-de-estado PUBLISH_REGISTRY=<cuenta>.dkr.ecr.eu-west-1.amazonaws.com
 ```
 
 ## Infraestructura
@@ -142,8 +146,10 @@ dependa de un orden imposible.
   ```
 
   Para arreglos urgentes, `hotfix/<n>-<slug>`.
-- El PR va a `develop` y lleva `Closes #<n>` en la descripción. `CODEOWNERS` asigna la
-  aprobación al propietario.
+- El PR va a `develop` y enlaza el issue (`Issue: #<n>`). `CODEOWNERS` asigna la
+  aprobación al propietario. Las palabras de cierre (`Closes #<n>`) solo actúan en la
+  rama por defecto, `main`: van en el PR de release de `develop` a `main`, uno por issue
+  incluido, para que se cierren al publicar.
 - Por convención, solo el propietario abre PRs a `main`.
 
 ## Estructura
@@ -154,5 +160,6 @@ backoffice/           frontend Vite de back office (misma estructura)
 backoffice/backend/   API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción
 Makefile              todos los flujos anteriores
-example.env           puertos, RELEASE y PUBLISH_REGISTRY
+example.env           puertos y PUBLISH_REGISTRY
+VERSION               versión de las imágenes (RELEASE)
 ```

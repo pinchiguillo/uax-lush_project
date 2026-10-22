@@ -19,3 +19,6 @@ db.sqlite3
 
 .playwright-mcp/
 .DS_Store
+
+# Ajustes personales de Claude Code (los compartidos van en .claude/settings.json)
+.claude/settings.local.json
