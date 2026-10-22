@@ -45,7 +45,20 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'core',
+    # Domain modules. The order does not matter: the dependencies between them are
+    # checked by core/test_architecture.py.
+    'accounts',
+    'catalog',
+    'warehouses',
+    'inventory',
+    'orders',
+    'integrations',
+    'alerts',
+    'audit',
 ]
+
+# Defined before the first migration: changing it later is very costly in Django.
+AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
