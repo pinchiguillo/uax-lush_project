@@ -3,6 +3,3 @@ from django.apps import AppConfig
 
 class AlertsConfig(AppConfig):
     name = "alerts"
-
-    def ready(self) -> None:
-        from . import handlers  # noqa: F401  registers the subscribers

@@ -1,7 +1,7 @@
 import hashlib
 import json
-import uuid
 from datetime import UTC
+from uuid import uuid4
 
 from django.conf import settings
 from django.db import models, transaction
@@ -33,7 +33,7 @@ class AuditHead(models.Model):
 
 
 class AuditLog(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     seq = models.BigIntegerField(unique=True)
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"

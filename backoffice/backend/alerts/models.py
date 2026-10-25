@@ -1,4 +1,4 @@
-import uuid
+from uuid import uuid4
 
 from django.db import models
 from django.db.models import Q
@@ -18,7 +18,7 @@ class Severity(models.TextChoices):
 
 
 class Alert(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     warehouse = models.ForeignKey(Warehouse, null=True, blank=True, on_delete=models.CASCADE, related_name="alerts")
     alert_type = models.CharField(max_length=30, choices=AlertType)
     severity = models.CharField(max_length=10, choices=Severity)

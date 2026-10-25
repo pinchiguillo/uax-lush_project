@@ -1,4 +1,4 @@
-import uuid
+from uuid import uuid4
 
 from django.conf import settings
 from django.db import models
@@ -6,7 +6,7 @@ from django.db.models import Q
 
 
 class Warehouse(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     code = models.CharField(max_length=20, unique=True)
     name = models.CharField(max_length=120)
     city = models.CharField(max_length=80, blank=True)
@@ -26,7 +26,7 @@ class ZoneType(models.TextChoices):
 
 
 class Zone(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="zones")
     zone_type = models.CharField(max_length=20, choices=ZoneType)
     name = models.CharField(max_length=60)
@@ -46,7 +46,7 @@ class LocationStatus(models.TextChoices):
 
 
 class Location(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     zone = models.ForeignKey(Zone, on_delete=models.CASCADE, related_name="locations")
     # Unique inside the client. Labels carry the warehouse prefix, so the warehouse
     # does not need to be repeated in this table.

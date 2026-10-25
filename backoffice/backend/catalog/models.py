@@ -1,12 +1,12 @@
-import uuid
 from datetime import date, timedelta
+from uuid import uuid4
 
 from django.db import models
 from django.db.models import Q
 
 
 class Category(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     name = models.CharField(max_length=80, unique=True)
 
     class Meta:
@@ -17,7 +17,7 @@ class Category(models.Model):
 
 
 class Supplier(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     name = models.CharField(max_length=120, unique=True)
 
     def __str__(self) -> str:
@@ -31,7 +31,7 @@ class AbcClass(models.TextChoices):
 
 
 class Product(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     sku = models.CharField(max_length=40, unique=True)
     # GTIN-8, GTIN-12, GTIN-13 or GTIN-14. Text, because leading zeros are significant.
     ean = models.CharField(max_length=14, blank=True, db_index=True)
@@ -59,7 +59,7 @@ class Product(models.Model):
 
 
 class Lot(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="lots")
     lot_code = models.CharField(max_length=40)
     expires_at = models.DateField(null=True, blank=True)

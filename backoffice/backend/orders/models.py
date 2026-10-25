@@ -1,5 +1,5 @@
-import uuid
 from datetime import datetime
+from uuid import uuid4
 
 from django.db import models
 from django.db.models import F, Q
@@ -19,7 +19,7 @@ class OrderStatus(models.TextChoices):
 
 
 class Order(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="orders")
     code = models.CharField(max_length=40)
     status = models.CharField(max_length=10, choices=OrderStatus, default=OrderStatus.PENDING)
@@ -46,13 +46,6 @@ class Order(models.Model):
     def __str__(self) -> str:
         return self.code
 
-    @property
-    def state(self):
-        """The object that holds the rules of the current status."""
-        from .states import STATES
-
-        return STATES[self.status]
-
     def ready_for_dispatch(self) -> bool:
         lines = list(self.lines.all())
         return bool(lines) and all(line.is_complete() for line in lines)
@@ -63,7 +56,7 @@ class Order(models.Model):
 
 
 class OrderLine(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="lines")
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="+")
     quantity = models.DecimalField(max_digits=14, decimal_places=3)

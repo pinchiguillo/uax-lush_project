@@ -1,5 +1,5 @@
-import uuid
 from decimal import Decimal
+from uuid import uuid4
 
 from django.conf import settings
 from django.db import models
@@ -35,7 +35,7 @@ class StockItemQuerySet(models.QuerySet):
 class StockItem(models.Model):
     """Quantity of one product, and optionally one lot, in one location."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="stock_items")
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="stock_items")
     lot = models.ForeignKey(Lot, null=True, blank=True, on_delete=models.PROTECT, related_name="stock_items")
@@ -91,7 +91,7 @@ class StockItem(models.Model):
 
 
 class StockPolicy(models.Model):
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     product = models.ForeignKey(Product, on_delete=models.CASCADE, related_name="policies")
     warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="policies")
     min_qty = models.DecimalField(max_digits=14, decimal_places=3)
@@ -121,7 +121,7 @@ class MovementType(models.TextChoices):
 class StockMovement(models.Model):
     """One change of quantity. Rows are never updated or deleted."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     # Repeated on purpose: the audit export filters movements by warehouse and date,
     # and a history row must not change if the layout changes later.
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="movements")

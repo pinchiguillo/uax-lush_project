@@ -1,4 +1,4 @@
-import uuid
+from uuid import uuid4
 
 from django.db import models
 from django.db.models import Q
@@ -23,7 +23,7 @@ class ChannelConnection(models.Model):
     that holds them: ECS injects it from AWS Secrets Manager.
     """
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     kind = models.CharField(max_length=10, choices=ConnectionKind)
     platform = models.CharField(max_length=30)
     status = models.CharField(max_length=10, choices=ConnectionStatus, default=ConnectionStatus.ACTIVE)
@@ -35,7 +35,7 @@ class ChannelConnection(models.Model):
 class OutboxEvent(models.Model):
     """Message that must reach an external system. Written in the same transaction as the change."""
 
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     topic = models.CharField(max_length=60)
     payload = models.JSONField()
     created_at = models.DateTimeField(default=timezone.now)

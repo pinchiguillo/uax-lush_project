@@ -45,8 +45,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'core',
-    # Domain modules. The order does not matter: the dependencies between them are
-    # checked by core/test_architecture.py.
+    # Domain modules. The order does not matter.
     'accounts',
     'catalog',
     'warehouses',
