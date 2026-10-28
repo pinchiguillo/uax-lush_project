@@ -46,7 +46,9 @@ No instales nada fuera de `make install`.
 
 ## Reglas duras
 
-- No leas ni commitees ningún `.env` ni `.env.*` (ni `*.tfstate`, `*.tfvars` ni `*.tfvars.json`). Las plantillas son `example.env`.
+- No leas ni commitees ningún `.env`, `.env.*`, `*.env` ni `.envrc` (ni `*.tfstate`, `*.tfvars`, `*.tfvars.json`
+  ni planes de Terraform como `tfplan`). Las plantillas son `example.env`; las copias reales con otro nombre
+  (`local.env`, `prod.env`...) también son secretos.
 - No ejecutes sin confirmación explícita de la persona: `make publish`, `make push`,
   `make deploy`, `terraform apply`, `docker push` ni `git push`.
 - Sube la versión en `VERSION` antes de publicar; es la única fuente de `RELEASE`:
@@ -73,7 +75,15 @@ No instales nada fuera de `make install`.
 - `.claude/skills/release/`: skill para preparar y publicar releases.
 - `.claude/agents/infra-reviewer.md`: subagente que revisa Terraform antes de cualquier `apply`.
 - `.claude/hooks/terraform-fmt.sh`: hook que formatea con `terraform fmt` los `.tf` editados.
-- `.claude/settings.json`: permisos del proyecto (allow, ask y deny) y el hook. Los deny de secretos frenan las lecturas habituales (herramientas y Bash), pero no aíslan: no cubren intérpretes ni subprocesos.
+- `.claude/settings.json`: permisos del proyecto (allow, ask y deny) y el hook. Los deny de secretos son una
+  defensa parcial, no un aislamiento:
+  - Frenan Read/Edit y las lecturas por Bash con la ruta escrita, pero no los comodines del shell
+    (`cat .*` o `cat infrastructure/terraform/*` leen `.env` y `*.tfvars.json` sin preguntar).
+  - No cubren el código del repo que lanzan los objetivos permitidos (`make tests/build/up`, `npm run`,
+    `manage.py test`); el `Makefile` además carga `.env`. Por eso no uses `acceptEdits` ni `auto` aquí:
+    el aviso al editar es la barrera real.
+  - El `grep` de Claude Code respeta `.gitignore`: todo fichero con secretos debe estar ignorado.
+  - La garantía real sería el sandbox de Bash con `denyRead` (necesita `bubblewrap` y `socat`).
 - `.github/`: plantillas de issue y de PR, `CODEOWNERS` y el workflow de CI (`make tests` y `make audit`).
 
 ## Convenciones

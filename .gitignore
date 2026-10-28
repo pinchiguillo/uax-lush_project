@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+*.env
+!example.env
+.envrc
 
 # Generados por make y por las herramientas
 .logs/
@@ -19,6 +22,8 @@ db.sqlite3
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
+*.tfplan
+tfplan
 
 .playwright-mcp/
 .DS_Store
