@@ -13,12 +13,12 @@ desplegar, además, la CLI de AWS y Terraform.
 |---|---|---|---|---|
 | `app` | `app/` | Vite + React + TS | 5190 | `APP_PORT` |
 | `backoffice` | `backoffice/` | Vite + React + TS | 5191 | `BACKOFFICE_PORT` |
-| `backend` | `backoffice/backend/` | Django 6 + DRF, gunicorn | 8100 | `BACKOFFICE_API_PORT` |
+| `backend` | `backend/` | Django 6 + DRF, gunicorn | 8100 | `BACKOFFICE_API_PORT` |
 | `postgres` | solo en `infrastructure/` | Postgres 17 | ninguno | sin publicar |
 
 La API expone `GET /health` (estado) y `GET /version` (versión, de `APP_VERSION`).
 Las plantillas de configuración son `example.env` (raíz, puertos y publicación),
-`backoffice/backend/example.env` (Django) e `infrastructure/example.env` (compose).
+`backend/example.env` (Django) e `infrastructure/example.env` (compose).
 Los `.env` reales no van al repo; `make install` los crea desde las plantillas.
 
 ## Desarrollo local: `make`
@@ -95,7 +95,7 @@ TF_VAR_certificate_arn=<arn-del-certificado> make deploy TF_STATE_BUCKET=mi-buck
 
 ### Desarrollo: `infrastructure/docker-compose.yml`
 
-- `api`: el backend con `Dockerfile.dev`, con `../backoffice/backend` montado en `/app`
+- `api`: el backend con `Dockerfile.dev`, con `../backend` montado en `/app`
   y el runserver recargando al guardar.
 - `postgres`: Postgres 17 con volumen propio. **No publica ningún puerto**: solo está
   en la red `db`, que es `internal: true`. La API está en `web` (publicada en
@@ -157,7 +157,7 @@ dependa de un orden imposible.
 ```
 app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
 backoffice/           frontend Vite de back office (misma estructura)
-backoffice/backend/   API Django + DRF (Dockerfile con etapas build, test, prod)
+backend/              API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción
 Makefile              todos los flujos anteriores
 example.env           puertos y PUBLISH_REGISTRY

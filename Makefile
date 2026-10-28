@@ -13,7 +13,7 @@ BACKOFFICE_API_PORT ?= 8100
 # Servicios del host (npm run dev) en formato nombre:directorio:puerto.
 HOST_SERVICES := app:app:$(APP_PORT) backoffice:backoffice:$(BACKOFFICE_PORT)
 # La API corre en Docker (infrastructure/docker-compose.yml), junto a Postgres.
-API_SERVICE := backend:backoffice/backend:$(BACKOFFICE_API_PORT)
+API_SERVICE := backend:backend:$(BACKOFFICE_API_PORT)
 SERVICES := $(HOST_SERVICES) $(API_SERVICE)
 HOST_DIRS := $(sort $(foreach s,$(HOST_SERVICES),$(word 2,$(subst :, ,$(s)))))
 # infrastructure/ también tiene .env (compose), así que entra en install y update.

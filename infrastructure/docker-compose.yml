@@ -3,7 +3,7 @@
 services:
   api:
     build:
-      context: ../backoffice/backend
+      context: ../backend
       dockerfile: Dockerfile.dev
     environment:
       DJANGO_DEBUG: "1"
@@ -17,7 +17,7 @@ services:
     ports:
       - "${API_PORT:-8100}:8000"
     volumes:
-      - ../backoffice/backend:/app
+      - ../backend:/app
     networks:
       - web
       - db
