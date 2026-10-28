@@ -6,7 +6,8 @@ const url = process.env.SMOKE_URL
 describe.skipIf(!url)('smoke', () => {
   it('sirve la página con el contenedor de React', async () => {
     const res = await fetch(url!)
-    expect(res.status).toBe(200)
+    // roto a propósito para la prueba del #5
+    expect(res.status).toBe(201)
     expect(await res.text()).toContain('<div id="root">')
   })
 })
