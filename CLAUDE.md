@@ -46,7 +46,7 @@ No instales nada fuera de `make install`.
 
 ## Reglas duras
 
-- No leas ni commitees ningún `.env` (ni `*.tfstate` ni `*.tfvars`). Las plantillas son `example.env`.
+- No leas ni commitees ningún `.env` ni `.env.*` (ni `*.tfstate`, `*.tfvars` ni `*.tfvars.json`). Las plantillas son `example.env`.
 - No ejecutes sin confirmación explícita de la persona: `make publish`, `make push`,
   `make deploy`, `terraform apply`, `docker push` ni `git push`.
 - Sube la versión en `VERSION` antes de publicar; es la única fuente de `RELEASE`:
@@ -73,7 +73,7 @@ No instales nada fuera de `make install`.
 - `.claude/skills/release/`: skill para preparar y publicar releases.
 - `.claude/agents/infra-reviewer.md`: subagente que revisa Terraform antes de cualquier `apply`.
 - `.claude/hooks/terraform-fmt.sh`: hook que formatea con `terraform fmt` los `.tf` editados.
-- `.claude/settings.json`: permisos del proyecto (allow, ask y deny) y el hook.
+- `.claude/settings.json`: permisos del proyecto (allow, ask y deny) y el hook. Los deny de secretos frenan las lecturas habituales (herramientas y Bash), pero no aíslan: no cubren intérpretes ni subprocesos.
 - `.github/`: plantillas de issue y de PR, `CODEOWNERS` y el workflow de CI (`make tests` y `make audit`).
 
 ## Convenciones
