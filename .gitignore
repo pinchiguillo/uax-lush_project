@@ -19,3 +19,7 @@ db.sqlite3
 
 .playwright-mcp/
 .DS_Store
+
+# Browser verification output
+**/test-results/
+**/playwright-report/

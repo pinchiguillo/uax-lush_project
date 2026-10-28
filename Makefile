@@ -147,7 +147,8 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 	started=; [ -n "$$any" ] || started=1; \
 	status=0; \
 	for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		docker build -q --target test -t lush-$$n-test $$d >/dev/null || { status=1; break; }; \
+		if [ -f $$d/package.json ]; then context=.; else context=$$d; fi; \
+		docker build -q -f $$d/Dockerfile --target test -t lush-$$n-test $$context >/dev/null || { status=1; break; }; \
 		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
 	done; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
@@ -162,7 +163,8 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 # Imágenes de producción de los tres proyectos, etiquetadas lush-<servicio>:RELEASE.
 build: ## Construye las imágenes de producción (etapa prod) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		docker build --platform $(PLATFORM) --target prod -t lush-$$n:$(RELEASE) $$d || exit 1; \
+		if [ -f $$d/package.json ]; then context=.; else context=$$d; fi; \
+		docker build --platform $(PLATFORM) -f $$d/Dockerfile --target prod -t lush-$$n:$(RELEASE) $$context || exit 1; \
 	done
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
@@ -171,7 +173,7 @@ build: ## Construye las imágenes de producción (etapa prod) en contenedores
 audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
 		if [ -f $$d/package.json ]; then \
-			docker build -q --target test -t lush-$$n-test $$d >/dev/null || exit 1; \
+			docker build -q -f $$d/Dockerfile --target test -t lush-$$n-test . >/dev/null || exit 1; \
 			docker run --rm --entrypoint npm lush-$$n-test audit --omit=dev --audit-level=high || exit 1; \
 		fi; \
 		if [ -f $$d/manage.py ]; then \
