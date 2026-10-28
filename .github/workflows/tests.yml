@@ -1,0 +1,49 @@
+# Repite en cada PR las comprobaciones locales: make tests y make audit.
+# Linux obligatorio: make tests usa docker run --network host.
+name: Tests
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+# Una ejecución nueva en la misma rama cancela la anterior.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      # Vite 8 necesita Node 24 y make up arranca las apps Vite en el host.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # Crea los .env desde las plantillas (infrastructure/.env lleva el
+      # POSTGRES_PASSWORD de ejemplo) y ejecuta npm ci en las apps.
+      - name: Instalar
+        run: make install
+
+      # Levanta el stack con Docker, pasa los tests de cada proyecto y lo apaga.
+      - name: Tests
+        run: make tests
+
+  # En un job aparte: un aviso nuevo de seguridad no se confunde con tests rotos, y
+  # cada uno puede ser un check obligatorio por separado.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Auditoría de dependencias
+        run: make audit
