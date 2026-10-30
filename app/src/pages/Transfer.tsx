@@ -8,10 +8,18 @@ import {
   WarehouseBadge,
 } from "@estiba/ui";
 import { transferSeed, transferTotals } from "../transfer";
+import { transfersList } from "../data";
+
 export function Transfer() {
   const [lines, setLines] = useState(() => transferSeed.map((l) => ({ ...l }))),
     [message, setMessage] = useState(""),
-    [step, setStep] = useState(1);
+    [step, setStep] = useState(1),
+    [originWh, setOriginWh] = useState("BCN-02"),
+    [destWh, setDestWh] = useState("MAD-01"),
+    [carrier, setCarrier] = useState("Rhenus Logistics"),
+    [pickupDate, setPickupDate] = useState("Viernes 3 de octubre, 10:00"),
+    [dock, setDock] = useState("M-E1");
+
   const totals = transferTotals(lines);
   const quantity = (sku: string, qty: number) =>
     setLines(
@@ -46,6 +54,7 @@ export function Transfer() {
       setMessage("No hay un borrador válido guardado.");
     }
   };
+
   return (
     <>
       <PageHeader title="Nuevo traspaso" subtitle="Traspasos / Nuevo traspaso">
@@ -56,10 +65,11 @@ export function Transfer() {
           (s, i) => (
             <button
               key={s}
+              type="button"
               onClick={() => setStep(i)}
               className={step === i ? "active" : ""}
             >
-              <span>{i === 0 ? <Icon name="check" size={14} /> : i + 1}</span>
+              <span>{i < step ? <Icon name="check" size={14} /> : i + 1}</span>
               {s}
             </button>
           ),
@@ -70,23 +80,235 @@ export function Transfer() {
           {message}
         </p>
       )}
-      {step !== 1 ? (
-        <Panel
-          title={
-            ["Origen y destino", "Artículos", "Transporte", "Revisión"][step]
-          }
-        >
-          <div className="p-6">
-            <p>
-              Esta etapa no tiene un diseño detallado en los archivos de
-              referencia. El prototipo incluye la selección de artículos.
-            </p>
-            <Button className="mt-4" onClick={() => setStep(1)}>
-              Volver a artículos
-            </Button>
-          </div>
-        </Panel>
-      ) : (
+
+      {step === 0 && (
+        <div className="detail-layout">
+          <Panel title="Selección de almacén de origen y destino">
+            <div className="p-6 space-y-5">
+              <div className="grid md:grid-cols-2 gap-4">
+                <label className="form-field">
+                  Almacén de origen (salida)
+                  <select
+                    value={originWh}
+                    onChange={(e) => setOriginWh(e.target.value)}
+                  >
+                    <option value="BCN-02">BCN-02 · Zona Franca (Barcelona)</option>
+                    <option value="VLC-03">VLC-03 · Riba-roja (Valencia)</option>
+                    <option value="MAD-01">MAD-01 · Coslada (Madrid)</option>
+                  </select>
+                </label>
+                <label className="form-field">
+                  Almacén de destino (entrada)
+                  <select
+                    value={destWh}
+                    onChange={(e) => setDestWh(e.target.value)}
+                  >
+                    <option value="MAD-01">MAD-01 · Coslada (Madrid)</option>
+                    <option value="SVQ-04">SVQ-04 · Dos Hermanas (Sevilla)</option>
+                    <option value="VLC-03">VLC-03 · Riba-roja (Valencia)</option>
+                  </select>
+                </label>
+              </div>
+              <div className="grid md:grid-cols-2 gap-4">
+                <label className="form-field">
+                  Ventana de recogida prevista
+                  <input
+                    value={pickupDate}
+                    onChange={(e) => setPickupDate(e.target.value)}
+                  />
+                </label>
+                <label className="form-field">
+                  Muelle reservado en destino
+                  <select value={dock} onChange={(e) => setDock(e.target.value)}>
+                    <option value="M-E1">Muelle M-E1</option>
+                    <option value="M-E2">Muelle M-E2</option>
+                    <option value="M-E3">Muelle M-E3</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button variant="primary" onClick={() => setStep(1)}>
+                  Continuar a artículos
+                </Button>
+              </div>
+            </div>
+          </Panel>
+          <Panel title="Traspasos en curso">
+            <div className="p-5 space-y-4">
+              {transfersList.map((tr) => (
+                <div key={tr.code} className="pb-3 border-b border-line text-sm">
+                  <div className="flex justify-between items-center">
+                    <strong className="font-mono">{tr.code}</strong>
+                    <Badge
+                      tone={
+                        tr.status === "Sin recoger"
+                          ? "warning"
+                          : tr.status === "Recibido"
+                            ? "success"
+                            : "primary"
+                      }
+                    >
+                      {tr.status}
+                    </Badge>
+                  </div>
+                  <p className="mt-2">
+                    <WarehouseBadge code={tr.origin} /> →{" "}
+                    <WarehouseBadge code={tr.destination} />
+                  </p>
+                  <small className="muted block mt-1">
+                    {tr.pallets} palés ({tr.units} uds) · {tr.scheduledDate}
+                  </small>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {step === 2 && (
+        <div className="detail-layout">
+          <Panel title="Transporte y condiciones de carga">
+            <div className="p-6 space-y-5">
+              <div className="grid md:grid-cols-2 gap-4">
+                <label className="form-field">
+                  Agencia o transportista
+                  <select
+                    value={carrier}
+                    onChange={(e) => setCarrier(e.target.value)}
+                  >
+                    <option>Rhenus Logistics</option>
+                    <option>DHL Supply Chain</option>
+                    <option>Transportes Turia</option>
+                    <option>Flota propia Norvia</option>
+                  </select>
+                </label>
+                <label className="form-field">
+                  Tipo de vehículo
+                  <select defaultValue="Lona tautliner">
+                    <option>Lona tautliner (hasta 33 palés)</option>
+                    <option>Rígido plataforma (hasta 14 palés)</option>
+                    <option>Frigorífico isotermo</option>
+                  </select>
+                </label>
+              </div>
+              <label className="form-field">
+                Instrucciones para muelle y conductor
+                <textarea
+                  defaultValue={`Cargar en muelle de salida de ${originWh}. Descarga concertada en ${destWh} (${dock}).`}
+                />
+              </label>
+              <div className="flex justify-between">
+                <Button onClick={() => setStep(1)}>Volver a artículos</Button>
+                <Button variant="primary" onClick={() => setStep(3)}>
+                  Continuar a revisión
+                </Button>
+              </div>
+            </div>
+          </Panel>
+          <Panel title="Carga consolidada">
+            <div className="p-5 space-y-3">
+              <div className="flex justify-between py-2 border-b border-line">
+                <span className="muted">Palés estimados</span>
+                <strong>{totals.pallets} EU-palés</strong>
+              </div>
+              <div className="flex justify-between py-2 border-b border-line">
+                <span className="muted">Peso bruto</span>
+                <strong>{totals.kg} kg</strong>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="muted">Ocupación de camión</span>
+                <strong>{Math.round((totals.pallets / 33) * 100)} %</strong>
+              </div>
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {step === 3 && (
+        <div className="detail-layout">
+          <Panel title="Revisión antes de emitir">
+            <div className="p-6 space-y-5">
+              <div className="flex flex-wrap gap-6 items-center pb-4 border-b border-line">
+                <div>
+                  <small className="muted">Origen</small>
+                  <p className="mt-1">
+                    <WarehouseBadge code={originWh} /> {pickupDate}
+                  </p>
+                </div>
+                <Icon name="arrow" />
+                <div>
+                  <small className="muted">Destino</small>
+                  <p className="mt-1">
+                    <WarehouseBadge code={destWh} /> Muelle {dock}
+                  </p>
+                </div>
+                <div>
+                  <small className="muted">Transportista</small>
+                  <p className="mt-1 font-semibold">{carrier}</p>
+                </div>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>SKU</th>
+                      <th>Artículo</th>
+                      <th>Cantidad</th>
+                      <th>Ubicación destino</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lines.map((l) => (
+                      <tr key={l.sku}>
+                        <td className="font-mono">{l.sku}</td>
+                        <td>{l.name}</td>
+                        <td>
+                          <strong>{l.qty} uds</strong>
+                        </td>
+                        <td className="font-mono">{l.dest}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="flex justify-between">
+                <Button onClick={() => setStep(1)}>Volver a artículos</Button>
+                <Button
+                  variant="primary"
+                  disabled={totals.invalid}
+                  onClick={() =>
+                    setMessage(
+                      "El traspaso no se ha emitido: requiere confirmación de stock y creación de orden en el servidor.",
+                    )
+                  }
+                >
+                  Confirmar y crear traspaso
+                </Button>
+              </div>
+            </div>
+          </Panel>
+          <Panel title="Resumen final">
+            <div className="p-5 space-y-3">
+              <div className="flex justify-between py-2 border-b border-line">
+                <span className="muted">Líneas</span>
+                <strong>{lines.length}</strong>
+              </div>
+              <div className="flex justify-between py-2 border-b border-line">
+                <span className="muted">Unidades totales</span>
+                <strong>{totals.units}</strong>
+              </div>
+              <div className="flex justify-between py-2">
+                <span className="muted">Palés / Peso</span>
+                <strong>
+                  {totals.pallets} palés · {totals.kg} kg
+                </strong>
+              </div>
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {step === 1 && (
         <div className="detail-layout">
           <div>
             <Panel title="Origen y destino">

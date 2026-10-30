@@ -1,0 +1,58 @@
+import type { DirectoryPerson } from "../types";
+
+export const people: DirectoryPerson[] = [
+  {
+    id: "jr",
+    name: "Jorge Ruiz",
+    email: "jorge.ruiz@example.com",
+    org: "Norvia Distribución",
+    role: "Responsable",
+    status: "Activa",
+    mfa: true,
+  },
+  {
+    id: "jm",
+    name: "Jorge Martín",
+    email: "jorge.martin@example.com",
+    org: "Papelera del Turia",
+    role: "Solo consulta",
+    status: "Activa",
+    mfa: true,
+  },
+  {
+    id: "js",
+    name: "Jorgina Sala",
+    email: "jorgina.sala@example.com",
+    org: "Agroval Cooperativa",
+    role: "Administradora",
+    status: "Activa",
+    mfa: true,
+  },
+  {
+    id: "jrp",
+    name: "Jorge Ruiz Prieto",
+    email: "jruizprieto@example.com",
+    org: "Frío Levante",
+    role: "Operario",
+    status: "Activa",
+    mfa: false,
+  },
+  {
+    id: "jp",
+    name: "Jorge P.",
+    email: "jorge.p@example.com",
+    org: "Mercado Hostelero del Sur",
+    role: "Operario",
+    status: "Invitación pendiente",
+    mfa: false,
+  },
+  {
+    id: "jv",
+    name: "Jorge Vidal",
+    email: "jorge.vidal@example.com",
+    org: "Química Nervión",
+    role: "Responsable",
+    status: "Bloqueada",
+    mfa: true,
+  },
+];

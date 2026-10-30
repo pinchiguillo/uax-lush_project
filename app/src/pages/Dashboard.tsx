@@ -10,59 +10,8 @@ import {
   WarehouseBadge,
   downloadCsv,
 } from "@estiba/ui";
-import { warehouses } from "../data";
-const attention = [
-  [
-    "danger",
-    "10 artículos sin stock en SVQ-04",
-    "31 pedidos de hoy no se pueden preparar. BCN-02 tiene stock de 8 de esos artículos.",
-    "Proponer traspasos",
-    "/transfers/new",
-  ],
-  [
-    "warning",
-    "23 expediciones con retraso",
-    "Han pasado la hora de corte de las 13:00. La mayoría están en MAD-01 (9) y SVQ-04 (8).",
-    "Ver expediciones",
-    "/shipments",
-  ],
-  [
-    "warning",
-    "8 lotes caducan en los próximos 7 días en BCN-02",
-    "Todos en la cámara de frío. Prioriza su salida en el picking de hoy.",
-    "Ver lotes",
-    "/lots",
-  ],
-  [
-    "warning",
-    "Traspaso TR-0418 sin recoger: VLC-03 → MAD-01",
-    "La salida estaba prevista ayer y el transportista no ha confirmado la recogida.",
-    "Ver traspaso",
-    "/transfers/new",
-  ],
-  [
-    "warning",
-    "Recuento del pasillo 07 pendiente de aprobar en MAD-01",
-    "3 diferencias que suman −12 uds. Lo contó Pablo Gil esta mañana.",
-    "Revisar",
-    "/counts",
-  ],
-];
-const activity = [
-  ["Lucía Martín", "confirmó la recepción RC-2290 en MAD-01", "hace 5 min"],
-  ["Jorge Ruiz", "expidió 18 pedidos desde BCN-02", "hace 12 min"],
-  [
-    "Ana Soler",
-    "ajustó −4 uds de CJ-6040-DC por rotura en MAD-01",
-    "hace 26 min",
-  ],
-  ["Marta Castro", "recibió el traspaso TR-0417 en VLC-03", "hace 1 h"],
-  [
-    "Pablo Gil",
-    "bloqueó la ubicación 03-15-D por daños en la estantería",
-    "hace 2 h",
-  ],
-];
+import { dashboardActivity, dashboardAttention, warehouses } from "../data";
+
 export function Dashboard() {
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
@@ -129,7 +78,7 @@ export function Dashboard() {
           title="Requiere atención"
           action={<Badge tone="warning">5</Badge>}
         >
-          {attention.map(([tone, title, description, cta, to]) => (
+          {dashboardAttention.map(([tone, title, description, cta, to]) => (
             <div className="attention-row" key={title}>
               <Icon
                 name={tone === "danger" ? "danger" : "warning"}
@@ -147,7 +96,7 @@ export function Dashboard() {
           ))}
         </Panel>
         <Panel title="Actividad reciente">
-          {activity.map(([name, action, time]) => (
+          {dashboardActivity.map(([name, action, time]) => (
             <div className="activity-row" key={name}>
               <Avatar name={name} />
               <div>

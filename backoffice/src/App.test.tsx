@@ -58,6 +58,24 @@ describe("Estiba routes", () => {
     expect(html).toContain("Auditoría");
     expect(html).not.toContain("Get started");
   });
+  it("renders /team", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/team"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Equipo de Estiba");
+    expect(html).toContain("Irene Campos");
+  });
+  it("renders /settings", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Ajustes de la plataforma");
+    expect(html).toContain("Catálogo de planes comerciales");
+  });
   it("renders /organizations/ORG-0412/support/new", () => {
     const html = renderToString(
       <MemoryRouter initialEntries={["/organizations/ORG-0412/support/new"]}>

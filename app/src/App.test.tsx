@@ -22,6 +22,24 @@ describe("Estiba routes", () => {
     expect(html).toContain("Inventario");
     expect(html).not.toContain("Get started");
   });
+  it("renders /movements", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/movements"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Movimientos");
+    expect(html).toContain("MV-9482");
+  });
+  it("renders /lots", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/lots"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Lotes y caducidad");
+    expect(html).toContain("LT-2603-F1");
+  });
   it("renders /map", () => {
     const html = renderToString(
       <MemoryRouter initialEntries={["/map"]}>
@@ -31,6 +49,24 @@ describe("Estiba routes", () => {
     expect(html).toContain("Mapa del almacén");
     expect(html).not.toContain("Get started");
   });
+  it("renders /receipts", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/receipts"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Recepciones");
+    expect(html).toContain("RC-2290");
+  });
+  it("renders /shipments", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/shipments"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Expediciones");
+    expect(html).toContain("EX-8841");
+  });
   it("renders /transfers/new", () => {
     const html = renderToString(
       <MemoryRouter initialEntries={["/transfers/new"]}>
@@ -39,6 +75,24 @@ describe("Estiba routes", () => {
     );
     expect(html).toContain("Nuevo traspaso");
     expect(html).not.toContain("Get started");
+  });
+  it("renders /counts", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/counts"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Recuentos");
+    expect(html).toContain("CT-0109");
+  });
+  it("renders /reports", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/reports"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Informes");
+    expect(html).toContain("Cumplimiento hora de corte");
   });
   it("renders /settings/people", () => {
     const html = renderToString(
