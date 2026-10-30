@@ -9,13 +9,17 @@ import {
   SearchInput,
   WarehouseBadge,
 } from "@estiba/ui";
-import { initialPeople, warehouses } from "../data";
+import { useWarehouse, runAction, normalizeSearch } from "../consumers/warehouse";
 import { roleLevels, allowedWarehouseRoles } from "../permissions";
 import { StatusTabs } from "../components";
 
 export function Permissions() {
-  const [people, setPeople] = useState(initialPeople),
-    [q, setQ] = useState(""),
+  const { people, warehouses, settings } = useWarehouse();
+  const setPeople = (next: typeof people) =>
+    runAction((d) => {
+      d.people = next;
+    }, setMessage);
+  const [q, setQ] = useState(""),
     [invite, setInvite] = useState(false),
     [message, setMessage] = useState(""),
     [tab, setTab] = useState<
@@ -24,12 +28,17 @@ export function Permissions() {
 
   return (
     <>
-      <PageHeader title="Configuración" subtitle="Norvia Distribución">
+      <PageHeader title="Configuración" subtitle={settings.name}>
         <Button icon="plus" variant="primary" onClick={() => setInvite(true)}>
           Invitar persona
         </Button>
       </PageHeader>
 
+      {message && (
+        <p role="status" className="alert mb-4">
+          {message}
+        </p>
+      )}
       <div className="panel mb-6">
         <StatusTabs
           active={tab}
@@ -62,7 +71,7 @@ export function Permissions() {
                 puedes darlo igual o menor.
               </p>
               <p className="text-xs subtle mt-2">
-                Los cambios en esta demo solo afectan a la vista actual.
+                Los cambios se guardan y se aplican a los permisos por almacén.
               </p>
             </div>
             <div className="toolbar">
@@ -89,7 +98,9 @@ export function Permissions() {
                 <tbody>
                   {people
                     .filter((p) =>
-                      p.name.toLowerCase().includes(q.toLowerCase()),
+                      normalizeSearch(`${p.name} ${p.job} ${p.role}`).includes(
+                        normalizeSearch(q),
+                      ),
                     )
                     .map((p) => (
                       <tr key={p.name}>
@@ -178,43 +189,62 @@ export function Permissions() {
 
       {tab === "general" && (
         <Panel title="Datos fiscales y preferencias de la organización">
-          <div className="p-6 max-w-2xl space-y-4">
+          <form
+            className="p-6 max-w-2xl space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              void runAction((d) => {
+                d.settings = {
+                  name: String(form.get("name")),
+                  legalName: String(form.get("legalName")),
+                  taxId: String(form.get("taxId")),
+                  address: String(form.get("address")),
+                  cutoff: String(form.get("cutoff")),
+                  picking: String(form.get("picking")),
+                };
+              }, setMessage);
+            }}
+          >
             <label className="form-field">
               Nombre comercial
-              <input defaultValue="Norvia Distribución" />
+              <input name="name" required defaultValue={settings.name} />
             </label>
             <div className="grid md:grid-cols-2 gap-4">
               <label className="form-field">
                 Razón social
-                <input defaultValue="Norvia Distribución, S.L." />
+                <input
+                  name="legalName"
+                  required
+                  defaultValue={settings.legalName}
+                />
               </label>
               <label className="form-field">
                 CIF
-                <input defaultValue="B86412530" />
+                <input name="taxId" required defaultValue={settings.taxId} />
               </label>
             </div>
             <label className="form-field">
               Dirección fiscal
-              <input defaultValue="Av. de la Industria 14, 28823 Coslada (Madrid)" />
+              <input name="address" required defaultValue={settings.address} />
             </label>
             <div className="grid md:grid-cols-2 gap-4">
               <label className="form-field">
                 Hora de corte de expediciones por defecto
-                <input defaultValue="13:00" />
+                <input name="cutoff" required defaultValue={settings.cutoff} />
               </label>
               <label className="form-field">
                 Criterio de salida de lotes
-                <select defaultValue="FEFO">
+                <select name="picking" defaultValue={settings.picking}>
                   <option value="FEFO">FEFO (primero en caducar)</option>
                   <option value="FIFO">FIFO (primero en entrar)</option>
                 </select>
               </label>
             </div>
-            <p className="text-xs subtle">
-              Vista previa de configuración · Los cambios requieren conexión con
-              el backend.
-            </p>
-          </div>
+            <Button type="submit" variant="primary">
+              Guardar configuración
+            </Button>
+          </form>
         </Panel>
       )}
 
@@ -323,18 +353,29 @@ export function Permissions() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setMessage(
-                "No se ha enviado la invitación. Esta acción necesita el servicio de organizaciones.",
-              );
+              const form = new FormData(e.currentTarget);
+              const email = String(form.get("email")).trim().toLowerCase();
+              const role = String(form.get("role"));
+              void runAction((d) => {
+                if (d.people.some((p) => p.name.toLowerCase() === email))
+                  throw Error("La persona ya está registrada.");
+                d.people.push({
+                  name: email,
+                  job: "Invitación pendiente",
+                  role,
+                  wh: d.warehouses.map(() => "Sin acceso"),
+                  last: "Pendiente",
+                });
+              }, setMessage);
             }}
           >
             <label className="form-field">
               Correo electrónico
-              <input required type="email" />
+              <input name="email" required type="email" />
             </label>
             <label className="form-field">
               Rol
-              <select>
+              <select name="role">
                 {roleLevels.slice(1).map((r) => (
                   <option key={r}>{r}</option>
                 ))}
@@ -346,7 +387,7 @@ export function Permissions() {
               </p>
             )}
             <Button variant="primary" type="submit">
-              Enviar invitación
+              Registrar invitación
             </Button>
           </form>
         </Modal>

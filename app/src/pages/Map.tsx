@@ -1,3 +1,4 @@
+import { useWarehouse, runAction, normalizeSearch } from "../consumers/warehouse";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -9,52 +10,44 @@ import {
   SearchInput,
 } from "@estiba/ui";
 export function WarehouseMap() {
+  const { items, blockedLocations, movements } = useWarehouse();
   const [params] = useSearchParams(),
     [selected, setSelected] = useState(params.get("location") || "03-12-C"),
     [mode, setMode] = useState("occupancy"),
     [q, setQ] = useState(""),
     [zoom, setZoom] = useState(1),
-    [blocked, setBlocked] = useState(false),
     [message, setMessage] = useState("");
-  const color = (a: number, b: number) =>
-    mode === "abc"
-      ? ["var(--success-soft)", "var(--primary-soft)", "var(--warning-soft)"][
-          (a + b) % 3
-        ]
-      : mode === "alerts"
-        ? (a + b) % 9 === 0
-          ? "var(--warning-solid)"
-          : "var(--bg-muted)"
-        : [
-            "var(--occ-low)",
-            "var(--occ-mid)",
-            "var(--occ-high)",
-            "var(--occ-full)",
-          ][(a * 3 + b) % 4];
+  const warehouse =
+    params.get("warehouse") === "all"
+      ? "MAD-01"
+      : params.get("warehouse") || "MAD-01";
+  const stock = items.filter((i) => i.warehouse === warehouse);
+  const contents = stock.filter((i) => i.loc === selected);
+  const blocked = blockedLocations.includes(`${warehouse}:${selected}`);
+  const color = (a: number, b: number) => {
+    const loc = `${String(a + 1).padStart(2, "0")}-${String(b + 1).padStart(2, "0")}-C`;
+    const at = stock.filter((i) => i.loc === loc);
+    if (blockedLocations.includes(`${warehouse}:${loc}`))
+      return "var(--occ-blocked)";
+    if (mode === "abc")
+      return ["var(--success-soft)", "var(--primary-soft)", "var(--warning-soft)"][
+        (a + b) % 3
+      ];
+    if (!at.length) return "var(--occ-empty)";
+    if (mode === "alerts")
+      return at.some((i) => i.disp < i.min)
+        ? "var(--warning-solid)"
+        : "var(--bg-muted)";
+    return at.some((i) => i.disp > 0) ? "var(--occ-mid)" : "var(--occ-empty)";
+  };
   return (
     <>
       <PageHeader
         title="Mapa del almacén"
-        subtitle="MAD-01 · Coslada · 4.200 ubicaciones en 6 zonas, ocupación del 86 %"
+        subtitle={`${warehouse} · Ubicaciones y existencias`}
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            setMessage(
-              "La impresión de etiquetas necesita el formato de etiqueta y los datos de ubicación de la API.",
-            )
-          }
-        >
+        <Button icon="download" onClick={() => window.print()}>
           Imprimir etiquetas
-        </Button>
-        <Button
-          onClick={() =>
-            setMessage(
-              "La edición de distribución necesita el modelo de geometría del almacén y autorización de responsable.",
-            )
-          }
-        >
-          Editar distribución
         </Button>
       </PageHeader>
       {message && (
@@ -135,7 +128,7 @@ export function WarehouseMap() {
                                 title={code}
                                 aria-label={`Ubicación ${code}`}
                                 aria-pressed={selected === code}
-                                className={`${selected === code ? "selected" : ""} ${q && !code.toLowerCase().includes(q.toLowerCase()) ? "opacity-25" : ""}`}
+                                className={`${selected === code ? "selected" : ""} ${q && !normalizeSearch(code).includes(normalizeSearch(q)) ? "opacity-25" : ""}`}
                                 style={{ background: color(a, b) }}
                                 onClick={() => setSelected(code)}
                               />
@@ -217,7 +210,7 @@ export function WarehouseMap() {
           <Panel title={selected}>
             <div className="p-5">
               <Badge tone={blocked ? "danger" : "primary"}>
-                {blocked ? "Bloqueada en esta vista previa" : "Almacenaje"}
+                {blocked ? "Bloqueada" : "Almacenaje"}
               </Badge>
               <h3 className="mt-6 mb-3">Alzado de la estantería</h3>
               <div className="rack-elevation">
@@ -237,32 +230,44 @@ export function WarehouseMap() {
                   </div>
                 ))}
               </div>
-              <h3 className="mt-6">Caja cartón doble canal 60×40×40</h3>
-              <p className="font-mono muted mt-2">CJ-6040-DC · 200 uds</p>
-              <dl className="mt-6 space-y-4">
-                <div className="flex justify-between">
-                  <dt className="muted">Volumen ocupado</dt>
-                  <dd>68 %</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="muted">Peso</dt>
-                  <dd>180 kg</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="muted">Último movimiento</dt>
-                  <dd>Hoy, 08:12</dd>
-                </div>
-              </dl>
+              <h3 className="mt-6">Contenido de la ubicación</h3>
+              {contents.length ? (
+                contents.map((i) => (
+                  <div key={i.sku}>
+                    <p>{i.name}</p>
+                    <p className="font-mono muted mt-2">
+                      {i.sku} · {i.disp} uds disponibles · {i.res} reservadas
+                    </p>
+                  </div>
+                ))
+              ) : (
+                <p className="muted mt-2">
+                  Sin artículos registrados en esta ubicación.
+                </p>
+              )}
+              <p className="muted mt-4">
+                Movimientos:{" "}
+                {
+                  movements.filter(
+                    (m) =>
+                      m.warehouse === warehouse &&
+                      (m.origin === selected || m.destination === selected),
+                  ).length
+                }
+              </p>
               <Button
                 className="mt-6 w-full"
-                onClick={() => setBlocked(!blocked)}
+                onClick={() =>
+                  runAction((d) => {
+                    const key = `${warehouse}:${selected}`;
+                    d.blockedLocations = blocked
+                      ? d.blockedLocations.filter((l) => l !== key)
+                      : [...new Set([...d.blockedLocations, key])];
+                  }, setMessage)
+                }
               >
-                {blocked ? "Desbloquear en la demo" : "Bloquear en la demo"}
+                {blocked ? "Desbloquear ubicación" : "Bloquear ubicación"}
               </Button>
-              <small className="muted block mt-3">
-                Plano y contenido de ejemplo. La selección cambia la ubicación;
-                el contenido detallado es ilustrativo.
-              </small>
             </div>
           </Panel>
         </div>

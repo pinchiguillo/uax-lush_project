@@ -2,7 +2,7 @@ import { Button, Modal } from "@estiba/ui";
 
 export function ActionModal({
   notice,
-  title = "Acción pendiente de conexión",
+  title = "Resultado de la operación",
   onClose,
 }: {
   notice: string;

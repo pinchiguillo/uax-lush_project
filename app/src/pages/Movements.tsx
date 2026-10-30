@@ -13,7 +13,12 @@ import {
   WarehouseBadge,
   downloadCsv,
 } from "@estiba/ui";
-import { movements, warehouses } from "../data";
+import {
+  useWarehouse,
+  warehouseConsumer,
+  recordMovement,
+  normalizeSearch,
+} from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, MovementType } from "../types";
 
@@ -26,6 +31,7 @@ const movementTone: Record<MovementType, BadgeTone> = {
 };
 
 export function Movements() {
+  const { movements, warehouses, items } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -34,7 +40,7 @@ export function Movements() {
 
   const [q, setQ] = useState("");
   const [typeFilter, setTypeFilter] = useState<"all" | MovementType>("all");
-  const [selectedId, setSelectedId] = useState(movements[0].id);
+  const [selectedId, setSelectedId] = useState(movements[0]?.id || "");
   const [notice, setNotice] = useState("");
   const [adjustModal, setAdjustModal] = useState(false);
 
@@ -44,11 +50,11 @@ export function Movements() {
   const rows = scopedMovements.filter(
     (m) =>
       (typeFilter === "all" || m.type === typeFilter) &&
-      `${m.id} ${m.sku} ${m.itemName} ${m.operator} ${m.reference} ${m.origin} ${m.destination}`
-        .toLowerCase()
-        .includes(q.toLowerCase()),
+      normalizeSearch(
+        `${m.id} ${m.sku} ${m.itemName} ${m.operator} ${m.reference} ${m.origin} ${m.destination} ${m.note || ""}`,
+      ).includes(normalizeSearch(q)),
   );
-  const selected = rows.find((r) => r.id === selectedId) || rows[0] || movements[0];
+  const selected = rows.find((r) => r.id === selectedId) || rows[0];
 
   return (
     <>
@@ -106,29 +112,35 @@ export function Movements() {
 
       <div className="kpi-grid">
         <Kpi
-          label="Movimientos de hoy"
-          value="184"
-          note="68 recepciones y reubicaciones · 116 salidas"
+          label="Movimientos registrados"
+          value={String(scopedMovements.length)}
+          note="En el registro seleccionado"
         />
         <Kpi
           label="Unidades movidas"
-          value="4.920"
-          note="+11 % frente a la media del viernes"
+          value={String(
+            scopedMovements.reduce((n, m) => n + Math.abs(m.qty), 0),
+          )}
+          note="En el registro seleccionado"
         />
         <Kpi
           label="Reubicaciones internas"
-          value="31"
-          note="14 reposiciones automáticas a picking"
+          value={String(
+            scopedMovements.filter((m) => m.type === "Reubicación").length,
+          )}
+          note="En el registro seleccionado"
         />
         <Kpi
           label="Ajustes de inventario"
-          value="3"
-          note="−16 uds netas (1 pendiente de aprobar)"
+          value={String(
+            scopedMovements.filter((m) => m.type === "Ajuste").length,
+          )}
+          note="En el registro seleccionado"
           warning
         />
       </div>
 
-      <div className="detail-layout">
+      <div className="detail-layout movements-layout">
         <section className="panel">
           <StatusTabs
             active={typeFilter}
@@ -226,7 +238,9 @@ export function Movements() {
                               : ""
                         }
                       >
-                        {m.qty > 0 && m.type !== "Reubicación" ? `+${m.qty}` : m.qty}{" "}
+                        {m.qty > 0 && m.type !== "Reubicación"
+                          ? `+${m.qty}`
+                          : m.qty}{" "}
                         uds
                       </strong>
                     </td>
@@ -249,7 +263,10 @@ export function Movements() {
         </section>
 
         {selected && (
-          <aside className="panel detail-pane" aria-label="Detalle del movimiento">
+          <aside
+            className="panel detail-pane"
+            aria-label="Detalle del movimiento"
+          >
             <div className="panel-heading">
               <div>
                 <h2>{selected.id}</h2>
@@ -325,13 +342,7 @@ export function Movements() {
                 >
                   Ver en mapa
                 </Link>
-                <Button
-                  onClick={() =>
-                    setNotice(
-                      `El justificante del movimiento ${selected.id} se generará cuando el servicio documental esté conectado.`,
-                    )
-                  }
-                >
+                <Button onClick={() => window.print()}>
                   Imprimir justificante
                 </Button>
               </div>
@@ -346,50 +357,106 @@ export function Movements() {
           onClose={() => setAdjustModal(false)}
         >
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              setAdjustModal(false);
-              setNotice(
-                "El movimiento no se ha guardado. La grabación de movimientos y ajustes requiere el servicio de inventario del backend.",
-              );
+              const data = new FormData(e.currentTarget);
+              try {
+                await warehouseConsumer.mutate((d) => {
+                  const sku = String(data.get("sku"));
+                  const warehouse = String(data.get("warehouse"));
+                  const item = d.items.find(
+                    (i) => i.sku === sku && i.warehouse === warehouse,
+                  );
+                  recordMovement(d, {
+                    sku,
+                    warehouse,
+                    itemName: item?.name || "",
+                    type: data.get("type") as MovementType,
+                    qty: Number(data.get("qty")),
+                    origin: String(data.get("origin")),
+                    destination: String(data.get("destination")),
+                    note: String(data.get("note")),
+                  });
+                });
+                setAdjustModal(false);
+                setNotice("Movimiento registrado.");
+              } catch (error) {
+                setNotice(
+                  error instanceof Error
+                    ? error.message
+                    : "No se pudo guardar.",
+                );
+              }
             }}
           >
             <label className="form-field">
               Tipo de operación
-              <select defaultValue="Reubicación">
-                <option>Reubicación interna</option>
-                <option>Ajuste por rotura o merma</option>
-                <option>Reposición a picking</option>
+              <select name="type" defaultValue="Reubicación">
+                <option>Reubicación</option>
+                <option>Ajuste</option>
+                <option>Recepción</option>
+                <option>Expedición</option>
+              </select>
+            </label>
+            <label className="form-field">
+              Almacén
+              <select
+                name="warehouse"
+                defaultValue={scope === "all" ? "MAD-01" : scope}
+              >
+                {warehouses.map((w) => (
+                  <option key={w.code}>{w.code}</option>
+                ))}
               </select>
             </label>
             <label className="form-field">
               SKU del artículo
-              <input required placeholder="p. ej. CJ-6040-DC" />
+              <input
+                name="sku"
+                required
+                list="movement-skus"
+                placeholder="p. ej. CJ-6040-DC"
+              />
+              <datalist id="movement-skus">
+                {[...new Set(items.map((i) => i.sku))].map((sku) => (
+                  <option key={sku}>{sku}</option>
+                ))}
+              </datalist>
             </label>
             <div className="grid grid-cols-2 gap-3">
               <label className="form-field">
                 Ubicación origen
-                <input required placeholder="03-12-C" />
+                <input name="origin" required placeholder="03-12-C" />
               </label>
               <label className="form-field">
                 Ubicación destino
-                <input required placeholder="PK-02-04" />
+                <input name="destination" required placeholder="PK-02-04" />
               </label>
             </div>
             <label className="form-field">
               Cantidad (unidades)
-              <input required type="number" min="1" defaultValue={10} />
+              <input
+                name="qty"
+                required
+                type="number"
+                step="1"
+                defaultValue={10}
+              />
+              <small>Usa una cantidad negativa para salidas o mermas.</small>
             </label>
             <label className="form-field">
               Motivo / Observaciones
-              <textarea placeholder="Detalla el motivo si se trata de un ajuste de stock" />
+              <textarea
+                name="note"
+                placeholder="Detalla el motivo si se trata de un ajuste de stock"
+              />
             </label>
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setAdjustModal(false)}>
                 Cancelar
               </Button>
               <Button variant="primary" type="submit">
-                Confirmar en demo
+                Registrar movimiento
               </Button>
             </div>
           </form>

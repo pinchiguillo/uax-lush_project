@@ -92,7 +92,7 @@ describe("Estiba routes", () => {
       </MemoryRouter>,
     );
     expect(html).toContain("Informes");
-    expect(html).toContain("Cumplimiento hora de corte");
+    expect(html).toContain("Rendimiento por almacén");
   });
   it("renders /settings/people", () => {
     const html = renderToString(
@@ -138,5 +138,16 @@ describe("Estiba routes", () => {
     );
     expect(html).toContain("Crea una contraseña nueva");
     expect(html).not.toContain("Get started");
+  });
+  it("provides shell navigation affordances to access auth and organizations", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Cerrar sesión / Acceso");
+    expect(html).toContain('href="/login"');
+    expect(html).toContain('href="/organizations"');
+    expect(html).toContain("Lucía Martín");
   });
 });

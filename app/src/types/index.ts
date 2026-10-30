@@ -15,6 +15,7 @@ export interface InventoryItem {
   st: StockStatus;
   o: [number, number, number];
   ean: string;
+  unitCost?: number;
 }
 
 export interface WarehouseSummary {
@@ -176,6 +177,7 @@ export interface CycleCount {
 }
 
 export interface TransferRecord {
+  lines?: { sku: string; qty: number; location: string }[];
   code: string;
   origin: string;
   destination: string;

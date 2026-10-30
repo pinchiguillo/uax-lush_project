@@ -7,7 +7,7 @@ export default defineConfig({
     fs: {
       allow: [
         fileURLToPath(new URL("./", import.meta.url)),
-        fileURLToPath(new URL("../packages/ui", import.meta.url)),
+        fileURLToPath(new URL("../shared/ui", import.meta.url)),
       ],
     },
   },
@@ -15,7 +15,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@estiba/ui": fileURLToPath(
-        new URL("../packages/ui/src/index.ts", import.meta.url),
+        new URL("../shared/ui/src/index.ts", import.meta.url),
       ),
       "lucide-react": fileURLToPath(
         new URL(

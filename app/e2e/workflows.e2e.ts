@@ -13,14 +13,14 @@ test("theme survives reload and follows the system only in system mode", async (
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 test("inventory search opens the matching detail", async ({ page }) => {
-  await page.goto("/inventory");
+  await page.goto("/inventory?warehouse=MAD-01");
   await page.getByLabel("Buscar artículo o SKU").fill("FS-500-TR");
   await expect(page.locator("tbody tr")).toHaveCount(1);
   await page.getByRole("button", { name: /Film estirable/ }).click();
   await expect(
     page
       .getByRole("complementary", { name: "Detalle de artículo" })
-      .getByText("FS-500-TR", { exact: true }),
+      .getByText(/FS-500-TR · EAN/),
   ).toBeVisible();
   await page.getByLabel("Buscar artículo o SKU").fill("does-not-exist");
   await expect(page.getByText("No hay resultados")).toBeVisible();
@@ -112,4 +112,43 @@ test("mobile routes do not overflow and navigation remains available", async ({
   await expect(
     page.getByRole("button", { name: "Abrir navegación" }),
   ).toHaveAttribute("aria-expanded", "false");
+});
+
+test("navigates to auth from topbar user menu, sidebar and quick search", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  // 1. Via topbar user menu
+  await page.getByRole("button", { name: /Menú de usuario/ }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.getByRole("menuitem", { name: "Iniciar sesión" }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(
+    page.getByRole("heading", { name: "Hola de nuevo" }),
+  ).toBeVisible();
+
+  // Return to demo via "Ver demo"
+  await page.getByRole("link", { name: "Ver demo" }).click();
+  await expect(page).toHaveURL(/\//);
+
+  // 2. Via sidebar footer
+  await page
+    .getByRole("link", { name: "Cerrar sesión / Acceso" })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/login$/);
+
+  // Return to demo
+  await page.getByRole("link", { name: "Ver demo" }).click();
+
+  // 3. Via Quick Search modal
+  await page.getByRole("button", { name: "Buscar páginas" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByPlaceholder("Buscar en la navegación").fill("login");
+  await page
+    .getByRole("dialog")
+    .getByRole("link", { name: /Acceso \/ Iniciar sesión/ })
+    .click();
+  await expect(page).toHaveURL(/\/login$/);
 });

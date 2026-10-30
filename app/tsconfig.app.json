@@ -25,7 +25,7 @@
     "baseUrl": ".",
     "paths": {
       "@estiba/ui": [
-        "../packages/ui/src/index.ts"
+        "../shared/ui/src/index.ts"
       ],
       "react": [
         "./node_modules/@types/react"

@@ -11,7 +11,13 @@ import {
   WarehouseBadge,
   downloadCsv,
 } from "@estiba/ui";
-import { lots, warehouses } from "../data";
+import {
+  useWarehouse,
+  runAction,
+  assignLot,
+  blockOrWithdrawLot,
+  normalizeSearch,
+} from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, LotStatus } from "../types";
 
@@ -23,6 +29,7 @@ const statusMeta: Record<LotStatus, { label: string; tone: BadgeTone }> = {
 };
 
 export function Lots() {
+  const { lots, warehouses } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -33,8 +40,9 @@ export function Lots() {
   const [tab, setTab] = useState<"all" | "expiring" | "cold" | "blocked">(
     "all",
   );
-  const [selectedLot, setSelectedLot] = useState(lots[0].lot);
+  const [selectedLot, setSelectedLot] = useState(lots[0]?.lot || "");
   const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const scopedLots = lots.filter(
     (l) => scope === "all" || l.warehouse === scope,
@@ -42,14 +50,15 @@ export function Lots() {
   const rows = scopedLots.filter(
     (l) =>
       (tab === "all" ||
-        (tab === "expiring" && (l.status === "urgent" || l.status === "warning")) ||
+        (tab === "expiring" &&
+          (l.status === "urgent" || l.status === "warning")) ||
         (tab === "cold" && l.coldChain) ||
         (tab === "blocked" && l.status === "blocked")) &&
-      `${l.lot} ${l.sku} ${l.itemName} ${l.location} ${l.supplier}`
-        .toLowerCase()
-        .includes(q.toLowerCase()),
+      normalizeSearch(
+        `${l.lot} ${l.sku} ${l.itemName} ${l.location} ${l.supplier}`,
+      ).includes(normalizeSearch(q)),
   );
-  const selected = rows.find((l) => l.lot === selectedLot) || rows[0] || lots[0];
+  const selected = rows.find((l) => l.lot === selectedLot) || rows[0];
 
   return (
     <>
@@ -92,11 +101,43 @@ export function Lots() {
         </Button>
         <Button
           variant="primary"
-          onClick={() =>
-            setNotice(
-              "La reasignación automática FEFO priorizará los lotes con menos de 15 días en las olas de picking cuando se conecte la API.",
-            )
-          }
+          disabled={busy}
+          onClick={async () => {
+            if (busy) return;
+            setBusy(true);
+            try {
+              await runAction((d) => {
+                const candidates = d.lots
+                  .filter(
+                    (l) =>
+                      (scope === "all" || l.warehouse === scope) &&
+                      l.status !== "blocked" &&
+                      l.daysLeft >= 0 &&
+                      l.qty > l.reserved,
+                  )
+                  .sort((a, b) => a.daysLeft - b.daysLeft);
+                if (!candidates.length)
+                  throw Error("No hay lotes pendientes de asignar.");
+                let assignedCount = 0;
+                for (const l of candidates) {
+                  const item = d.items.find(
+                    (i) => i.sku === l.sku && i.warehouse === l.warehouse,
+                  );
+                  const needed = l.qty - l.reserved;
+                  if (item && item.st !== "blocked" && item.disp >= needed) {
+                    assignLot(d, l.lot);
+                    assignedCount++;
+                  }
+                }
+                if (assignedCount === 0)
+                  throw Error(
+                    "No hay stock disponible suficiente para los lotes candidatos.",
+                  );
+              }, setNotice);
+            } finally {
+              setBusy(false);
+            }
+          }}
         >
           Priorizar salida FEFO
         </Button>
@@ -105,34 +146,34 @@ export function Lots() {
       <div className="kpi-grid">
         <Kpi
           label="Caducan en ≤ 7 días"
-          value="8"
-          note="Todos en BCN-02 (cámara de frío F1)"
+          value={String(
+            scopedLots.filter((l) => l.daysLeft >= 0 && l.daysLeft <= 7).length,
+          )}
+          note="En los almacenes seleccionados"
           warning
         />
         <Kpi
           label="Caducan en 8–30 días"
-          value="6"
-          note="En MAD-01 y VLC-03 · salida recomendada"
+          value={String(
+            scopedLots.filter((l) => l.daysLeft > 7 && l.daysLeft <= 30).length,
+          )}
+          note="En los almacenes seleccionados"
           warning
         />
         <Kpi
           label="Lotes bloqueados"
-          value="1"
-          note="LT-2602-X9 pendiente de retirada"
+          value={String(
+            scopedLots.filter((l) => l.status === "blocked").length,
+          )}
+          note="En los almacenes seleccionados"
           warning
         />
         <Kpi
-          label="Cumplimiento FEFO"
-          value="98,6 %"
-          note="En las expediciones de los últimos 30 días"
+          label="Unidades asignadas a picking"
+          value={String(scopedLots.reduce((n, l) => n + l.reserved, 0))}
+          note="En los almacenes seleccionados"
         />
       </div>
-
-      <p className="alert mb-5">
-        <strong>Atención en cámara de frío (BCN-02):</strong> 8 lotes caducan en
-        los próximos 7 días. Prioriza su asignación en el picking de hoy antes de
-        abrir lotes de agosto.
-      </p>
 
       <div className="detail-layout">
         <section className="panel">
@@ -238,7 +279,9 @@ export function Lots() {
           </div>
           {rows.length === 0 && <Empty />}
           <div className="table-footer">
-            <span>{rows.length} lotes mostrados · Ordenados por fecha de caducidad</span>
+            <span>
+              {rows.length} lotes mostrados · Ordenados por fecha de caducidad
+            </span>
           </div>
         </section>
 
@@ -265,7 +308,8 @@ export function Lots() {
                   <div className="flex justify-between">
                     <dt className="muted">Almacén y zona</dt>
                     <dd>
-                      <WarehouseBadge code={selected.warehouse} /> {selected.zone}
+                      <WarehouseBadge code={selected.warehouse} />{" "}
+                      {selected.zone}
                     </dd>
                   </div>
                   <div className="flex justify-between">
@@ -301,20 +345,34 @@ export function Lots() {
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  onClick={() =>
-                    setNotice(
-                      `El lote ${selected.lot} se marcará como prioritario en las listas de picking al conectar con el motor de preparación.`,
-                    )
-                  }
+                  disabled={busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      await runAction((d) => {
+                        assignLot(d, selected.lot);
+                      }, setNotice);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                 >
                   Asignar a picking hoy
                 </Button>
                 <Button
-                  onClick={() =>
-                    setNotice(
-                      `El bloqueo sanitario del lote ${selected.lot} requiere confirmación de responsable en el backend.`,
-                    )
-                  }
+                  disabled={busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      await runAction((d) => {
+                        blockOrWithdrawLot(d, selected.lot);
+                      }, setNotice);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                 >
                   {selected.status === "blocked"
                     ? "Gestionar retirada"

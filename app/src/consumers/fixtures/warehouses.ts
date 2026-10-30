@@ -1,4 +1,4 @@
-import type { WarehouseSummary } from "../types";
+import type { WarehouseSummary } from "../../types";
 
 export const warehouses: WarehouseSummary[] = [
   {

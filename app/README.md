@@ -1,32 +1,49 @@
-# React + TypeScript + Vite
+# App de almacenes
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
-
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm ci
+npm run dev
+npm run build
+npm run lint
+npm test
+npm run test:e2e
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Las pruebas E2E arrancan App y Backoffice; instala las dependencias en ambos.
+`CHROME_PATH` permite usar un Chrome instalado en el equipo.
+
+## Consumers
+
+`src/consumers/warehouse.ts` expone una instantánea reactiva y transacciones
+asíncronas. Las pantallas consumen esta interfaz; los datos iniciales viven en
+`src/consumers/fixtures/` y no se importan desde las páginas.
+
+Las mutaciones validan y trabajan sobre una copia: stock y movimiento se publican
+juntos, después de guardar correctamente en `localStorage` (`estiba-warehouse-v1`).
+Los errores no publican cambios parciales. Al recargar se recupera el estado.
+Eliminar esa clave restablece los datos iniciales. No hay sincronización entre
+navegadores ni conexión a una API de producción.
+
+Flujos implementados: alta e importación JSON de artículos, ajuste de stock,
+registro de movimientos y reubicación completa, recepción, etapas de expedición,
+reserva, recogida y recepción de traspasos, asignación/bloqueo/retirada de lotes, recuento y aprobación,
+bloqueo de ubicaciones, configuración y registro local de invitaciones.
+
+Los informes agregan movimientos por periodo y almacén. El panel calcula el valor
+con disponible + reservado y coste unitario; identifica artículos sin valorar.
+Los costes, líneas de expedición y existencias iniciales son datos de la emulación,
+no datos reales de un ERP. Las fechas de los registros de referencia son de octubre
+2026: la caducidad se calcula contra la fecha actual, sin mantener alertas ficticias.
+
+## Alcance y decisiones pendientes
+
+- Identidad (login, MFA, recuperación y proveedores externos), envío de correo,
+  transportistas e impresoras industriales necesitan sus servicios reales.
+  No se simula un envío externo exitoso. Las invitaciones se registran localmente.
+- La impresión usa el navegador; no genera etiquetas SSCC homologadas.
+- La reubicación opera sobre todo el disponible de la ubicación principal. El
+  modelo actual no distribuye cantidades entre varias ubicaciones del mismo SKU.
+- Los nuevos traspasos incluyen reserva, recogida y recepción. Los registros
+  históricos de referencia sin líneas operativas se mantienen en consulta.
+- Se conserva el selector Sistema/Claro/Oscuro hasta decidir su ubicación de diseño.
+- La biblioteca compartida está en `../shared/ui`; ver `../shared/README.md`.

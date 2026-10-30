@@ -3,7 +3,7 @@ import type {
   ReceiptOrder,
   ShipmentOrder,
   TransferRecord,
-} from "../types";
+} from "../../types";
 
 export const receipts: ReceiptOrder[] = [
   {

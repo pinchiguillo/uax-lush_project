@@ -12,7 +12,12 @@ import {
   WarehouseBadge,
   downloadCsv,
 } from "@estiba/ui";
-import { shipments, warehouses } from "../data";
+import {
+  useWarehouse,
+  runAction,
+  recordMovement,
+  normalizeSearch,
+} from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, ShipmentStatus } from "../types";
 
@@ -25,6 +30,7 @@ const shipmentTone: Record<ShipmentStatus, BadgeTone> = {
 };
 
 export function Shipments() {
+  const { shipments, warehouses, shipmentLines } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -33,8 +39,9 @@ export function Shipments() {
 
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | ShipmentStatus>("all");
-  const [selectedCode, setSelectedCode] = useState(shipments[0].code);
+  const [selectedCode, setSelectedCode] = useState(shipments[0]?.code || "");
   const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
 
   const scopedShipments = shipments.filter(
     (s) => scope === "all" || s.warehouse === scope,
@@ -42,20 +49,24 @@ export function Shipments() {
   const rows = scopedShipments.filter(
     (s) =>
       (tab === "all" || s.status === tab) &&
-      `${s.code} ${s.customer} ${s.destinationCity} ${s.carrier} ${s.operator}`
-        .toLowerCase()
-        .includes(q.toLowerCase()),
+      normalizeSearch(
+        `${s.code} ${s.customer} ${s.destinationCity} ${s.carrier} ${s.operator}`,
+      ).includes(normalizeSearch(q)),
   );
-  const selected =
-    rows.find((s) => s.code === selectedCode) || rows[0] || shipments[0];
+  const selected = rows.find((s) => s.code === selectedCode) || rows[0];
 
-  const warehouseRows = warehouses.filter(
-    (w) => scope === "all" || w.code === scope,
-  );
-  const totalShipped = warehouseRows.reduce((n, w) => n + w.shipped, 0);
-  const totalPacked = warehouseRows.reduce((n, w) => n + w.packed, 0);
-  const totalPicking = warehouseRows.reduce((n, w) => n + w.picking, 0);
-  const totalLate = warehouseRows.reduce((n, w) => n + w.late, 0);
+  const totalShipped = scopedShipments.filter(
+    (s) => s.status === "Expedido",
+  ).length;
+  const totalPacked = scopedShipments.filter(
+    (s) => s.status === "Empaquetado",
+  ).length;
+  const totalPicking = scopedShipments.filter(
+    (s) => s.status === "En picking",
+  ).length;
+  const totalLate = scopedShipments.filter(
+    (s) => s.status === "Con retraso",
+  ).length;
 
   return (
     <>
@@ -99,9 +110,17 @@ export function Shipments() {
         <Button
           variant="primary"
           onClick={() =>
-            setNotice(
-              "El lanzamiento de una nueva ola de picking agrupará los pedidos pendientes según transportista y hora de corte cuando se conecte el backend.",
-            )
+            runAction((d) => {
+              d.shipments
+                .filter(
+                  (s) =>
+                    (scope === "all" || s.warehouse === scope) &&
+                    s.status === "Pendiente",
+                )
+                .forEach((s) => {
+                  s.status = "En picking";
+                });
+            }, setNotice)
           }
         >
           Lanzar ola de picking
@@ -110,7 +129,7 @@ export function Shipments() {
 
       <div className="kpi-grid">
         <Kpi
-          label="Expedidas hoy"
+          label="Expedidas"
           value={String(totalShipped)}
           note="En ruta o cargadas en camión"
         />
@@ -231,14 +250,17 @@ export function Shipments() {
           {rows.length === 0 && <Empty />}
           <div className="table-footer">
             <span>
-              Mostrando {rows.length} expediciones representativas · 23 con
-              retraso en el total consolidado
+              Mostrando {rows.length} expediciones representativas
+              {totalLate > 0 ? ` · ${totalLate} con retraso` : ""}
             </span>
           </div>
         </section>
 
         {selected && (
-          <aside className="panel detail-pane" aria-label="Detalle de expedición">
+          <aside
+            className="panel detail-pane"
+            aria-label="Detalle de expedición"
+          >
             <div className="panel-heading">
               <div>
                 <h2>{selected.code}</h2>
@@ -246,7 +268,9 @@ export function Shipments() {
                   Hora de corte {selected.cutoff}
                 </small>
               </div>
-              <Badge tone={shipmentTone[selected.status]}>{selected.status}</Badge>
+              <Badge tone={shipmentTone[selected.status]}>
+                {selected.status}
+              </Badge>
             </div>
             <div className="detail-body">
               <p className="font-semibold">{selected.customer}</p>
@@ -286,31 +310,74 @@ export function Shipments() {
                 </dl>
               </section>
 
-              {selected.notes && (
-                <p className="alert">{selected.notes}</p>
-              )}
+              <section>
+                <h3>Artículos de la orden</h3>
+                {shipmentLines[selected.code]?.map((line) => (
+                  <p key={line.sku}>
+                    {line.sku} · {line.qty} uds
+                  </p>
+                ))}
+              </section>
+              {selected.notes && <p className="alert">{selected.notes}</p>}
 
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  disabled={selected.status === "Expedido"}
-                  onClick={() =>
-                    setNotice(
-                      `La confirmación de salida y generación de carta de porte para ${selected.code} se conectará con el servicio de expediciones.`,
-                    )
-                  }
+                  disabled={selected.status === "Expedido" || busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      await runAction((d) => {
+                        const s = d.shipments.find(
+                          (s) => s.code === selected.code,
+                        )!;
+                        if (s.status === "Expedido")
+                          throw Error("La orden ya está expedida.");
+                        if (s.status === "En picking") {
+                          s.status = "Empaquetado";
+                          return;
+                        }
+                        if (s.status !== "Empaquetado") {
+                          s.status = "En picking";
+                          return;
+                        }
+                        const lines = d.shipmentLines[s.code];
+                        if (!lines?.length)
+                          throw Error(
+                            "La orden no contiene líneas de artículos.",
+                          );
+                        for (const line of lines) {
+                          const item = d.items.find(
+                            (i) =>
+                              i.sku === line.sku && i.warehouse === s.warehouse,
+                          );
+                          recordMovement(d, {
+                            sku: line.sku,
+                            warehouse: s.warehouse,
+                            itemName: item?.name || "",
+                            type: "Expedición",
+                            qty: -line.qty,
+                            origin: item?.loc || "",
+                            destination: s.destinationCity,
+                            note: s.code,
+                          });
+                        }
+                        s.status = "Expedido";
+                      }, setNotice);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                 >
-                  Confirmar carga y salida
+                  {selected.status === "En picking"
+                    ? "Confirmar empaquetado"
+                    : selected.status === "Empaquetado" ||
+                        selected.status === "Expedido"
+                      ? "Confirmar carga y salida"
+                      : "Iniciar picking"}
                 </Button>
-                <Button
-                  onClick={() =>
-                    setNotice(
-                      `Las etiquetas SSCC de los ${selected.pallets} palés de ${selected.code} requieren conexión con la impresora térmica de muelle.`,
-                    )
-                  }
-                >
-                  Imprimir etiquetas SSCC
-                </Button>
+                <Button onClick={() => window.print()}>Imprimir orden</Button>
                 {selected.warehouse === "SVQ-04" && (
                   <Link className="text-link mt-2" to="/transfers/new">
                     Solicitar traspaso de reposición{" "}

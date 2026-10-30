@@ -10,27 +10,105 @@ import {
   WarehouseBadge,
   downloadCsv,
 } from "@estiba/ui";
-import { dashboardActivity, dashboardAttention, warehouses } from "../data";
+import {
+  useWarehouse,
+  stockStatus,
+  inventoryValue,
+} from "../consumers/warehouse";
 
 export function Dashboard() {
+  const {
+    warehouses: baseWarehouses,
+    items,
+    movements,
+    lots,
+    shipments,
+    receipts,
+    updatedAt,
+  } = useWarehouse();
+  const warehouses = baseWarehouses.map((w) => {
+    const stock = items.filter((i) => i.warehouse === w.code);
+    const orders = shipments.filter((s) => s.warehouse === w.code);
+    return {
+      ...w,
+      shipped: orders.filter((s) => s.status === "Expedido").length,
+      packed: orders.filter((s) => s.status === "Empaquetado").length,
+      picking: orders.filter((s) => s.status === "En picking").length,
+      pending: orders.filter((s) => s.status === "Pendiente").length,
+      late: orders.filter((s) => s.status === "Con retraso").length,
+      low: stock.filter((i) => stockStatus(i) === "low").length,
+      out: stock.filter((i) => stockStatus(i) === "out").length,
+      rec: String(
+        receipts.filter(
+          (r) => r.warehouse === w.code && r.status === "Confirmada",
+        ).length,
+      ),
+    };
+  });
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
     ? requestedScope
     : "all";
   const rows = warehouses.filter((w) => scope === "all" || w.code === scope);
+  const scopedItems = items.filter(
+    (i) => scope === "all" || i.warehouse === scope,
+  );
+  const valuation = inventoryValue(scopedItems);
+  const dashboardActivity = movements
+    .filter((m) => scope === "all" || m.warehouse === scope)
+    .slice(0, 5)
+    .map((m) => [
+      m.operator,
+      `${m.type}: ${m.qty} uds de ${m.itemName} en ${m.warehouse}`,
+      `${m.date} ${m.time}`,
+    ]);
+  const dashboardAttention: string[][] = [];
+  const out = scopedItems.filter((i) => stockStatus(i) === "out").length;
+  const late = rows.reduce((n, w) => n + w.late, 0);
+  const expiring = lots.filter(
+    (l) =>
+      (scope === "all" || l.warehouse === scope) &&
+      l.daysLeft >= 0 &&
+      l.daysLeft <= 7,
+  ).length;
+  const query = scope === "all" ? "" : `?warehouse=${scope}`;
+  if (out)
+    dashboardAttention.push([
+      "danger",
+      `${out} artículos sin stock`,
+      "Revisa las existencias por almacén.",
+      "Ver inventario",
+      `/inventory${query}`,
+    ]);
+  if (late)
+    dashboardAttention.push([
+      "warning",
+      `${late} expediciones con retraso`,
+      "Revisa las órdenes pendientes de salida.",
+      "Ver expediciones",
+      `/shipments${query}`,
+    ]);
+  if (expiring)
+    dashboardAttention.push([
+      "warning",
+      `${expiring} lotes caducan en los próximos 7 días`,
+      "Prioriza la salida de los lotes vigentes.",
+      "Ver lotes",
+      `/lots${query}`,
+    ]);
   return (
     <>
       <PageHeader
         title="Panel"
         subtitle={
           scope === "all"
-            ? "Vista consolidada de los 4 almacenes, viernes 2 de octubre"
+            ? `Vista consolidada de ${warehouses.length} almacenes`
             : `Vista del almacén ${scope}`
         }
       >
         <span className="subtle text-xs self-center mr-2">
-          Actualizado hace 2 min
+          Actualizado: {new Date(updatedAt).toLocaleTimeString("es-ES")}
         </span>
         <Button
           icon="download"
@@ -47,11 +125,14 @@ export function Dashboard() {
       <div className="kpi-grid">
         <Kpi
           label="Valor del inventario"
-          value={scope === "all" ? "2,48 M€" : "—"}
+          value={valuation.amount.toLocaleString("es-ES", {
+            style: "currency",
+            currency: "EUR",
+          })}
           note={
-            scope === "all"
-              ? "+3,2 % frente a la semana pasada"
-              : "Valor por almacén no disponible"
+            valuation.missing
+              ? `${valuation.missing} artículos pendientes de valorar`
+              : "Disponible y reservado, valorados a coste unitario"
           }
         />
         <Kpi
@@ -61,7 +142,7 @@ export function Dashboard() {
           warning
         />
         <Kpi
-          label="Expediciones de hoy"
+          label="Expediciones registradas"
           value={`${rows.reduce((n, w) => n + w.shipped, 0)}`}
           note={`${rows.reduce((n, w) => n + w.late, 0)} con retraso`}
           warning
@@ -76,8 +157,11 @@ export function Dashboard() {
       <div className="split-layout">
         <Panel
           title="Requiere atención"
-          action={<Badge tone="warning">5</Badge>}
+          action={<Badge tone="warning">{dashboardAttention.length}</Badge>}
         >
+          {dashboardAttention.length === 0 && (
+            <p className="p-5 muted">No hay alertas pendientes.</p>
+          )}
           {dashboardAttention.map(([tone, title, description, cta, to]) => (
             <div className="attention-row" key={title}>
               <Icon
@@ -97,7 +181,7 @@ export function Dashboard() {
         </Panel>
         <Panel title="Actividad reciente">
           {dashboardActivity.map(([name, action, time]) => (
-            <div className="activity-row" key={name}>
+            <div className="activity-row" key={`${name}-${time}-${action}`}>
               <Avatar name={name} />
               <div>
                 <p>
@@ -114,7 +198,9 @@ export function Dashboard() {
       </div>
       <Panel
         title="Almacenes"
-        action={<span className="subtle text-xs">Expedido / total de hoy</span>}
+        action={
+          <span className="subtle text-xs">Expedido / total registrado</span>
+        }
       >
         <div className="table-scroll">
           <table>
@@ -123,7 +209,7 @@ export function Dashboard() {
                 {[
                   "Almacén",
                   "Ocupación",
-                  "Expediciones de hoy",
+                  "Expediciones registradas",
                   "Con retraso",
                   "Recepciones",
                   "Bajo mínimo",
@@ -173,7 +259,7 @@ export function Dashboard() {
                           <span
                             key={i}
                             style={{
-                              width: `${(100 * n) / (w.shipped + w.packed + w.picking + w.pending)}%`,
+                              width: `${(100 * n) / (w.shipped + w.packed + w.picking + w.pending || 1)}%`,
                               background: [
                                 "var(--stage-shipped)",
                                 "var(--stage-packed)",

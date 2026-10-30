@@ -5,7 +5,7 @@ COPY backoffice/package.json backoffice/package-lock.json ./
 RUN npm ci
 
 FROM deps AS source
-COPY packages /workspace/packages
+COPY shared /workspace/shared
 COPY backoffice /workspace/backoffice
 
 FROM source AS test

@@ -172,13 +172,6 @@ export function Modal({
     </dialog>
   );
 }
-export function DemoNotice() {
-  return (
-    <div className="demo-notice">
-      Vista previa · Datos de ejemplo. Las operaciones no se envían al servidor.
-    </div>
-  );
-}
 export function downloadCsv(name: string, rows: string[][]) {
   const safe = (s: string) =>
     '"' + (/^[=+@-]/.test(s) ? "'" + s : s).replaceAll('"', '""') + '"';

@@ -1,3 +1,4 @@
+import { OperationForm } from "../components/OperationForm";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -11,7 +12,12 @@ import {
   WarehouseBadge,
   downloadCsv,
 } from "@estiba/ui";
-import { receipts, warehouses } from "../data";
+import {
+  useWarehouse,
+  runAction,
+  recordMovement,
+  normalizeSearch,
+} from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, ReceiptStatus } from "../types";
 
@@ -24,6 +30,7 @@ const receiptTone: Record<ReceiptStatus, BadgeTone> = {
 };
 
 export function Receipts() {
+  const { receipts, warehouses } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -32,8 +39,10 @@ export function Receipts() {
 
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | ReceiptStatus>("all");
-  const [selectedCode, setSelectedCode] = useState(receipts[0].code);
+  const [selectedCode, setSelectedCode] = useState(receipts[0]?.code || "");
   const [notice, setNotice] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const scopedReceipts = receipts.filter(
     (r) => scope === "all" || r.warehouse === scope,
@@ -41,12 +50,11 @@ export function Receipts() {
   const rows = scopedReceipts.filter(
     (r) =>
       (tab === "all" || r.status === tab) &&
-      `${r.code} ${r.supplier} ${r.asn} ${r.dock} ${r.operator}`
-        .toLowerCase()
-        .includes(q.toLowerCase()),
+      normalizeSearch(
+        `${r.code} ${r.supplier} ${r.asn} ${r.dock} ${r.operator}`,
+      ).includes(normalizeSearch(q)),
   );
-  const selected =
-    rows.find((r) => r.code === selectedCode) || rows[0] || receipts[0];
+  const selected = rows.find((r) => r.code === selectedCode) || rows[0];
 
   return (
     <>
@@ -54,7 +62,7 @@ export function Receipts() {
         title="Recepciones"
         subtitle={
           scope === "all"
-            ? "11 recepciones previstas hoy en muelles de entrada · 6 completadas"
+            ? "Recepciones en muelles de entrada"
             : `Muelles de entrada y descargas en ${scope}`
         }
       >
@@ -85,39 +93,37 @@ export function Receipts() {
         >
           Exportar
         </Button>
-        <Button
-          icon="plus"
-          variant="primary"
-          onClick={() =>
-            setNotice(
-              "El alta de avisos de expedición (ASN) y reserva de muelles se conectará con el módulo de compras.",
-            )
-          }
-        >
+        <Button icon="plus" variant="primary" onClick={() => setCreating(true)}>
           Nueva recepción
         </Button>
       </PageHeader>
 
       <div className="kpi-grid">
         <Kpi
-          label="Previstas hoy"
-          value="11"
-          note="6 confirmadas · 5 en curso o pendientes"
+          label="Recepciones registradas"
+          value={String(scopedReceipts.length)}
+          note="En los almacenes seleccionados"
         />
         <Kpi
           label="En descarga y control"
-          value="2"
-          note="Muelles M-E1 y M-E3 ocupados en MAD-01"
+          value={String(
+            scopedReceipts.filter((r) =>
+              ["En descarga", "Control de calidad"].includes(r.status),
+            ).length,
+          )}
+          note="En los almacenes seleccionados"
         />
         <Kpi
-          label="Palés recibidos hoy"
-          value="42 / 58"
-          note="72 % del volumen programado"
+          label="Palés recibidos"
+          value={`${scopedReceipts.reduce((n, r) => n + r.palletsReceived, 0)} / ${scopedReceipts.reduce((n, r) => n + r.palletsExpected, 0)}`}
+          note="En los almacenes seleccionados"
         />
         <Kpi
           label="Con incidencia"
-          value="1"
-          note="RC-2294 con entrega parcial en SVQ-04"
+          value={String(
+            scopedReceipts.filter((r) => r.status === "Incidencia").length,
+          )}
+          note="En los almacenes seleccionados"
           warning
         />
       </div>
@@ -244,13 +250,20 @@ export function Receipts() {
         </section>
 
         {selected && (
-          <aside className="panel detail-pane" aria-label="Detalle de recepción">
+          <aside
+            className="panel detail-pane"
+            aria-label="Detalle de recepción"
+          >
             <div className="panel-heading">
               <div>
                 <h2>{selected.code}</h2>
-                <small className="font-mono subtle">Albarán {selected.asn}</small>
+                <small className="font-mono subtle">
+                  Albarán {selected.asn}
+                </small>
               </div>
-              <Badge tone={receiptTone[selected.status]}>{selected.status}</Badge>
+              <Badge tone={receiptTone[selected.status]}>
+                {selected.status}
+              </Badge>
             </div>
             <div className="detail-body">
               <p className="font-semibold">{selected.supplier}</p>
@@ -293,28 +306,62 @@ export function Receipts() {
                 </div>
               </section>
 
-              {selected.notes && (
-                <p className="alert">{selected.notes}</p>
-              )}
+              {selected.notes && <p className="alert">{selected.notes}</p>}
 
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  disabled={selected.status === "Confirmada"}
-                  onClick={() =>
-                    setNotice(
-                      `La confirmación definitiva de ${selected.code} actualizará el stock disponible cuando la API esté conectada.`,
-                    )
-                  }
+                  disabled={selected.status === "Confirmada" || busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      await runAction((d) => {
+                        const r = d.receipts.find(
+                          (r) => r.code === selected.code,
+                        )!;
+                        if (r.status === "Confirmada")
+                          throw Error("La recepción ya está confirmada.");
+                        for (const line of r.lines) {
+                          if (line.received)
+                            recordMovement(d, {
+                              sku: line.sku,
+                              itemName: line.name,
+                              warehouse: r.warehouse,
+                              type: "Recepción",
+                              qty: line.received,
+                              origin: r.dock,
+                              destination: line.destLoc,
+                            });
+                        }
+                        r.status = "Confirmada";
+                      }, setNotice);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                 >
                   Confirmar entrada
                 </Button>
                 <Button
-                  onClick={() =>
-                    setNotice(
-                      `El parte de incidencia para ${selected.code} se enviará a compras al conectar el backend.`,
-                    )
-                  }
+                  disabled={busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      await runAction((d) => {
+                        const r = d.receipts.find(
+                          (r) => r.code === selected.code,
+                        )!;
+                        if (r.status === "Confirmada")
+                          throw Error("La recepción ya está cerrada.");
+                        r.status = "Incidencia";
+                        r.notes = "Incidencia registrada: pendiente de revisión.";
+                      }, setNotice);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                 >
                   Registrar incidencia
                 </Button>
@@ -324,6 +371,13 @@ export function Receipts() {
         )}
       </div>
 
+      {creating && (
+        <OperationForm
+          kind="receipt"
+          scope={scope}
+          onClose={() => setCreating(false)}
+        />
+      )}
       <ActionModal notice={notice} onClose={() => setNotice("")} />
     </>
   );

@@ -1,4 +1,4 @@
-import type { InventoryItem, LotRecord, MovementRecord } from "../types";
+import type { InventoryItem, LotRecord, MovementRecord } from "../../types";
 
 export const items: InventoryItem[] = [
   {
@@ -14,6 +14,7 @@ export const items: InventoryItem[] = [
     st: "out",
     o: [240, 90, 0],
     ean: "8412345001203",
+    unitCost: 9.5,
   },
   {
     sku: "ET-100-150",
@@ -28,6 +29,7 @@ export const items: InventoryItem[] = [
     st: "out",
     o: [75, 20, 12],
     ean: "8412345002118",
+    unitCost: 7.8,
   },
   {
     sku: "CJ-6040-DC",
@@ -42,6 +44,7 @@ export const items: InventoryItem[] = [
     st: "low",
     o: [1240, 380, 0],
     ean: "8412345000107",
+    unitCost: 2.4,
   },
   {
     sku: "CJ-4030-SC",
@@ -56,6 +59,7 @@ export const items: InventoryItem[] = [
     st: "low",
     o: [310, 600, 45],
     ean: "8412345000114",
+    unitCost: 1.2,
   },
   {
     sku: "PL-1208-EU",
@@ -70,6 +74,7 @@ export const items: InventoryItem[] = [
     st: "low",
     o: [180, 520, 60],
     ean: "8412345003009",
+    unitCost: 15,
   },
   {
     sku: "CN-48-MRR",
@@ -84,6 +89,7 @@ export const items: InventoryItem[] = [
     st: "low",
     o: [0, 0, 0],
     ean: "8412345001401",
+    unitCost: 1.75,
   },
   {
     sku: "GU-NIT-L",
@@ -98,6 +104,7 @@ export const items: InventoryItem[] = [
     st: "low",
     o: [35, 140, 8],
     ean: "8412345004501",
+    unitCost: 6.5,
   },
   {
     sku: "PR-ESQ-35",
@@ -112,6 +119,7 @@ export const items: InventoryItem[] = [
     st: "ok",
     o: [900, 3200, 400],
     ean: "8412345001609",
+    unitCost: 0.8,
   },
   {
     sku: "BL-ZIP-23",
@@ -126,6 +134,7 @@ export const items: InventoryItem[] = [
     st: "ok",
     o: [900, 220, 130],
     ean: "8412345001708",
+    unitCost: 3.2,
   },
   {
     sku: "FL-BUR-10",
@@ -140,6 +149,7 @@ export const items: InventoryItem[] = [
     st: "ok",
     o: [16, 22, 5],
     ean: "8412345001807",
+    unitCost: 12,
   },
   {
     sku: "PE-FRA-RJ",
@@ -154,6 +164,7 @@ export const items: InventoryItem[] = [
     st: "ok",
     o: [40, 12, 0],
     ean: "8412345002200",
+    unitCost: 2.6,
   },
   {
     sku: "FJ-PP-16",
@@ -168,6 +179,7 @@ export const items: InventoryItem[] = [
     st: "blocked",
     o: [60, 30, 0],
     ean: "8412345001906",
+    unitCost: 18,
   },
 ];
 

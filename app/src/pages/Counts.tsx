@@ -1,3 +1,4 @@
+import { OperationForm } from "../components/OperationForm";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -6,12 +7,18 @@ import {
   Button,
   Empty,
   Kpi,
+  Modal,
   PageHeader,
   SearchInput,
   WarehouseBadge,
   downloadCsv,
 } from "@estiba/ui";
-import { cycleCounts, warehouses } from "../data";
+import {
+  useWarehouse,
+  runAction,
+  recordMovement,
+  normalizeSearch,
+} from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, CountStatus } from "../types";
 
@@ -23,6 +30,7 @@ const countTone: Record<CountStatus, BadgeTone> = {
 };
 
 export function Counts() {
+  const { cycleCounts, warehouses } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -31,8 +39,11 @@ export function Counts() {
 
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | CountStatus>("all");
-  const [selectedCode, setSelectedCode] = useState(cycleCounts[0].code);
+  const [selectedCode, setSelectedCode] = useState(cycleCounts[0]?.code || "");
   const [notice, setNotice] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [counting, setCounting] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const scopedCounts = cycleCounts.filter(
     (c) => scope === "all" || c.warehouse === scope,
@@ -40,12 +51,11 @@ export function Counts() {
   const rows = scopedCounts.filter(
     (c) =>
       (tab === "all" || c.status === tab) &&
-      `${c.code} ${c.zone} ${c.scope} ${c.operator}`
-        .toLowerCase()
-        .includes(q.toLowerCase()),
+      normalizeSearch(`${c.code} ${c.zone} ${c.scope} ${c.operator}`).includes(
+        normalizeSearch(q),
+      ),
   );
-  const selected =
-    rows.find((c) => c.code === selectedCode) || rows[0] || cycleCounts[0];
+  const selected = rows.find((c) => c.code === selectedCode) || rows[0];
 
   return (
     <>
@@ -53,7 +63,7 @@ export function Counts() {
         title="Recuentos"
         subtitle={
           scope === "all"
-            ? "Recuentos cíclicos y auditorías de ubicación · 1 pendiente de aprobación en MAD-01"
+            ? "Recuentos cíclicos y auditorías de ubicación"
             : `Auditorías e inventario físico en ${scope}`
         }
       >
@@ -84,15 +94,7 @@ export function Counts() {
         >
           Exportar
         </Button>
-        <Button
-          icon="plus"
-          variant="primary"
-          onClick={() =>
-            setNotice(
-              "La planificación de nuevos recuentos cíclicos por pasillo o rotación ABC requiere conexión con la API de inventario.",
-            )
-          }
-        >
+        <Button icon="plus" variant="primary" onClick={() => setCreating(true)}>
           Nuevo recuento
         </Button>
       </PageHeader>
@@ -100,24 +102,29 @@ export function Counts() {
       <div className="kpi-grid">
         <Kpi
           label="Recuentos activos"
-          value="2"
-          note="CT-0109 en MAD-01 y CT-0110 en BCN-02"
+          value={String(
+            scopedCounts.filter((c) => c.status !== "Aprobado").length,
+          )}
+          note="En los almacenes seleccionados"
         />
         <Kpi
           label="Pendientes de aprobar"
-          value="1"
-          note="Pasillo 07 en MAD-01 (−12 uds netas)"
+          value={String(
+            scopedCounts.filter((c) => c.status === "Pendiente de aprobar")
+              .length,
+          )}
+          note="En los almacenes seleccionados"
           warning
         />
         <Kpi
           label="Ubicaciones verificadas"
-          value="92 / 130"
-          note="En el plan semanal de los 4 almacenes"
+          value={`${scopedCounts.reduce((n, c) => n + c.locationsCounted, 0)} / ${scopedCounts.reduce((n, c) => n + c.locationsTotal, 0)}`}
+          note="En los almacenes seleccionados"
         />
         <Kpi
-          label="Exactitud de stock (ERI)"
-          value="99,1 %"
-          note="+0,3 ptos respecto al mes anterior"
+          label="Diferencia neta de unidades"
+          value={String(scopedCounts.reduce((n, c) => n + c.netDiff, 0))}
+          note="En los almacenes seleccionados"
         />
       </div>
 
@@ -237,8 +244,8 @@ export function Counts() {
           {rows.length === 0 && <Empty />}
           <div className="table-footer">
             <span>
-              Los operarios proponen el conteo; la aprobación aplica el ajuste de
-              stock con firma de responsable
+              Los operarios proponen el conteo; la aprobación aplica el ajuste
+              de stock con firma de responsable
             </span>
           </div>
         </section>
@@ -315,23 +322,73 @@ export function Counts() {
               </section>
 
               <div className="flex flex-wrap gap-2 mt-4">
+                {["En curso", "Programado"].includes(selected.status) && (
+                  <Button onClick={() => setCounting(true)}>
+                    Registrar conteo
+                  </Button>
+                )}
                 <Button
                   variant="primary"
-                  disabled={selected.status !== "Pendiente de aprobar"}
-                  onClick={() =>
-                    setNotice(
-                      `La aprobación de ${selected.code} aplicará un ajuste de ${selected.netDiff} uds en ${selected.warehouse} cuando el backend esté conectado.`,
-                    )
-                  }
+                  disabled={selected.status !== "Pendiente de aprobar" || busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      await runAction((d) => {
+                        const c = d.cycleCounts.find(
+                          (c) => c.code === selected.code,
+                        )!;
+                        if (c.status !== "Pendiente de aprobar")
+                          throw Error(
+                            "El recuento no está pendiente de aprobar.",
+                          );
+                        for (const line of c.discrepancies) {
+                          const item = d.items.find(
+                            (i) =>
+                              i.sku === line.sku && i.warehouse === c.warehouse,
+                          );
+                          if (!item || item.disp !== line.expected)
+                            throw Error(
+                              "El stock ha cambiado desde el recuento. Solicita un segundo conteo.",
+                            );
+                          if (line.diff)
+                            recordMovement(d, {
+                              sku: line.sku,
+                              itemName: line.name,
+                              warehouse: c.warehouse,
+                              type: "Ajuste",
+                              qty: line.diff,
+                              origin: line.location,
+                              destination: line.location,
+                              note: c.code,
+                            });
+                        }
+                        c.status = "Aprobado";
+                      }, setNotice);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                 >
                   Aprobar y ajustar stock
                 </Button>
                 <Button
-                  onClick={() =>
-                    setNotice(
-                      `Se asignará un segundo conteo ciego de ${selected.zone} a otro operario al conectar la API.`,
-                    )
-                  }
+                  disabled={busy}
+                  onClick={async () => {
+                    if (busy) return;
+                    setBusy(true);
+                    try {
+                      await runAction((d) => {
+                        const c = d.cycleCounts.find(
+                          (c) => c.code === selected.code,
+                        )!;
+                        c.status = "En curso";
+                        c.locationsCounted = 0;
+                      }, setNotice);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
                 >
                   Pedir segundo conteo
                 </Button>
@@ -341,6 +398,60 @@ export function Counts() {
         )}
       </div>
 
+      {creating && (
+        <OperationForm
+          kind="count"
+          scope={scope}
+          onClose={() => setCreating(false)}
+        />
+      )}
+      {counting && selected && (
+        <Modal title="Registrar conteo" onClose={() => setCounting(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              void runAction((d) => {
+                const c = d.cycleCounts.find((c) => c.code === selected.code)!;
+                if (!c.discrepancies.length)
+                  throw Error(
+                    "El recuento no contiene artículos; crea un recuento por artículo.",
+                  );
+                for (const line of c.discrepancies) {
+                  const qty = Number(form.get(line.sku));
+                  const item = d.items.find(
+                    (i) => i.sku === line.sku && i.warehouse === c.warehouse,
+                  );
+                  if (!item || !Number.isInteger(qty) || qty < 0)
+                    throw Error("Comprueba las cantidades.");
+                  line.expected = item.disp;
+                  line.counted = qty;
+                  line.diff = qty - item.disp;
+                }
+                c.netDiff = c.discrepancies.reduce((n, l) => n + l.diff, 0);
+                c.locationsCounted = c.locationsTotal;
+                c.status = "Pendiente de aprobar";
+              }, setNotice).then((saved) => {
+                if (saved) setCounting(false);
+              });
+            }}
+          >
+            {selected.discrepancies.map((line) => (
+              <label className="form-field" key={line.sku}>
+                {line.name}
+                <input
+                  name={line.sku}
+                  type="number"
+                  min="0"
+                  step="1"
+                  required
+                />
+              </label>
+            ))}
+            <Button type="submit">Guardar conteo</Button>
+          </form>
+        </Modal>
+      )}
       <ActionModal notice={notice} onClose={() => setNotice("")} />
     </>
   );
