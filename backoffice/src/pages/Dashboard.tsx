@@ -1,7 +1,9 @@
 import { Link } from "react-router-dom";
 import { Avatar, Badge, Icon, Kpi, PageHeader, Panel } from "@estiba/ui";
-import { events } from "../data";
+import { useBackoffice } from "../consumers/backoffice";
+
 export function Dashboard() {
+  const { events, dashboardAttention, dashboardTrials } = useBackoffice();
   return (
     <>
       <PageHeader title="Inicio" subtitle="Lunes 26 de octubre">
@@ -29,50 +31,16 @@ export function Dashboard() {
       <div className="split-layout">
         <Panel
           title="Requiere atención"
-          action={<Badge tone="warning">5</Badge>}
+          action={<Badge tone="warning">{dashboardAttention.length}</Badge>}
         >
-          {[
-            [
-              "Cobro fallido de Transportes Ferrán",
-              "La tarjeta ha caducado y van 2 intentos de 4. El siguiente es el miércoles 28 oct.",
-              "Ver cobro",
-              "/billing",
-            ],
-            [
-              "Frío Levante lleva 3 días suspendida",
-              "No ha pagado la factura de septiembre tras 4 intentos. Si no se resuelve, pasa a baja el 22 nov.",
-              "Ver cobro",
-              "/billing",
-            ],
-            [
-              "La prueba de Mercado Hostelero del Sur termina el viernes",
-              "Usan 3 de 3 almacenes y ya han importado 1.840 artículos. Lleva la cuenta Óscar Pita.",
-              "Ver organización",
-              "/organizations/ORG-0518",
-            ],
-            [
-              "Agroval Cooperativa pide más personas",
-              "Tienen 9 de 10 en el plan Profesional. Lo pidió Jorgina Sala, su administradora, el viernes por correo.",
-              "Ver organización",
-              "/organizations/ORG-0398",
-            ],
-            [
-              "Tienes una sesión de soporte abierta en Norvia Distribución",
-              "En solo lectura, como Lucía Martín. Quedan 18 min.",
-              "Ver vista previa de soporte",
-              "/support-preview",
-            ],
-          ].map(([t, d, label, to], i) => (
-            <div key={t} className="attention-row">
-              <Icon
-                name={i < 2 ? "danger" : "warning"}
-                className={i < 2 ? "danger" : "warning"}
-              />
+          {dashboardAttention.map((item) => (
+            <div key={item.title} className="attention-row">
+              <Icon name={item.tone} className={item.tone} />
               <div>
-                <h3>{t}</h3>
-                <p>{d}</p>
-                <Link className="text-link" to={to}>
-                  {label}
+                <h3>{item.title}</h3>
+                <p>{item.detail}</p>
+                <Link className="text-link" to={item.to}>
+                  {item.cta}
                   <Icon name="next" size={14} />
                 </Link>
               </div>
@@ -98,19 +66,13 @@ export function Dashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {[
-                    ["Mercado Hostelero del Sur", "30 oct", 4],
-                    ["Conservas Arnela", "3 nov", 2],
-                    ["Logística Duero", "5 nov", 3],
-                    ["Talleres Iruña", "6 nov", 1],
-                    ["Hortícola del Segura", "9 nov", 0],
-                  ].map(([name, date, n]) => (
-                    <tr key={name}>
+                  {dashboardTrials.map((trial) => (
+                    <tr key={trial.name}>
                       <td>
-                        {name}
-                        <small>Profesional</small>
+                        {trial.name}
+                        <small>{trial.plan}</small>
                       </td>
-                      <td>{date}</td>
+                      <td>{trial.ends}</td>
                       <td>
                         <div className="flex gap-1">
                           {[0, 1, 2, 3].map((i) => (
@@ -119,14 +81,14 @@ export function Dashboard() {
                               className="w-5 h-1.5 rounded"
                               style={{
                                 background:
-                                  i < Number(n)
+                                  i < trial.steps
                                     ? "var(--success)"
                                     : "var(--bg-muted)",
                               }}
                             />
                           ))}
                         </div>
-                        <small>{n} de 4</small>
+                        <small>{trial.steps} de 4</small>
                       </td>
                     </tr>
                   ))}

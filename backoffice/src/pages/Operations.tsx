@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   useBrand,
@@ -6,42 +6,52 @@ import {
   Badge,
   Button,
   Empty,
+  ExportButton,
   Icon,
   Kpi,
   Modal,
   PageHeader,
   Panel,
   SearchInput,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
-import { events, invoices, organizations } from "../data";
+import {
+  useBackoffice,
+  backofficeConsumer,
+  normalizeSearch,
+} from "../consumers/backoffice";
+
 export function Billing() {
+  const { invoices } = useBackoffice();
   const [params] = useSearchParams(),
     [q, setQ] = useState(params.get("organization") || ""),
     [tab, setTab] = useState("Fallidos"),
     [message, setMessage] = useState("");
-  const rows = invoices.filter(
-    (f) =>
-      f.org.toLowerCase().includes(q.toLowerCase()) &&
-      (tab === "Fallidos" || tab === "Todas"),
-  );
+  const debouncedQ = useDebouncedValue(q, 150);
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return invoices.filter(
+      (f) =>
+        (!needle || normalizeSearch(f.org).includes(needle)) &&
+        (tab === "Fallidos" || tab === "Todas"),
+    );
+  }, [invoices, debouncedQ, tab]);
+
   return (
     <>
       <PageHeader
         title="Facturas y cobros"
         subtitle="Lo que no se ha podido cobrar y lo que falta por cobrar"
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("facturas.csv", [
-              ["Factura", "Organización", "Importe"],
-              ...rows.map((f) => [f.code, f.org, String(f.amount)]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="facturas.csv"
+          title="Facturas y cobros pendientes"
+          filters={`Pestaña: ${tab}${debouncedQ ? ` · Organización: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            ["Factura", "Organización", "Importe"],
+            ...rows.map((f) => [f.code, f.org, String(f.amount)]),
+          ]}
+        />
       </PageHeader>
       <div className="kpi-grid">
         <Kpi
@@ -71,6 +81,7 @@ export function Billing() {
           {["Fallidos", "Pendientes", "Pagadas", "Todas"].map((t) => (
             <button
               key={t}
+              type="button"
               className={t === tab ? "active" : ""}
               onClick={() => setTab(t)}
             >
@@ -142,11 +153,17 @@ export function Billing() {
                   <td>
                     <Button
                       disabled={!f.next}
-                      onClick={() =>
-                        setMessage(
-                          `No se ha realizado ningún cobro. El reintento de ${f.code} necesita la integración de pagos del backend.`,
-                        )
-                      }
+                      onClick={() => {
+                        void backofficeConsumer
+                          .retryInvoice(f.code)
+                          .catch((err) => {
+                            setMessage(
+                              err instanceof Error
+                                ? err.message
+                                : "No se pudo reintentar el cobro.",
+                            );
+                          });
+                      }}
                     >
                       Reintentar ahora
                     </Button>
@@ -167,38 +184,42 @@ export function Billing() {
     </>
   );
 }
+
 export function Audit() {
   const brand = useBrand();
+  const { events } = useBackoffice();
   const [q, setQ] = useState(""),
     [period, setPeriod] = useState(7),
     [who, setWho] = useState("all"),
     [type, setType] = useState("all");
-  const rows = events.filter(
-    (e) =>
-      e.age < period &&
-      (who === "all" || e.name === who) &&
-      (type === "all" || e.type === type) &&
-      `${e.org} ${e.action} ${e.ticket}`
-        .toLowerCase()
-        .includes(q.toLowerCase()),
-  );
+  const debouncedQ = useDebouncedValue(q, 150);
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return events.filter(
+      (e) =>
+        e.age < period &&
+        (who === "all" || e.name === who) &&
+        (type === "all" || e.type === type) &&
+        (!needle ||
+          normalizeSearch(`${e.org} ${e.action} ${e.ticket}`).includes(needle)),
+    );
+  }, [events, period, who, type, debouncedQ]);
+
   return (
     <>
       <PageHeader
         title="Auditoría"
         subtitle={`Todo lo que hace el equipo de ${brand.name} en las cuentas de los clientes. No se puede editar ni borrar.`}
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("auditoria.csv", [
-              ["Quién", "Acción", "Motivo"],
-              ...rows.map((e) => [e.name, e.action, e.reason]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="auditoria.csv"
+          title="Registro inmutable de auditoría"
+          filters={`Periodo: ${period} días · Quién: ${who} · Tipo: ${type}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            ["Quién", "Acción", "Motivo"],
+            ...rows.map((e) => [e.name, e.action, e.reason]),
+          ]}
+        />
       </PageHeader>
       <section className="panel">
         <div className="toolbar">
@@ -272,71 +293,22 @@ export function Audit() {
     </>
   );
 }
-const people = [
-  {
-    id: "jr",
-    name: "Jorge Ruiz",
-    email: "jorge.ruiz@example.com",
-    org: "Norvia Distribución",
-    role: "Responsable",
-    status: "Activa",
-    mfa: true,
-  },
-  {
-    id: "jm",
-    name: "Jorge Martín",
-    email: "jorge.martin@example.com",
-    org: "Papelera del Turia",
-    role: "Solo consulta",
-    status: "Activa",
-    mfa: true,
-  },
-  {
-    id: "js",
-    name: "Jorgina Sala",
-    email: "jorgina.sala@example.com",
-    org: "Agroval Cooperativa",
-    role: "Administradora",
-    status: "Activa",
-    mfa: true,
-  },
-  {
-    id: "jrp",
-    name: "Jorge Ruiz Prieto",
-    email: "jruizprieto@example.com",
-    org: "Frío Levante",
-    role: "Operario",
-    status: "Activa",
-    mfa: false,
-  },
-  {
-    id: "jp",
-    name: "Jorge P.",
-    email: "jorge.p@example.com",
-    org: "Mercado Hostelero del Sur",
-    role: "Operario",
-    status: "Invitación pendiente",
-    mfa: false,
-  },
-  {
-    id: "jv",
-    name: "Jorge Vidal",
-    email: "jorge.vidal@example.com",
-    org: "Química Nervión",
-    role: "Responsable",
-    status: "Bloqueada",
-    mfa: true,
-  },
-];
+
 export function People() {
+  const { people } = useBackoffice();
   const [q, setQ] = useState("jorg"),
     [sel, setSel] = useState(people[0]),
     [modal, setModal] = useState(false),
     [reason, setReason] = useState(""),
     [message, setMessage] = useState("");
-  const rows = people.filter((p) =>
-    `${p.name} ${p.email}`.toLowerCase().includes(q.toLowerCase()),
-  );
+  const debouncedQ = useDebouncedValue(q, 150);
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return people.filter(
+      (p) => !needle || normalizeSearch(`${p.name} ${p.email}`).includes(needle),
+    );
+  }, [people, debouncedQ]);
+
   return (
     <>
       <PageHeader
@@ -364,13 +336,19 @@ export function People() {
               <tbody>
                 {rows.map((p) => (
                   <tr
-                    className={p.id === sel.id ? "selected-row" : ""}
+                    className={`cursor-pointer ${p.id === sel.id ? "selected-row" : ""}`}
                     key={p.id}
+                    onClick={() => {
+                      setSel(p);
+                      setMessage("");
+                    }}
                   >
                     <td>
                       <button
+                        type="button"
                         className="flex gap-2 items-center text-left"
-                        onClick={() => {
+                        onClick={(e) => {
+                          e.stopPropagation();
                           setSel(p);
                           setMessage("");
                         }}
@@ -470,10 +448,15 @@ export function People() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (reason.trim())
-                setMessage(
-                  "No se ha restablecido la verificación. Esta acción requiere autorización y auditoría en el backend.",
-                );
+              void backofficeConsumer
+                .resetPersonMfa(sel.id, reason)
+                .catch((err) => {
+                  setMessage(
+                    err instanceof Error
+                      ? err.message
+                      : "No se pudo restablecer la verificación.",
+                  );
+                });
             }}
           >
             <label className="form-field">
@@ -507,8 +490,10 @@ export function People() {
     </>
   );
 }
+
 export function SupportSetup() {
   const brand = useBrand();
+  const { organizations } = useBackoffice();
   const { id } = useParams(),
     org = organizations.find((o) => o.id === id),
     [duration, setDuration] = useState(30),
@@ -633,6 +618,7 @@ export function SupportSetup() {
     </>
   );
 }
+
 export function SupportPreview() {
   return (
     <>

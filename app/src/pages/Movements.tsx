@@ -1,23 +1,25 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Avatar,
   Badge,
   Button,
   Empty,
+  ExportButton,
   Icon,
   Kpi,
   Modal,
   PageHeader,
+  Pagination,
   SearchInput,
   WarehouseBadge,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
 import {
   useWarehouse,
   warehouseConsumer,
-  recordMovement,
   normalizeSearch,
+  paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, MovementType } from "../types";
@@ -39,22 +41,53 @@ export function Movements() {
     : "all";
 
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 150);
   const [typeFilter, setTypeFilter] = useState<"all" | MovementType>("all");
-  const [selectedId, setSelectedId] = useState(movements[0]?.id || "");
+  const [page, setPage] = useState(1);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [adjustModal, setAdjustModal] = useState(false);
 
-  const scopedMovements = movements.filter(
-    (m) => scope === "all" || m.warehouse === scope,
+  const scopedMovements = useMemo(
+    () => movements.filter((m) => scope === "all" || m.warehouse === scope),
+    [movements, scope],
   );
-  const rows = scopedMovements.filter(
-    (m) =>
-      (typeFilter === "all" || m.type === typeFilter) &&
-      normalizeSearch(
-        `${m.id} ${m.sku} ${m.itemName} ${m.operator} ${m.reference} ${m.origin} ${m.destination} ${m.note || ""}`,
-      ).includes(normalizeSearch(q)),
+
+  const countsByType = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: scopedMovements.length,
+      Recepción: 0,
+      Expedición: 0,
+      Traspaso: 0,
+      Reubicación: 0,
+      Ajuste: 0,
+      totalUnits: 0,
+    };
+    for (const m of scopedMovements) {
+      counts[m.type] = (counts[m.type] || 0) + 1;
+      counts.totalUnits += Math.abs(m.qty);
+    }
+    return counts;
+  }, [scopedMovements]);
+
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return scopedMovements.filter(
+      (m) =>
+        (typeFilter === "all" || m.type === typeFilter) &&
+        (!needle ||
+          normalizeSearch(
+            `${m.id} ${m.sku} ${m.itemName} ${m.operator} ${m.reference} ${m.origin} ${m.destination} ${m.note || ""}`,
+          ).includes(needle)),
+    );
+  }, [scopedMovements, typeFilter, debouncedQ]);
+
+  const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
+
+  const selected = useMemo(
+    () => (selectedId ? rows.find((r) => r.id === selectedId) || null : null),
+    [rows, selectedId],
   );
-  const selected = rows.find((r) => r.id === selectedId) || rows[0];
 
   return (
     <>
@@ -62,45 +95,43 @@ export function Movements() {
         title="Movimientos"
         subtitle={
           scope === "all"
-            ? "Registro trazable de entradas, salidas, reubicaciones y ajustes en los 4 almacenes"
+            ? `Registro trazable de entradas, salidas, reubicaciones y ajustes en los ${warehouses.length} almacenes`
             : `Historial operativo del almacén ${scope}`
         }
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("movimientos.csv", [
-              [
-                "Código",
-                "Hora",
-                "Almacén",
-                "Tipo",
-                "SKU",
-                "Artículo",
-                "Cantidad",
-                "Origen",
-                "Destino",
-                "Operario",
-                "Referencia",
-              ],
-              ...rows.map((m) => [
-                m.id,
-                m.time,
-                m.warehouse,
-                m.type,
-                m.sku,
-                m.itemName,
-                String(m.qty),
-                m.origin,
-                m.destination,
-                m.operator,
-                m.reference,
-              ]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="movimientos.csv"
+          title="Historial de movimientos de inventario"
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Tipo: ${typeFilter}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            [
+              "Código",
+              "Hora",
+              "Almacén",
+              "Tipo",
+              "SKU",
+              "Artículo",
+              "Cantidad",
+              "Origen",
+              "Destino",
+              "Operario",
+              "Referencia",
+            ],
+            ...rows.map((m) => [
+              m.id,
+              m.time,
+              m.warehouse,
+              m.type,
+              m.sku,
+              m.itemName,
+              String(m.qty),
+              m.origin,
+              m.destination,
+              m.operator,
+              m.reference,
+            ]),
+          ]}
+        />
         <Button
           icon="plus"
           variant="primary"
@@ -113,28 +144,22 @@ export function Movements() {
       <div className="kpi-grid">
         <Kpi
           label="Movimientos registrados"
-          value={String(scopedMovements.length)}
+          value={String(countsByType.all)}
           note="En el registro seleccionado"
         />
         <Kpi
           label="Unidades movidas"
-          value={String(
-            scopedMovements.reduce((n, m) => n + Math.abs(m.qty), 0),
-          )}
+          value={String(countsByType.totalUnits)}
           note="En el registro seleccionado"
         />
         <Kpi
           label="Reubicaciones internas"
-          value={String(
-            scopedMovements.filter((m) => m.type === "Reubicación").length,
-          )}
+          value={String(countsByType.Reubicación)}
           note="En el registro seleccionado"
         />
         <Kpi
           label="Ajustes de inventario"
-          value={String(
-            scopedMovements.filter((m) => m.type === "Ajuste").length,
-          )}
+          value={String(countsByType.Ajuste)}
           note="En el registro seleccionado"
           warning
         />
@@ -144,45 +169,46 @@ export function Movements() {
         <section className="panel">
           <StatusTabs
             active={typeFilter}
-            onChange={setTypeFilter}
+            onChange={(next) => {
+              setTypeFilter(next);
+              setPage(1);
+            }}
             tabs={[
-              { key: "all", label: "Todos", count: scopedMovements.length },
+              { key: "all", label: "Todos", count: countsByType.all },
               {
                 key: "Recepción",
                 label: "Recepciones",
-                count: scopedMovements.filter((m) => m.type === "Recepción")
-                  .length,
+                count: countsByType.Recepción,
               },
               {
                 key: "Expedición",
                 label: "Expediciones",
-                count: scopedMovements.filter((m) => m.type === "Expedición")
-                  .length,
+                count: countsByType.Expedición,
               },
               {
                 key: "Traspaso",
                 label: "Traspasos",
-                count: scopedMovements.filter((m) => m.type === "Traspaso")
-                  .length,
+                count: countsByType.Traspaso,
               },
               {
                 key: "Reubicación",
                 label: "Reubicaciones",
-                count: scopedMovements.filter((m) => m.type === "Reubicación")
-                  .length,
+                count: countsByType.Reubicación,
               },
               {
                 key: "Ajuste",
                 label: "Ajustes",
-                count: scopedMovements.filter((m) => m.type === "Ajuste")
-                  .length,
+                count: countsByType.Ajuste,
               },
             ]}
           />
           <div className="toolbar">
             <SearchInput
               value={q}
-              onChange={setQ}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
               placeholder="Buscar por código, SKU, operario o documento"
             />
           </div>
@@ -199,16 +225,24 @@ export function Movements() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((m) => (
+                {paginated.data.map((m) => (
                   <tr
                     key={m.id}
-                    className={selected?.id === m.id ? "selected-row" : ""}
+                    className={`cursor-pointer ${selected?.id === m.id ? "selected-row" : ""}`}
+                    onClick={() =>
+                      setSelectedId((prev) => (prev === m.id ? null : m.id))
+                    }
                   >
                     <td>
                       <button
                         type="button"
                         className="text-left"
-                        onClick={() => setSelectedId(m.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedId((prev) =>
+                            prev === m.id ? null : m.id,
+                          );
+                        }}
                       >
                         <strong className="font-mono">{m.id}</strong>
                         <small>{m.time}</small>
@@ -256,13 +290,16 @@ export function Movements() {
             </table>
           </div>
           {rows.length === 0 && <Empty />}
-          <div className="table-footer">
-            <span>{rows.length} movimientos en la vista actual</span>
-            <span>Trazabilidad completa por lote y ubicación</span>
-          </div>
+          <Pagination
+            page={paginated.page}
+            pageSize={paginated.pageSize}
+            total={paginated.total}
+            onPageChange={setPage}
+            label="movimientos · Trazabilidad por lote y ubicación"
+          />
         </section>
 
-        {selected && (
+        {selected ? (
           <aside
             className="panel detail-pane"
             aria-label="Detalle del movimiento"
@@ -274,7 +311,19 @@ export function Movements() {
                   {selected.date} · {selected.time}
                 </small>
               </div>
-              <Badge tone={movementTone[selected.type]}>{selected.type}</Badge>
+              <div className="flex items-center gap-2">
+                <Badge tone={movementTone[selected.type]}>
+                  {selected.type}
+                </Badge>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Cerrar detalle"
+                  onClick={() => setSelectedId(null)}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
             </div>
             <div className="detail-body">
               <div className="flex items-center justify-between">
@@ -348,6 +397,16 @@ export function Movements() {
               </div>
             </div>
           </aside>
+        ) : (
+          <aside
+            className="panel detail-pane"
+            aria-label="Detalle del movimiento"
+          >
+            <Empty
+              title="Ningún movimiento seleccionado"
+              detail="Pulsa sobre cualquier movimiento de la tabla para ver su documento de origen, ubicaciones y observaciones."
+            />
+          </aside>
         )}
       </div>
 
@@ -361,22 +420,14 @@ export function Movements() {
               e.preventDefault();
               const data = new FormData(e.currentTarget);
               try {
-                await warehouseConsumer.mutate((d) => {
-                  const sku = String(data.get("sku"));
-                  const warehouse = String(data.get("warehouse"));
-                  const item = d.items.find(
-                    (i) => i.sku === sku && i.warehouse === warehouse,
-                  );
-                  recordMovement(d, {
-                    sku,
-                    warehouse,
-                    itemName: item?.name || "",
-                    type: data.get("type") as MovementType,
-                    qty: Number(data.get("qty")),
-                    origin: String(data.get("origin")),
-                    destination: String(data.get("destination")),
-                    note: String(data.get("note")),
-                  });
+                await warehouseConsumer.registerMovement({
+                  sku: String(data.get("sku")),
+                  warehouse: String(data.get("warehouse")),
+                  type: data.get("type") as MovementType,
+                  qty: Number(data.get("qty")),
+                  origin: String(data.get("origin")),
+                  destination: String(data.get("destination")),
+                  note: String(data.get("note")),
                 });
                 setAdjustModal(false);
                 setNotice("Movimiento registrado.");

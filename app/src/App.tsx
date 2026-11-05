@@ -1,18 +1,61 @@
+import { lazy, Suspense } from "react";
 import { useWarehouse } from "./consumers/warehouse";
+import { authConsumer, useAuth } from "./consumers/auth";
 import { Routes, Route, useLocation, Link } from "react-router-dom";
 import { Shell, PageHeader, Empty, Panel } from "@estiba/ui";
-import { Access, OrganizationChooser } from "./pages/Access";
 import { appRoutes, authPaths } from "./routes";
+
+const Access = lazy(() =>
+  import("./pages/Access").then((m) => ({ default: m.Access })),
+);
+const OrganizationChooser = lazy(() =>
+  import("./pages/Access").then((m) => ({ default: m.OrganizationChooser })),
+);
 
 export default function App() {
   const { settings, warehouses } = useWarehouse();
+  const { user, organizations } = useAuth();
   const { pathname } = useLocation();
-  if (authPaths.includes(pathname)) return <Access key={pathname} />;
-  if (pathname === "/organizations") return <OrganizationChooser />;
+  const activeWarehouseCodes = warehouses
+    .filter((w) => w.active !== false)
+    .map((w) => w.code);
+
+  if (authPaths.includes(pathname))
+    return (
+      <Suspense
+        fallback={
+          <div className="p-6 muted text-sm" role="status">
+            Cargando acceso…
+          </div>
+        }
+      >
+        <Access key={pathname} />
+      </Suspense>
+    );
+  if (pathname === "/organizations")
+    return (
+      <Suspense
+        fallback={
+          <div className="p-6 muted text-sm" role="status">
+            Cargando organizaciones…
+          </div>
+        }
+      >
+        <OrganizationChooser />
+      </Suspense>
+    );
   return (
     <Shell
       organizationName={settings.name}
-      warehouseCodes={warehouses.map((w) => w.code)}
+      warehouseCodes={activeWarehouseCodes}
+      user={user}
+      organizations={organizations}
+      onSelectOrganization={(org) => {
+        void authConsumer.selectOrganization(org.id);
+      }}
+      onLogout={() => {
+        void authConsumer.logout();
+      }}
     >
       <Routes>
         {appRoutes.map((route) => (

@@ -121,4 +121,36 @@ describe("warehouse consumer transactions", () => {
     expect(normalizeSearch("Cartón TÉRMICA")).toBe("carton termica");
     expect(lotDaysLeft("05 oct 2026", new Date(2026, 9, 30))).toBe(-25);
   });
+  it("seeds coherent lots, open shipments, transfers with lines and per-warehouse item status", async () => {
+    const snap = warehouseConsumer.getSnapshot();
+    const expiredLots = snap.lots.filter((l) => l.daysLeft < 0);
+    expect(expiredLots).toHaveLength(1);
+    expect(expiredLots[0].lot).toBe("LT-2602-X9");
+    expect(
+      snap.items.find((i) => i.sku === "FJ-PP-16" && i.warehouse === "MAD-01")
+        ?.st,
+    ).toBe("blocked");
+    expect(
+      snap.items.find((i) => i.sku === "FJ-PP-16" && i.warehouse === "BCN-02")
+        ?.st,
+    ).not.toBe("blocked");
+    for (const tr of snap.transfersList) {
+      expect((tr.lines ?? []).length).toBeGreaterThan(0);
+    }
+    const openShipments = snap.shipments.filter(
+      (s) => s.status !== "Expedido",
+    );
+    expect(openShipments.length).toBeGreaterThanOrEqual(4);
+    for (const sh of openShipments) {
+      const lines = snap.shipmentLines[sh.code] ?? [];
+      expect(lines.length).toBeGreaterThan(0);
+      for (const l of lines) {
+        const item = snap.items.find(
+          (i) => i.sku === l.sku && i.warehouse === sh.warehouse,
+        );
+        expect(item).toBeDefined();
+        expect(item!.disp).toBeGreaterThanOrEqual(l.qty);
+      }
+    }
+  });
 });

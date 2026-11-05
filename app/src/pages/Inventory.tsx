@@ -1,24 +1,26 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Badge,
   Button,
   Empty,
+  ExportButton,
   Icon,
   Modal,
   PageHeader,
+  Pagination,
   SearchInput,
   WarehouseBadge,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
 import {
   useWarehouse,
   normalizeSearch,
   stockStatus,
   warehouseConsumer,
-  recordMovement,
+  paginateRows,
 } from "../consumers/warehouse";
-import type { InventoryItem } from "../types";
+
 const states: Record<
   string,
   { label: string; tone: "danger" | "warning" | "success" | "neutral" }
@@ -34,154 +36,232 @@ const labels = {
   ok: "En stock",
   blocked: "Bloqueado",
 };
+
 export function Inventory() {
-  const { items, warehouses } = useWarehouse();
+  const { items, warehouses, loading, error: stateError } = useWarehouse();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(""),
     [filter, setFilter] = useState("all"),
-    [category, setCategory] = useState("all");
+    [category, setCategory] = useState("all"),
+    [page, setPage] = useState(1);
+  const debouncedQ = useDebouncedValue(q, 150);
   const [action, setAction] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+
   const warehouse = params.get("warehouse") || "all";
-  const scoped = items
-    .filter((i) => warehouse === "all" || i.warehouse === warehouse)
-    .map((i) => ({ ...i, st: stockStatus(i) }));
-  const rows = scoped.filter(
-    (i) =>
-      (filter === "all" || i.st === filter) &&
-      (category === "all" || i.cat === category) &&
-      normalizeSearch(`${i.name} ${i.sku}`).includes(normalizeSearch(q)),
+
+  const scoped = useMemo(
+    () =>
+      items
+        .filter((i) => warehouse === "all" || i.warehouse === warehouse)
+        .map((i) => ({ ...i, st: stockStatus(i) })),
+    [items, warehouse],
   );
-  const selected =
-    rows.find(
+
+  const countsByStatus = useMemo(() => {
+    const counts = { all: scoped.length, low: 0, out: 0, blocked: 0, ok: 0 };
+    for (const i of scoped) {
+      counts[i.st] = (counts[i.st] || 0) + 1;
+    }
+    return counts;
+  }, [scoped]);
+
+  const categories = useMemo(
+    () => [...new Set(scoped.map((i) => i.cat))],
+    [scoped],
+  );
+
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return scoped.filter(
       (i) =>
-        `${i.warehouse}:${i.sku}` === params.get("item") ||
-        i.sku === params.get("item"),
-    ) || rows[0];
+        (filter === "all" || i.st === filter) &&
+        (category === "all" || i.cat === category) &&
+        (!needle || normalizeSearch(`${i.name} ${i.sku}`).includes(needle)),
+    );
+  }, [scoped, filter, category, debouncedQ]);
+
+  const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
+
+  const itemParam = params.get("item");
+  const selected = useMemo(
+    () =>
+      itemParam
+        ? rows.find(
+            (i) =>
+              `${i.warehouse}:${i.sku}` === itemParam || i.sku === itemParam,
+          ) || null
+        : null,
+    [rows, itemParam],
+  );
+
+  const selectRow = (i: (typeof rows)[number]) => {
+    const p = new URLSearchParams(params);
+    const key = `${i.warehouse}:${i.sku}`;
+    if (p.get("item") === key) p.delete("item");
+    else p.set("item", key);
+    setParams(p);
+  };
+
   const open = (name: string) => {
     setError("");
     setAction(name);
   };
+
   return (
     <>
       <PageHeader
         title="Inventario"
         subtitle={warehouse === "all" ? "Todos los almacenes" : warehouse}
       >
-        <Button
-          onClick={() =>
-            downloadCsv("inventario.csv", [
-              ["SKU", "Artículo", "Almacén", "Disponible"],
-              ...rows.map((i) => [i.sku, i.name, i.warehouse, String(i.disp)]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="inventario.csv"
+          title="Existencias de inventario"
+          filters={`Almacén: ${warehouse === "all" ? "Todos" : warehouse} · Estado: ${filter} · Categoría: ${category}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            ["SKU", "Artículo", "Almacén", "Disponible"],
+            ...rows.map((i) => [i.sku, i.name, i.warehouse, String(i.disp)]),
+          ]}
+        />
         <Button onClick={() => open("Importar artículos")}>Importar</Button>
         <Button variant="primary" onClick={() => open("Nuevo artículo")}>
           Nuevo artículo
         </Button>
       </PageHeader>
+      {stateError && (
+        <p role="alert" className="alert mb-4">
+          {stateError}
+        </p>
+      )}
       <div className="detail-layout">
         <section className="panel">
           <div className="tabs">
-            {["all", "low", "out", "blocked"].map((key) => (
+            {(["all", "low", "out", "blocked"] as const).map((key) => (
               <button
                 key={key}
+                type="button"
                 className={filter === key ? "active" : ""}
-                onClick={() => setFilter(key)}
+                onClick={() => {
+                  setFilter(key);
+                  setPage(1);
+                }}
               >
-                {key === "all" ? "Todos" : labels[key as keyof typeof labels]}{" "}
-                <span>
-                  {scoped.filter((i) => key === "all" || i.st === key).length}
-                </span>
+                {key === "all" ? "Todos" : labels[key]}{" "}
+                <span>{countsByStatus[key]}</span>
               </button>
             ))}
           </div>
           <div className="toolbar">
             <SearchInput
               value={q}
-              onChange={setQ}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
               placeholder="Buscar artículo o SKU"
             />
             <select
               aria-label="Categoría"
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setPage(1);
+              }}
             >
               <option value="all">Todas las categorías</option>
-              {[...new Set(scoped.map((i) => i.cat))].map((c) => (
+              {categories.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
           </div>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Artículo</th>
-                  <th>Almacén / ubicación</th>
-                  <th>Disponible</th>
-                  <th>Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((i) => (
-                  <tr
-                    key={`${i.warehouse}:${i.sku}`}
-                    className={selected === i ? "selected-row" : ""}
-                  >
-                    <td>
-                      <button
-                        className="text-left"
-                        onClick={() => {
-                          const p = new URLSearchParams(params);
-                          p.set("item", `${i.warehouse}:${i.sku}`);
-                          setParams(p);
-                        }}
-                      >
-                        <strong>{i.name}</strong>
-                        <small className="font-mono">
-                          {i.sku} · {i.cat}
-                        </small>
-                      </button>
-                    </td>
-                    <td className="font-mono">
-                      {i.warehouse}
-                      <small>
-                        {i.loc}
-                        {i.more > 0 && ` (+${i.more} ubicaciones)`}
-                      </small>
-                    </td>
-                    <td>
-                      <strong>{i.disp.toLocaleString("es-ES")}</strong>
-                      <small>mín. {i.min}</small>
-                    </td>
-                    <td>
-                      <Badge tone={states[i.st].tone}>
-                        {states[i.st].label}
-                      </Badge>
-                    </td>
+          {loading ? (
+            <p className="p-6 muted" role="status">
+              Cargando inventario…
+            </p>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Artículo</th>
+                    <th>Almacén / ubicación</th>
+                    <th>Disponible</th>
+                    <th>Estado</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {paginated.data.map((i) => (
+                    <tr
+                      key={`${i.warehouse}:${i.sku}`}
+                      className={`cursor-pointer ${selected?.sku === i.sku && selected?.warehouse === i.warehouse ? "selected-row" : ""}`}
+                      onClick={() => selectRow(i)}
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          className="text-left"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectRow(i);
+                          }}
+                        >
+                          <strong>{i.name}</strong>
+                          <small className="font-mono">
+                            {i.sku} · {i.cat}
+                          </small>
+                        </button>
+                      </td>
+                      <td className="font-mono">
+                        {i.warehouse}
+                        <small>
+                          {i.loc}
+                          {i.more > 0 && ` (+${i.more} ubicaciones)`}
+                        </small>
+                      </td>
+                      <td>
+                        <strong>{i.disp.toLocaleString("es-ES")}</strong>
+                        <small>mín. {i.min}</small>
+                      </td>
+                      <td>
+                        <Badge tone={states[i.st].tone}>
+                          {states[i.st].label}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           {rows.length === 0 && <Empty />}
-          <div className="table-footer">
-            {rows.length} artículos · Ordenados por estado
-          </div>
+          <Pagination
+            page={paginated.page}
+            pageSize={paginated.pageSize}
+            total={paginated.total}
+            onPageChange={setPage}
+            label="artículos · Ordenados por estado"
+          />
         </section>
-        {selected && (
+        {selected ? (
           <aside className="panel detail-pane" aria-label="Detalle de artículo">
             <div className="panel-heading">
               <div>
                 <h2>{selected.name}</h2>
                 <small className="font-mono subtle">{selected.sku}</small>
               </div>
-              <Icon name="inventory" />
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Cerrar detalle"
+                onClick={() => {
+                  const p = new URLSearchParams(params);
+                  p.delete("item");
+                  setParams(p);
+                }}
+              >
+                <Icon name="close" size={14} />
+              </button>
             </div>
             <div className="detail-body">
               <Badge tone={states[selected.st].tone}>
@@ -252,6 +332,13 @@ export function Inventory() {
               </div>
             </div>
           </aside>
+        ) : (
+          <aside className="panel detail-pane" aria-label="Detalle de artículo">
+            <Empty
+              title="Ningún artículo seleccionado"
+              detail="Selecciona cualquier fila de la tabla para consultar su ficha de existencias, reparto por almacén y acciones."
+            />
+          </aside>
         )}
       </div>
       {action && (
@@ -264,30 +351,26 @@ export function Inventory() {
               setError("");
               const data = new FormData(e.currentTarget);
               try {
-                await warehouseConsumer.mutate((d) => {
-                  if (action === "Ajustar stock" && selected) {
-                    recordMovement(d, {
-                      warehouse: selected.warehouse,
-                      sku: selected.sku,
-                      itemName: selected.name,
-                      type: "Ajuste",
-                      qty: Number(data.get("qty")),
-                      origin: selected.loc,
-                      destination: selected.loc,
-                      note: String(data.get("note")),
-                    });
-                    return;
-                  }
+                if (action === "Ajustar stock" && selected) {
+                  await warehouseConsumer.adjustItemStock({
+                    warehouse: selected.warehouse,
+                    sku: selected.sku,
+                    itemName: selected.name,
+                    qty: Number(data.get("qty")),
+                    location: selected.loc,
+                    note: String(data.get("note")),
+                  });
+                } else {
                   const entries =
                     action === "Importar artículos"
                       ? JSON.parse(String(data.get("json")))
                       : [
                           {
-                            sku: data.get("sku"),
-                            name: data.get("name"),
-                            cat: data.get("cat"),
-                            loc: data.get("loc"),
-                            warehouse: data.get("warehouse"),
+                            sku: String(data.get("sku") || ""),
+                            name: String(data.get("name") || ""),
+                            cat: String(data.get("cat") || ""),
+                            loc: String(data.get("loc") || ""),
+                            warehouse: String(data.get("warehouse") || ""),
                             disp: Number(data.get("disp")),
                             min: Number(data.get("min")),
                             unitCost:
@@ -296,61 +379,8 @@ export function Inventory() {
                                 : Number(data.get("unitCost")),
                           },
                         ];
-                  if (!Array.isArray(entries) || !entries.length)
-                    throw Error("Introduce una lista de artículos.");
-                  for (const entry of entries) {
-                    if (
-                      ["sku", "name", "cat", "loc", "warehouse"].some(
-                        (k) => typeof entry[k] !== "string" || !entry[k].trim(),
-                      ) ||
-                      !warehouses.some((w) => w.code === entry.warehouse) ||
-                      !Number.isInteger(entry.disp) ||
-                      entry.disp < 0 ||
-                      !Number.isInteger(entry.min) ||
-                      entry.min < 0
-                    )
-                      throw Error(
-                        "Comprueba los campos y las cantidades de cada artículo.",
-                      );
-                    if (
-                      d.items.some(
-                        (i) =>
-                          i.sku === entry.sku.trim() &&
-                          i.warehouse === entry.warehouse,
-                      )
-                    )
-                      throw Error(
-                        `El SKU ${entry.sku} ya existe en ${entry.warehouse}.`,
-                      );
-                    if (
-                      entry.unitCost !== undefined &&
-                      (!Number.isFinite(Number(entry.unitCost)) ||
-                        Number(entry.unitCost) < 0)
-                    )
-                      throw Error("El coste unitario no es válido.");
-                    const item: InventoryItem & { warehouse: string } = {
-                      sku: entry.sku.trim(),
-                      name: entry.name.trim(),
-                      cat: entry.cat.trim(),
-                      loc: entry.loc.trim(),
-                      warehouse: entry.warehouse,
-                      disp: entry.disp,
-                      min: entry.min,
-                      res: 0,
-                      max: 0,
-                      more: 0,
-                      o: [0, 0, 0],
-                      ean: "",
-                      unitCost:
-                        entry.unitCost === undefined
-                          ? undefined
-                          : Number(entry.unitCost),
-                      st: "ok",
-                    };
-                    item.st = stockStatus(item);
-                    d.items.push(item);
-                  }
-                });
+                  await warehouseConsumer.createOrImportItems(entries);
+                }
                 setAction("");
               } catch (err) {
                 setError(

@@ -33,7 +33,7 @@ export interface WarehouseSummary {
   rec: string;
   low: number;
   out: number;
-  href: string;
+  active?: boolean;
 }
 
 export interface TransferLine {
@@ -45,6 +45,8 @@ export interface TransferLine {
   dest: string;
   mad: number;
   madMin: number;
+  destStock?: number;
+  destMin?: number;
   pallet: number;
   kg: number;
 }
@@ -188,4 +190,60 @@ export interface TransferRecord {
   units: number;
   linesCount: number;
   createdBy: string;
+}
+
+export interface FloorConfig {
+  aislesCount: number;
+  racksPerAisle: number;
+  pickingRows: number;
+  pickingCols: number;
+  elevationLevels: string[];
+  elevationModules: number[];
+  coldChamberCode: string;
+  inboundDocks: string[];
+  outboundDocks: string[];
+  zones: {
+    receptionPct: number;
+    qualityPct: number;
+    storagePct: number;
+    coldPct: number;
+    pickingPct: number;
+    expeditionPct: number;
+  };
+}
+
+export interface ScheduledExport {
+  id: string;
+  title: string;
+  schedule: string;
+  format: string;
+  active: boolean;
+}
+
+export interface WarehouseBenchmark {
+  receptionTime: string;
+  productivity: string;
+}
+
+export interface ReportRecommendation {
+  id: string;
+  title: string;
+  detail: string;
+}
+
+export interface PlanSummary {
+  name: string;
+  description: string;
+  status: string;
+  maxWarehouses: number;
+  maxPeople: number;
+  activePeopleCount: number;
+}
+
+export interface LegalFieldSpec {
+  key: "name" | "legalName" | "taxId" | "address";
+  label: string;
+  placeholder: string;
+  helperText: string;
+  pattern?: string;
 }

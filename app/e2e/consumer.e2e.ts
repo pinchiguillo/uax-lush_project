@@ -19,6 +19,7 @@ test("creates inventory, persists adjustment and exposes its audit movement", as
   await expect(modal).toHaveCount(0);
   await page.getByLabel("Buscar artículo o SKU").fill("carton termico");
   await expect(page.locator("tbody tr")).toHaveCount(1);
+  await page.locator("tbody tr").first().click();
   await page.getByRole("button", { name: "Ajustar stock" }).click();
   await modal
     .getByLabel("Variación de unidades (positiva o negativa)")
@@ -88,6 +89,7 @@ test("movement table fits desktop and mobile without its own scrollbar", async (
 
 test("lot reservation and blocking persist across pages", async ({ page }) => {
   await page.goto("/lots?warehouse=VLC-03");
+  await page.locator("tbody tr").first().click();
   await page.getByRole("button", { name: "Asignar a picking hoy" }).click();
   await expect(page.getByRole("dialog")).toContainText("Cambios guardados");
   await page.getByRole("button", { name: "Entendido" }).click();
@@ -96,6 +98,7 @@ test("lot reservation and blocking persist across pages", async ({ page }) => {
     .click();
   await expect(page.getByRole("dialog")).toContainText("Cambios guardados");
   await page.reload();
+  await page.locator("tbody tr").first().click();
   await expect(
     page.getByRole("button", { name: "Gestionar retirada" }),
   ).toBeVisible();
@@ -173,9 +176,14 @@ test("transfer reserves, dispatches and receives stock without duplicating it", 
   page,
 }) => {
   await page.goto("/transfers/new");
+  await page.getByRole("button", { name: "Continuar a artículos" }).click();
   for (const sku of ["FS-500-TR", "ET-100-150", "CJ-4030-SC"]) {
     await page
       .getByRole("button", { name: `Quitar ${sku}`, exact: true })
+      .click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Quitar artículo", exact: true })
       .click();
   }
   await page.getByLabel("Cantidad de CJ-6040-DC").fill("10");

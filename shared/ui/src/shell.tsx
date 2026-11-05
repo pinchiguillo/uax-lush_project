@@ -4,7 +4,7 @@ import { NavLink, Link, useLocation, useNavigate } from "react-router-dom";
 import { Logo, useBrand } from "./branding";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
-import { Avatar, Modal, SearchInput } from "./components";
+import { Avatar, Badge, Modal, SearchInput, WarehouseBadge } from "./components";
 import { ThemeSelect } from "./theme";
 export type NavigationItem = {
   label: string;
@@ -12,6 +12,21 @@ export type NavigationItem = {
   icon: IconName;
   count?: number;
   section?: string;
+};
+export type ShellUser = {
+  name: string;
+  email: string;
+  role: string;
+  shortRole: string;
+};
+export type ShellOrganization = {
+  id: string;
+  name: string;
+  initials?: string;
+  role: string;
+  warehouses: string[];
+  demoAvailable?: boolean;
+  available?: boolean;
 };
 export const mainNavigation: NavigationItem[] = [
   { label: "Panel", to: "/", icon: "dashboard" },
@@ -55,20 +70,67 @@ export const officeNavigation: NavigationItem[] = [
   { label: "Equipo de Estiba", to: "/team", icon: "people" },
   { label: "Ajustes de la plataforma", to: "/settings", icon: "settings" },
 ];
+const defaultOrganizations: ShellOrganization[] = [
+  {
+    id: "ORG-0412",
+    name: "Norvia Distribución",
+    role: "Administradora, 4 almacenes",
+    warehouses: ["MAD-01", "BCN-02", "VLC-03", "SVQ-04"],
+    demoAvailable: true,
+  },
+  {
+    id: "ORG-0389",
+    name: "Agroval Cooperativa",
+    role: "Responsable de almacén, 2 almacenes",
+    warehouses: ["LOG-01", "HSC-02"],
+    demoAvailable: false,
+  },
+  {
+    id: "ORG-0351",
+    name: "Transportes Ferrán",
+    role: "Solo consulta, 1 almacén",
+    warehouses: ["ZAZ-01"],
+    demoAvailable: false,
+  },
+];
+
 export function Shell({
   children,
   backoffice = false,
   organizationName = "Norvia Distribución",
   warehouseCodes = ["MAD-01", "BCN-02", "VLC-03", "SVQ-04"],
+  user,
+  organizations = defaultOrganizations,
+  onSelectOrganization,
+  onLogout,
 }: {
   children: ReactNode;
   backoffice?: boolean;
   organizationName?: string;
   warehouseCodes?: string[];
+  user?: ShellUser;
+  organizations?: ShellOrganization[];
+  onSelectOrganization?: (org: ShellOrganization) => void;
+  onLogout?: () => void;
 }) {
   const brand = useBrand();
+  const activeUser: ShellUser = user ?? (backoffice
+    ? {
+        name: "Irene Campos",
+        email: "soporte@estiba.internal",
+        role: "Soporte Estiba",
+        shortRole: "Soporte",
+      }
+    : {
+        name: "Lucía Martín",
+        email: "lucia.martin@example.com",
+        role: "Responsable de almacén",
+        shortRole: "Almacén",
+      });
   const [menu, setMenu] = useState(false),
     [search, setSearch] = useState(false),
+    [orgModal, setOrgModal] = useState(false),
+    [orgNotice, setOrgNotice] = useState(""),
     [query, setQuery] = useState(""),
     [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
@@ -90,28 +152,16 @@ export function Shell({
     ? []
     : [
         {
-          label: "Acceso / Iniciar sesión",
-          to: "/login",
-          icon: "logout",
-          keywords: "login acceso entrar auth sesion sign in",
-        },
-        {
-          label: "Crear una cuenta (Registro)",
-          to: "/register",
-          icon: "plus",
-          keywords: "registro crear cuenta register sign up",
-        },
-        {
           label: "Cambiar de organización",
           to: "/organizations",
           icon: "organization",
-          keywords: "organizaciones empresas workspace",
+          keywords: "organizaciones empresas workspace cambiar",
         },
         {
-          label: "Recuperar contraseña",
-          to: "/forgot-password",
-          icon: "lock",
-          keywords: "recuperar contraseña password reset clave",
+          label: "Cerrar sesión",
+          to: "/login",
+          icon: "logout",
+          keywords: "cerrar sesion salir logout",
         },
       ];
 
@@ -169,7 +219,15 @@ export function Shell({
         </Link>
         {!backoffice && (
           <div className="context-bar">
-            <Link className="organization-switch" to="/organizations">
+            <Link
+              className="organization-switch"
+              to="/organizations"
+              onClick={(e) => {
+                e.preventDefault();
+                setOrgNotice("");
+                setOrgModal(true);
+              }}
+            >
               <Avatar name={organizationName} />
               <span className="context-name">{organizationName}</span>
               <Icon name="down" size={14} />
@@ -192,7 +250,9 @@ export function Shell({
               >
                 <option value="all">Todos los almacenes</option>
                 {warehouseCodes.map((code) => (
-                  <option key={code}>{code}</option>
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
                 ))}
               </select>
             </label>
@@ -208,7 +268,6 @@ export function Shell({
             <span>Buscar…</span>
             <kbd>Ctrl K</kbd>
           </button>
-          <ThemeSelect />
           <div className="user-menu" ref={userMenuRef}>
             <button
               type="button"
@@ -216,70 +275,52 @@ export function Shell({
               onClick={() => setUserMenuOpen((v) => !v)}
               aria-expanded={userMenuOpen}
               aria-haspopup="menu"
-              aria-label={
-                backoffice
-                  ? "Menú de usuario (Irene Campos)"
-                  : "Menú de usuario (Lucía Martín)"
-              }
+              aria-label={`Menú de usuario (${activeUser.name})`}
             >
-              <Avatar name={backoffice ? "Irene Campos" : "Lucía Martín"} />
+              <Avatar name={activeUser.name} />
               <span className="user-name">
-                {backoffice ? "Irene Campos" : "Lucía Martín"}
-                <small>{backoffice ? "Soporte" : "Almacén"}</small>
+                {activeUser.name}
+                <small>{activeUser.shortRole}</small>
               </span>
               <Icon name="down" size={14} className="user-menu-caret" />
             </button>
             {userMenuOpen && (
               <div className="user-dropdown" role="menu">
                 <div className="user-dropdown-header">
-                  <p className="user-display-name">
-                    {backoffice ? "Irene Campos" : "Lucía Martín"}
-                  </p>
-                  <p className="user-email">
-                    {backoffice
-                      ? "soporte@estiba.internal"
-                      : "lucia.martin@example.com"}
-                  </p>
-                  <span className="user-role-badge">
-                    {backoffice ? "Soporte Estiba" : "Responsable de almacén"}
-                  </span>
+                  <p className="user-display-name">{activeUser.name}</p>
+                  <p className="user-email">{activeUser.email}</p>
+                  <span className="user-role-badge">{activeUser.role}</span>
+                </div>
+                <div className="user-dropdown-divider" />
+                <div className="user-dropdown-pref">
+                  <span className="muted text-xs">Apariencia</span>
+                  <ThemeSelect />
                 </div>
                 <div className="user-dropdown-divider" />
                 {!backoffice ? (
                   <>
-                    <Link
-                      to="/login"
+                    <button
+                      type="button"
                       role="menuitem"
                       className="user-dropdown-item"
-                      onClick={() => setUserMenuOpen(false)}
-                    >
-                      <Icon name="logout" />
-                      <span>Iniciar sesión</span>
-                    </Link>
-                    <Link
-                      to="/register"
-                      role="menuitem"
-                      className="user-dropdown-item"
-                      onClick={() => setUserMenuOpen(false)}
-                    >
-                      <Icon name="plus" />
-                      <span>Crear una cuenta</span>
-                    </Link>
-                    <Link
-                      to="/organizations"
-                      role="menuitem"
-                      className="user-dropdown-item"
-                      onClick={() => setUserMenuOpen(false)}
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        setOrgNotice("");
+                        setOrgModal(true);
+                      }}
                     >
                       <Icon name="organization" />
                       <span>Cambiar de organización</span>
-                    </Link>
+                    </button>
                     <div className="user-dropdown-divider" />
                     <Link
                       to="/login"
                       role="menuitem"
                       className="user-dropdown-item danger"
-                      onClick={() => setUserMenuOpen(false)}
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        onLogout?.();
+                      }}
                     >
                       <Icon name="logout" />
                       <span>Cerrar sesión</span>
@@ -361,7 +402,7 @@ export function Shell({
             onChange={setQuery}
             placeholder="Buscar en la navegación"
           />
-          <div className="mt-4">
+          <div className="search-palette-list">
             {searchableItems
               .filter((n) => {
                 const q = query.toLowerCase().trim();
@@ -379,10 +420,82 @@ export function Shell({
                   onClick={() => setSearch(false)}
                 >
                   <Icon name={n.icon} />
-                  {n.label}
+                  <span>{n.label}</span>
                   <Icon name="arrow" />
                 </Link>
               ))}
+          </div>
+        </Modal>
+      )}
+      {orgModal && (
+        <Modal
+          title="Cambiar de organización"
+          onClose={() => setOrgModal(false)}
+        >
+          <p className="muted mb-4">
+            Selecciona la organización con la que vas a trabajar.
+          </p>
+          {orgNotice && <p className="alert mb-4">{orgNotice}</p>}
+          <div>
+            {organizations.map((org) => {
+              const isCurrent = org.name === organizationName;
+              return (
+                <button
+                  key={org.id}
+                  type="button"
+                  className={`org-card org-card-button ${isCurrent ? "active" : ""}`}
+                  onClick={() => {
+                    if (
+                      org.demoAvailable === false ||
+                      org.available === false
+                    ) {
+                      setOrgNotice(
+                        `${org.name} no tiene datos de demostración cargados en esta vista previa.`,
+                      );
+                      return;
+                    }
+                    onSelectOrganization?.(org);
+                    setOrgModal(false);
+                  }}
+                >
+                  <Avatar name={org.name} />
+                  <div>
+                    <h3>{org.name}</h3>
+                    <p className="muted text-sm mt-1">{org.role}</p>
+                    <div className="flex flex-wrap gap-2 mt-3">
+                      {org.warehouses.map((c) => (
+                        <WarehouseBadge key={c} code={c} />
+                      ))}
+                    </div>
+                  </div>
+                  {org.demoAvailable !== false && org.available !== false ? (
+                    isCurrent ? (
+                      <Badge tone="primary">Activa</Badge>
+                    ) : (
+                      <Icon name="arrow" />
+                    )
+                  ) : (
+                    <Badge>Sin datos de demo</Badge>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex justify-between items-center mt-4 pt-3 border-t border-line">
+            <Link
+              className="text-link"
+              to="/organizations"
+              onClick={() => setOrgModal(false)}
+            >
+              Ver vista completa de organizaciones
+            </Link>
+            <button
+              type="button"
+              className="btn btn-default"
+              onClick={() => setOrgModal(false)}
+            >
+              Cerrar
+            </button>
           </div>
         </Modal>
       )}

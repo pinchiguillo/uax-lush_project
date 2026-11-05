@@ -4,11 +4,13 @@ test("theme survives reload and follows the system only in system mode", async (
   page,
 }) => {
   await page.goto("/");
+  await page.getByRole("button", { name: /Menú de usuario/ }).click();
   await page.getByLabel("Tema de la aplicación").selectOption("dark");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: /Menú de usuario/ }).click();
   await page.getByLabel("Tema de la aplicación").selectOption("system");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
@@ -29,6 +31,7 @@ test("transfer blocks over-allocation and restores a corrected local draft", asy
   page,
 }) => {
   await page.goto("/transfers/new");
+  await page.getByRole("button", { name: "Continuar a artículos" }).click();
   await expect(
     page.getByRole("button", { name: "Continuar a transporte" }),
   ).toBeDisabled();
@@ -119,10 +122,13 @@ test("navigates to auth from topbar user menu, sidebar and quick search", async 
 }) => {
   await page.goto("/");
 
-  // 1. Via topbar user menu
+  // 1. Via topbar user menu (only Cambiar de organización and Cerrar sesión when logged in)
   await page.getByRole("button", { name: /Menú de usuario/ }).click();
   await expect(page.getByRole("menu")).toBeVisible();
-  await page.getByRole("menuitem", { name: "Iniciar sesión" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Iniciar sesión" }),
+  ).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Cerrar sesión" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(
     page.getByRole("heading", { name: "Hola de nuevo" }),
@@ -142,13 +148,13 @@ test("navigates to auth from topbar user menu, sidebar and quick search", async 
   // Return to demo
   await page.getByRole("link", { name: "Ver demo" }).click();
 
-  // 3. Via Quick Search modal
+  // 3. Via Quick Search modal (no login/register entries when logged in)
   await page.getByRole("button", { name: "Buscar páginas" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByPlaceholder("Buscar en la navegación").fill("login");
+  await page.getByPlaceholder("Buscar en la navegación").fill("Organizaciones");
   await page
     .getByRole("dialog")
-    .getByRole("link", { name: /Acceso \/ Iniciar sesión/ })
+    .getByRole("link", { name: /Cambiar de organización/ })
     .click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/organizations$/);
 });

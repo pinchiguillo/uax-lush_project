@@ -1,22 +1,24 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Badge,
   Button,
   Empty,
+  ExportButton,
   Icon,
   Kpi,
   PageHeader,
+  Pagination,
   SearchInput,
   WarehouseBadge,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
 import {
   useWarehouse,
-  runAction,
-  assignLot,
-  blockOrWithdrawLot,
+  warehouseConsumer,
+  runConsumerAction,
   normalizeSearch,
+  paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, LotStatus } from "../types";
@@ -37,28 +39,42 @@ export function Lots() {
     : "all";
 
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | "expiring" | "cold" | "blocked">(
     "all",
   );
-  const [selectedLot, setSelectedLot] = useState(lots[0]?.lot || "");
+  const [page, setPage] = useState(1);
+  const [selectedLot, setSelectedLot] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const scopedLots = lots.filter(
-    (l) => scope === "all" || l.warehouse === scope,
+  const scopedLots = useMemo(
+    () => lots.filter((l) => scope === "all" || l.warehouse === scope),
+    [lots, scope],
   );
-  const rows = scopedLots.filter(
-    (l) =>
-      (tab === "all" ||
-        (tab === "expiring" &&
-          (l.status === "urgent" || l.status === "warning")) ||
-        (tab === "cold" && l.coldChain) ||
-        (tab === "blocked" && l.status === "blocked")) &&
-      normalizeSearch(
-        `${l.lot} ${l.sku} ${l.itemName} ${l.location} ${l.supplier}`,
-      ).includes(normalizeSearch(q)),
+
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return scopedLots.filter(
+      (l) =>
+        (tab === "all" ||
+          (tab === "expiring" &&
+            (l.status === "urgent" || l.status === "warning")) ||
+          (tab === "cold" && l.coldChain) ||
+          (tab === "blocked" && l.status === "blocked")) &&
+        (!needle ||
+          normalizeSearch(
+            `${l.lot} ${l.sku} ${l.itemName} ${l.location} ${l.supplier}`,
+          ).includes(needle)),
+    );
+  }, [scopedLots, tab, debouncedQ]);
+
+  const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
+
+  const selected = useMemo(
+    () => (selectedLot ? rows.find((l) => l.lot === selectedLot) || null : null),
+    [rows, selectedLot],
   );
-  const selected = rows.find((l) => l.lot === selectedLot) || rows[0];
 
   return (
     <>
@@ -70,35 +86,33 @@ export function Lots() {
             : `Control de lotes en ${scope}`
         }
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("lotes-caducidad.csv", [
-              [
-                "Lote",
-                "SKU",
-                "Artículo",
-                "Almacén",
-                "Ubicación",
-                "Cantidad",
-                "Caducidad",
-                "Días restantes",
-              ],
-              ...rows.map((l) => [
-                l.lot,
-                l.sku,
-                l.itemName,
-                l.warehouse,
-                l.location,
-                String(l.qty),
-                l.expiryDate,
-                String(l.daysLeft),
-              ]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="lotes-caducidad.csv"
+          title="Control de lotes y fechas de caducidad"
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Pestaña: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            [
+              "Lote",
+              "SKU",
+              "Artículo",
+              "Almacén",
+              "Ubicación",
+              "Cantidad",
+              "Caducidad",
+              "Días restantes",
+            ],
+            ...rows.map((l) => [
+              l.lot,
+              l.sku,
+              l.itemName,
+              l.warehouse,
+              l.location,
+              String(l.qty),
+              l.expiryDate,
+              String(l.daysLeft),
+            ]),
+          ]}
+        />
         <Button
           variant="primary"
           disabled={busy}
@@ -106,34 +120,10 @@ export function Lots() {
             if (busy) return;
             setBusy(true);
             try {
-              await runAction((d) => {
-                const candidates = d.lots
-                  .filter(
-                    (l) =>
-                      (scope === "all" || l.warehouse === scope) &&
-                      l.status !== "blocked" &&
-                      l.daysLeft >= 0 &&
-                      l.qty > l.reserved,
-                  )
-                  .sort((a, b) => a.daysLeft - b.daysLeft);
-                if (!candidates.length)
-                  throw Error("No hay lotes pendientes de asignar.");
-                let assignedCount = 0;
-                for (const l of candidates) {
-                  const item = d.items.find(
-                    (i) => i.sku === l.sku && i.warehouse === l.warehouse,
-                  );
-                  const needed = l.qty - l.reserved;
-                  if (item && item.st !== "blocked" && item.disp >= needed) {
-                    assignLot(d, l.lot);
-                    assignedCount++;
-                  }
-                }
-                if (assignedCount === 0)
-                  throw Error(
-                    "No hay stock disponible suficiente para los lotes candidatos.",
-                  );
-              }, setNotice);
+              await runConsumerAction(
+                () => warehouseConsumer.prioritizeFefo(scope),
+                setNotice,
+              );
             } finally {
               setBusy(false);
             }
@@ -179,7 +169,10 @@ export function Lots() {
         <section className="panel">
           <StatusTabs
             active={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              setTab(next);
+              setPage(1);
+            }}
             tabs={[
               { key: "all", label: "Todos", count: scopedLots.length },
               {
@@ -204,7 +197,10 @@ export function Lots() {
           <div className="toolbar">
             <SearchInput
               value={q}
-              onChange={setQ}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
               placeholder="Buscar lote, artículo, SKU o proveedor"
             />
           </div>
@@ -221,16 +217,24 @@ export function Lots() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((l) => (
+                {paginated.data.map((l) => (
                   <tr
                     key={l.lot}
-                    className={selected?.lot === l.lot ? "selected-row" : ""}
+                    className={`cursor-pointer ${selected?.lot === l.lot ? "selected-row" : ""}`}
+                    onClick={() =>
+                      setSelectedLot((prev) => (prev === l.lot ? null : l.lot))
+                    }
                   >
                     <td>
                       <button
                         type="button"
                         className="text-left"
-                        onClick={() => setSelectedLot(l.lot)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedLot((prev) =>
+                            prev === l.lot ? null : l.lot,
+                          );
+                        }}
                       >
                         <strong className="font-mono">{l.lot}</strong>
                         <small>{l.supplier}</small>
@@ -278,23 +282,35 @@ export function Lots() {
             </table>
           </div>
           {rows.length === 0 && <Empty />}
-          <div className="table-footer">
-            <span>
-              {rows.length} lotes mostrados · Ordenados por fecha de caducidad
-            </span>
-          </div>
+          <Pagination
+            page={paginated.page}
+            pageSize={paginated.pageSize}
+            total={paginated.total}
+            onPageChange={setPage}
+            label="lotes · Ordenados por fecha de caducidad"
+          />
         </section>
 
-        {selected && (
+        {selected ? (
           <aside className="panel detail-pane" aria-label="Detalle de lote">
             <div className="panel-heading">
               <div>
                 <h2>{selected.lot}</h2>
                 <small className="font-mono subtle">{selected.sku}</small>
               </div>
-              <Badge tone={statusMeta[selected.status].tone}>
-                {statusMeta[selected.status].label}
-              </Badge>
+              <div className="flex items-center gap-2">
+                <Badge tone={statusMeta[selected.status].tone}>
+                  {statusMeta[selected.status].label}
+                </Badge>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Cerrar detalle"
+                  onClick={() => setSelectedLot(null)}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              </div>
             </div>
             <div className="detail-body">
               <p className="font-semibold">{selected.itemName}</p>
@@ -350,9 +366,11 @@ export function Lots() {
                     if (busy) return;
                     setBusy(true);
                     try {
-                      await runAction((d) => {
-                        assignLot(d, selected.lot);
-                      }, setNotice);
+                      await runConsumerAction(
+                        () =>
+                          warehouseConsumer.assignLotToPicking(selected.lot),
+                        setNotice,
+                      );
                     } finally {
                       setBusy(false);
                     }
@@ -366,9 +384,13 @@ export function Lots() {
                     if (busy) return;
                     setBusy(true);
                     try {
-                      await runAction((d) => {
-                        blockOrWithdrawLot(d, selected.lot);
-                      }, setNotice);
+                      await runConsumerAction(
+                        () =>
+                          warehouseConsumer.blockOrWithdrawLotItem(
+                            selected.lot,
+                          ),
+                        setNotice,
+                      );
                     } finally {
                       setBusy(false);
                     }
@@ -386,6 +408,13 @@ export function Lots() {
                 </Link>
               </div>
             </div>
+          </aside>
+        ) : (
+          <aside className="panel detail-pane" aria-label="Detalle de lote">
+            <Empty
+              title="Ningún lote seleccionado"
+              detail="Pulsa sobre un lote de la tabla para consultar su trazabilidad sanitaria, cadena de frío y acciones FEFO."
+            />
           </aside>
         )}
       </div>

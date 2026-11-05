@@ -386,6 +386,85 @@ export const cycleCounts: CycleCount[] = [
   },
 ];
 
+export const initialShipmentLines: Record<
+  string,
+  { sku: string; qty: number }[]
+> = {
+  "EX-8841": [
+    { sku: "PR-ESQ-35", qty: 300 },
+    { sku: "BL-ZIP-23", qty: 120 },
+  ],
+  "EX-8842": [
+    { sku: "PR-ESQ-35", qty: 200 },
+    { sku: "BL-ZIP-23", qty: 110 },
+  ],
+  "EX-8843": [
+    { sku: "CJ-6040-DC", qty: 85 },
+    { sku: "PL-1208-EU", qty: 60 },
+  ],
+  "EX-8844": [
+    { sku: "CJ-6040-DC", qty: 400 },
+    { sku: "BL-ZIP-23", qty: 240 },
+  ],
+  "EX-8845": [
+    { sku: "PR-ESQ-35", qty: 600 },
+    { sku: "CJ-4030-SC", qty: 280 },
+  ],
+  "EX-8840": [{ sku: "BL-ZIP-23", qty: 360 }],
+  "EX-8839": [{ sku: "PR-ESQ-35", qty: 540 }],
+};
+
+export const transferSeed = [
+  {
+    sku: "CJ-6040-DC",
+    name: "Caja cartón doble canal 60×40×40",
+    avail: 1240,
+    min: 300,
+    qty: 360,
+    dest: "03-12-C",
+    mad: 140,
+    madMin: 250,
+    pallet: 120,
+    kg: 0.9,
+  },
+  {
+    sku: "FS-500-TR",
+    name: "Film estirable transparente 500 mm",
+    avail: 240,
+    min: 60,
+    qty: 120,
+    dest: "PK-02-11",
+    mad: 0,
+    madMin: 60,
+    pallet: 120,
+    kg: 2.6,
+  },
+  {
+    sku: "ET-100-150",
+    name: "Etiqueta térmica 100×150 mm, rollo de 500",
+    avail: 75,
+    min: 30,
+    qty: 90,
+    dest: "PK-05-02",
+    mad: 0,
+    madMin: 40,
+    pallet: 200,
+    kg: 1.4,
+  },
+  {
+    sku: "CJ-4030-SC",
+    name: "Caja cartón simple canal 40×30×30",
+    avail: 310,
+    min: 150,
+    qty: 200,
+    dest: "03-10-B",
+    mad: 85,
+    madMin: 200,
+    pallet: 240,
+    kg: 0.45,
+  },
+];
+
 export const transfersList: TransferRecord[] = [
   {
     code: "TR-0418",
@@ -398,6 +477,11 @@ export const transfersList: TransferRecord[] = [
     units: 480,
     linesCount: 3,
     createdBy: "Marta Castro",
+    lines: [
+      { sku: "PR-ESQ-35", qty: 280, location: "04-08-B" },
+      { sku: "CJ-4030-SC", qty: 120, location: "03-10-B" },
+      { sku: "PL-1208-EU", qty: 80, location: "01-02-A" },
+    ],
   },
   {
     code: "TR-0419",
@@ -408,8 +492,13 @@ export const transfersList: TransferRecord[] = [
     carrier: "Rhenus Logistics",
     pallets: 6,
     units: 720,
-    linesCount: 8,
+    linesCount: 3,
     createdBy: "Lucía Martín",
+    lines: [
+      { sku: "CJ-6040-DC", qty: 360, location: "03-12-C" },
+      { sku: "BL-ZIP-23", qty: 240, location: "PK-03-09" },
+      { sku: "PR-ESQ-35", qty: 120, location: "04-08-B" },
+    ],
   },
   {
     code: "TR-0417",
@@ -422,5 +511,9 @@ export const transfersList: TransferRecord[] = [
     units: 280,
     linesCount: 2,
     createdBy: "Jorge Ruiz",
+    lines: [
+      { sku: "PL-1208-EU", qty: 80, location: "01-02-A" },
+      { sku: "CJ-6040-DC", qty: 200, location: "03-12-C" },
+    ],
   },
 ];

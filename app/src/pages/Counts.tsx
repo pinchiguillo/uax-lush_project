@@ -1,23 +1,26 @@
 import { OperationForm } from "../components/OperationForm";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Avatar,
   Badge,
   Button,
   Empty,
+  ExportButton,
   Kpi,
   Modal,
   PageHeader,
+  Pagination,
   SearchInput,
   WarehouseBadge,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
 import {
   useWarehouse,
-  runAction,
-  recordMovement,
+  warehouseConsumer,
+  runConsumerAction,
   normalizeSearch,
+  paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, CountStatus } from "../types";
@@ -38,23 +41,32 @@ export function Counts() {
     : "all";
 
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | CountStatus>("all");
+  const [page, setPage] = useState(1);
   const [selectedCode, setSelectedCode] = useState(cycleCounts[0]?.code || "");
   const [notice, setNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [counting, setCounting] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const scopedCounts = cycleCounts.filter(
-    (c) => scope === "all" || c.warehouse === scope,
+  const scopedCounts = useMemo(
+    () => cycleCounts.filter((c) => scope === "all" || c.warehouse === scope),
+    [cycleCounts, scope],
   );
-  const rows = scopedCounts.filter(
-    (c) =>
-      (tab === "all" || c.status === tab) &&
-      normalizeSearch(`${c.code} ${c.zone} ${c.scope} ${c.operator}`).includes(
-        normalizeSearch(q),
-      ),
-  );
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return scopedCounts.filter(
+      (c) =>
+        (tab === "all" || c.status === tab) &&
+        (!needle ||
+          normalizeSearch(`${c.code} ${c.zone} ${c.scope} ${c.operator}`).includes(
+            needle,
+          )),
+    );
+  }, [scopedCounts, tab, debouncedQ]);
+
+  const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
   const selected = rows.find((c) => c.code === selectedCode) || rows[0];
 
   return (
@@ -67,33 +79,31 @@ export function Counts() {
             : `Auditorías e inventario físico en ${scope}`
         }
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("recuentos.csv", [
-              [
-                "Código",
-                "Almacén",
-                "Zona",
-                "Operario",
-                "Ubicaciones contadas",
-                "Diferencia neta",
-                "Estado",
-              ],
-              ...rows.map((c) => [
-                c.code,
-                c.warehouse,
-                c.zone,
-                c.operator,
-                `${c.locationsCounted}/${c.locationsTotal}`,
-                String(c.netDiff),
-                c.status,
-              ]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="recuentos.csv"
+          title="Recuentos cíclicos y auditorías de stock"
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            [
+              "Código",
+              "Almacén",
+              "Zona",
+              "Operario",
+              "Ubicaciones contadas",
+              "Diferencia neta",
+              "Estado",
+            ],
+            ...rows.map((c) => [
+              c.code,
+              c.warehouse,
+              c.zone,
+              c.operator,
+              `${c.locationsCounted}/${c.locationsTotal}`,
+              String(c.netDiff),
+              c.status,
+            ]),
+          ]}
+        />
         <Button icon="plus" variant="primary" onClick={() => setCreating(true)}>
           Nuevo recuento
         </Button>
@@ -132,7 +142,10 @@ export function Counts() {
         <section className="panel">
           <StatusTabs
             active={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              setTab(next);
+              setPage(1);
+            }}
             tabs={[
               { key: "all", label: "Todos", count: scopedCounts.length },
               {
@@ -165,7 +178,10 @@ export function Counts() {
           <div className="toolbar">
             <SearchInput
               value={q}
-              onChange={setQ}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
               placeholder="Buscar por código, pasillo, zona u operario"
             />
           </div>
@@ -182,16 +198,20 @@ export function Counts() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((c) => (
+                {paginated.data.map((c) => (
                   <tr
                     key={c.code}
-                    className={selected?.code === c.code ? "selected-row" : ""}
+                    className={`cursor-pointer ${selected?.code === c.code ? "selected-row" : ""}`}
+                    onClick={() => setSelectedCode(c.code)}
                   >
                     <td>
                       <button
                         type="button"
                         className="text-left"
-                        onClick={() => setSelectedCode(c.code)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCode(c.code);
+                        }}
                       >
                         <strong className="font-mono">{c.code}</strong>
                         <small>{c.startedAt}</small>
@@ -242,12 +262,13 @@ export function Counts() {
             </table>
           </div>
           {rows.length === 0 && <Empty />}
-          <div className="table-footer">
-            <span>
-              Los operarios proponen el conteo; la aprobación aplica el ajuste
-              de stock con firma de responsable
-            </span>
-          </div>
+          <Pagination
+            page={paginated.page}
+            pageSize={paginated.pageSize}
+            total={paginated.total}
+            onPageChange={setPage}
+            label="recuentos · La aprobación aplica el ajuste de stock"
+          />
         </section>
 
         {selected && (
@@ -334,37 +355,10 @@ export function Counts() {
                     if (busy) return;
                     setBusy(true);
                     try {
-                      await runAction((d) => {
-                        const c = d.cycleCounts.find(
-                          (c) => c.code === selected.code,
-                        )!;
-                        if (c.status !== "Pendiente de aprobar")
-                          throw Error(
-                            "El recuento no está pendiente de aprobar.",
-                          );
-                        for (const line of c.discrepancies) {
-                          const item = d.items.find(
-                            (i) =>
-                              i.sku === line.sku && i.warehouse === c.warehouse,
-                          );
-                          if (!item || item.disp !== line.expected)
-                            throw Error(
-                              "El stock ha cambiado desde el recuento. Solicita un segundo conteo.",
-                            );
-                          if (line.diff)
-                            recordMovement(d, {
-                              sku: line.sku,
-                              itemName: line.name,
-                              warehouse: c.warehouse,
-                              type: "Ajuste",
-                              qty: line.diff,
-                              origin: line.location,
-                              destination: line.location,
-                              note: c.code,
-                            });
-                        }
-                        c.status = "Aprobado";
-                      }, setNotice);
+                      await runConsumerAction(
+                        () => warehouseConsumer.approveCycleCount(selected.code),
+                        setNotice,
+                      );
                     } finally {
                       setBusy(false);
                     }
@@ -378,13 +372,10 @@ export function Counts() {
                     if (busy) return;
                     setBusy(true);
                     try {
-                      await runAction((d) => {
-                        const c = d.cycleCounts.find(
-                          (c) => c.code === selected.code,
-                        )!;
-                        c.status = "En curso";
-                        c.locationsCounted = 0;
-                      }, setNotice);
+                      await runConsumerAction(
+                        () => warehouseConsumer.requestRecount(selected.code),
+                        setNotice,
+                      );
                     } finally {
                       setBusy(false);
                     }
@@ -411,27 +402,15 @@ export function Counts() {
             onSubmit={(e) => {
               e.preventDefault();
               const form = new FormData(e.currentTarget);
-              void runAction((d) => {
-                const c = d.cycleCounts.find((c) => c.code === selected.code)!;
-                if (!c.discrepancies.length)
-                  throw Error(
-                    "El recuento no contiene artículos; crea un recuento por artículo.",
-                  );
-                for (const line of c.discrepancies) {
-                  const qty = Number(form.get(line.sku));
-                  const item = d.items.find(
-                    (i) => i.sku === line.sku && i.warehouse === c.warehouse,
-                  );
-                  if (!item || !Number.isInteger(qty) || qty < 0)
-                    throw Error("Comprueba las cantidades.");
-                  line.expected = item.disp;
-                  line.counted = qty;
-                  line.diff = qty - item.disp;
-                }
-                c.netDiff = c.discrepancies.reduce((n, l) => n + l.diff, 0);
-                c.locationsCounted = c.locationsTotal;
-                c.status = "Pendiente de aprobar";
-              }, setNotice).then((saved) => {
+              const quantities: Record<string, number> = {};
+              for (const line of selected.discrepancies) {
+                quantities[line.sku] = Number(form.get(line.sku));
+              }
+              void runConsumerAction(
+                () =>
+                  warehouseConsumer.submitCycleCount(selected.code, quantities),
+                setNotice,
+              ).then((saved) => {
                 if (saved) setCounting(false);
               });
             }}

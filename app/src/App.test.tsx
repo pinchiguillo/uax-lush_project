@@ -1,9 +1,48 @@
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import App from "./App";
 
 describe("Estiba routes", () => {
+  beforeAll(async () => {
+    await Promise.all([
+      import("./pages/Dashboard"),
+      import("./pages/Inventory"),
+      import("./pages/Movements"),
+      import("./pages/Lots"),
+      import("./pages/Map"),
+      import("./pages/Receipts"),
+      import("./pages/Shipments"),
+      import("./pages/Transfer"),
+      import("./pages/Counts"),
+      import("./pages/Reports"),
+      import("./pages/Permissions"),
+      import("./pages/Access"),
+    ]);
+    const routesToWarm = [
+      "/",
+      "/inventory",
+      "/movements",
+      "/lots",
+      "/map",
+      "/receipts",
+      "/shipments",
+      "/transfers/new",
+      "/counts",
+      "/reports",
+      "/settings/people",
+      "/login",
+      "/organizations",
+    ];
+    for (const path of routesToWarm) {
+      renderToString(
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
   it("renders /", () => {
     const html = renderToString(
       <MemoryRouter initialEntries={["/"]}>

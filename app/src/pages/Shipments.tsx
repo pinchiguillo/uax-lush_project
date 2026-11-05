@@ -1,22 +1,25 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   Avatar,
   Badge,
   Button,
   Empty,
+  ExportButton,
   Icon,
   Kpi,
   PageHeader,
+  Pagination,
   SearchInput,
   WarehouseBadge,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
 import {
   useWarehouse,
-  runAction,
-  recordMovement,
+  warehouseConsumer,
+  runConsumerAction,
   normalizeSearch,
+  paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, ShipmentStatus } from "../types";
@@ -30,7 +33,7 @@ const shipmentTone: Record<ShipmentStatus, BadgeTone> = {
 };
 
 export function Shipments() {
-  const { shipments, warehouses, shipmentLines } = useWarehouse();
+  const { shipments, warehouses, shipmentLines, settings } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -38,21 +41,30 @@ export function Shipments() {
     : "all";
 
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | ShipmentStatus>("all");
+  const [page, setPage] = useState(1);
   const [selectedCode, setSelectedCode] = useState(shipments[0]?.code || "");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const scopedShipments = shipments.filter(
-    (s) => scope === "all" || s.warehouse === scope,
+  const scopedShipments = useMemo(
+    () => shipments.filter((s) => scope === "all" || s.warehouse === scope),
+    [shipments, scope],
   );
-  const rows = scopedShipments.filter(
-    (s) =>
-      (tab === "all" || s.status === tab) &&
-      normalizeSearch(
-        `${s.code} ${s.customer} ${s.destinationCity} ${s.carrier} ${s.operator}`,
-      ).includes(normalizeSearch(q)),
-  );
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return scopedShipments.filter(
+      (s) =>
+        (tab === "all" || s.status === tab) &&
+        (!needle ||
+          normalizeSearch(
+            `${s.code} ${s.customer} ${s.destinationCity} ${s.carrier} ${s.operator}`,
+          ).includes(needle)),
+    );
+  }, [scopedShipments, tab, debouncedQ]);
+
+  const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
   const selected = rows.find((s) => s.code === selectedCode) || rows[0];
 
   const totalShipped = scopedShipments.filter(
@@ -78,49 +90,40 @@ export function Shipments() {
             : `Salidas y preparación de pedidos en ${scope}`
         }
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("expediciones.csv", [
-              [
-                "Expedición",
-                "Cliente",
-                "Destino",
-                "Almacén",
-                "Muelle",
-                "Transportista",
-                "Corte",
-                "Estado",
-              ],
-              ...rows.map((s) => [
-                s.code,
-                s.customer,
-                s.destinationCity,
-                s.warehouse,
-                s.dock,
-                s.carrier,
-                s.cutoff,
-                s.status,
-              ]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="expediciones.csv"
+          title="Órdenes de expedición y salidas"
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            [
+              "Expedición",
+              "Cliente",
+              "Destino",
+              "Almacén",
+              "Muelle",
+              "Transportista",
+              "Corte",
+              "Estado",
+            ],
+            ...rows.map((s) => [
+              s.code,
+              s.customer,
+              s.destinationCity,
+              s.warehouse,
+              s.dock,
+              s.carrier,
+              s.cutoff,
+              s.status,
+            ]),
+          ]}
+        />
         <Button
           variant="primary"
           onClick={() =>
-            runAction((d) => {
-              d.shipments
-                .filter(
-                  (s) =>
-                    (scope === "all" || s.warehouse === scope) &&
-                    s.status === "Pendiente",
-                )
-                .forEach((s) => {
-                  s.status = "En picking";
-                });
-            }, setNotice)
+            void runConsumerAction(
+              () => warehouseConsumer.launchPickingWave(scope),
+              setNotice,
+            )
           }
         >
           Lanzar ola de picking
@@ -134,7 +137,7 @@ export function Shipments() {
           note="En ruta o cargadas en camión"
         />
         <Kpi
-          label="Con retraso (corte 13:00)"
+          label={`Con retraso (corte ${settings.cutoff})`}
           value={String(totalLate)}
           note="Mayor concentración en MAD-01 y SVQ-04"
           warning
@@ -155,39 +158,41 @@ export function Shipments() {
         <section className="panel">
           <StatusTabs
             active={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              setTab(next);
+              setPage(1);
+            }}
             tabs={[
               { key: "all", label: "Todas", count: scopedShipments.length },
               {
                 key: "Con retraso",
                 label: "Con retraso",
-                count: scopedShipments.filter((s) => s.status === "Con retraso")
-                  .length,
+                count: totalLate,
               },
               {
                 key: "En picking",
                 label: "En picking",
-                count: scopedShipments.filter((s) => s.status === "En picking")
-                  .length,
+                count: totalPicking,
               },
               {
                 key: "Empaquetado",
                 label: "Empaquetadas",
-                count: scopedShipments.filter((s) => s.status === "Empaquetado")
-                  .length,
+                count: totalPacked,
               },
               {
                 key: "Expedido",
                 label: "Expedidas",
-                count: scopedShipments.filter((s) => s.status === "Expedido")
-                  .length,
+                count: totalShipped,
               },
             ]}
           />
           <div className="toolbar">
             <SearchInput
               value={q}
-              onChange={setQ}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
               placeholder="Buscar pedido, cliente, destino o agencia"
             />
           </div>
@@ -204,16 +209,20 @@ export function Shipments() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((s) => (
+                {paginated.data.map((s) => (
                   <tr
                     key={s.code}
-                    className={selected?.code === s.code ? "selected-row" : ""}
+                    className={`cursor-pointer ${selected?.code === s.code ? "selected-row" : ""}`}
+                    onClick={() => setSelectedCode(s.code)}
                   >
                     <td>
                       <button
                         type="button"
                         className="text-left"
-                        onClick={() => setSelectedCode(s.code)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCode(s.code);
+                        }}
                       >
                         <strong className="font-mono">{s.code}</strong>
                         <small>Corte {s.cutoff}</small>
@@ -248,12 +257,13 @@ export function Shipments() {
             </table>
           </div>
           {rows.length === 0 && <Empty />}
-          <div className="table-footer">
-            <span>
-              Mostrando {rows.length} expediciones representativas
-              {totalLate > 0 ? ` · ${totalLate} con retraso` : ""}
-            </span>
-          </div>
+          <Pagination
+            page={paginated.page}
+            pageSize={paginated.pageSize}
+            total={paginated.total}
+            onPageChange={setPage}
+            label={`expediciones${totalLate > 0 ? ` · ${totalLate} con retraso` : ""}`}
+          />
         </section>
 
         {selected && (
@@ -328,43 +338,10 @@ export function Shipments() {
                     if (busy) return;
                     setBusy(true);
                     try {
-                      await runAction((d) => {
-                        const s = d.shipments.find(
-                          (s) => s.code === selected.code,
-                        )!;
-                        if (s.status === "Expedido")
-                          throw Error("La orden ya está expedida.");
-                        if (s.status === "En picking") {
-                          s.status = "Empaquetado";
-                          return;
-                        }
-                        if (s.status !== "Empaquetado") {
-                          s.status = "En picking";
-                          return;
-                        }
-                        const lines = d.shipmentLines[s.code];
-                        if (!lines?.length)
-                          throw Error(
-                            "La orden no contiene líneas de artículos.",
-                          );
-                        for (const line of lines) {
-                          const item = d.items.find(
-                            (i) =>
-                              i.sku === line.sku && i.warehouse === s.warehouse,
-                          );
-                          recordMovement(d, {
-                            sku: line.sku,
-                            warehouse: s.warehouse,
-                            itemName: item?.name || "",
-                            type: "Expedición",
-                            qty: -line.qty,
-                            origin: item?.loc || "",
-                            destination: s.destinationCity,
-                            note: s.code,
-                          });
-                        }
-                        s.status = "Expedido";
-                      }, setNotice);
+                      await runConsumerAction(
+                        () => warehouseConsumer.advanceShipment(selected.code),
+                        setNotice,
+                      );
                     } finally {
                       setBusy(false);
                     }

@@ -36,68 +36,15 @@ export function OperationForm({
           setBusy(true);
           setError("");
           try {
-            await warehouseConsumer.mutate((d) => {
-              const warehouse = String(data.get("warehouse")),
-                sku = String(data.get("sku"));
-              const item = d.items.find(
-                (i) => i.warehouse === warehouse && i.sku === sku,
-              );
-              if (!item)
-                throw Error("Selecciona un artículo existente en el almacén.");
-              const qty = Number(data.get("qty"));
-              if (!Number.isInteger(qty) || qty < 0)
-                throw Error("La cantidad debe ser un entero no negativo.");
-              if (kind === "receipt") {
-                if (!qty)
-                  throw Error("La recepción debe incluir al menos una unidad.");
-                d.receipts.unshift({
-                  code: `RC-${crypto.randomUUID().slice(0, 8)}`,
-                  supplier: String(data.get("supplier")),
-                  warehouse,
-                  dock: String(data.get("dock")),
-                  eta: String(data.get("date")),
-                  status: "Control de calidad",
-                  palletsReceived: 1,
-                  palletsExpected: 1,
-                  unitsReceived: qty,
-                  unitsExpected: qty,
-                  operator: "Usuario local",
-                  asn: String(data.get("asn")),
-                  carrier: String(data.get("carrier")),
-                  lines: [
-                    {
-                      sku,
-                      name: item.name,
-                      expected: qty,
-                      received: qty,
-                      destLoc: item.loc,
-                    },
-                  ],
-                });
-              } else {
-                d.cycleCounts.unshift({
-                  code: `CT-${crypto.randomUUID().slice(0, 8)}`,
-                  warehouse,
-                  zone: item.loc,
-                  scope: item.name,
-                  status: "Pendiente de aprobar",
-                  operator: "Usuario local",
-                  startedAt: new Date().toISOString(),
-                  locationsTotal: 1,
-                  locationsCounted: 1,
-                  netDiff: qty - item.disp,
-                  discrepancies: [
-                    {
-                      sku,
-                      name: item.name,
-                      location: item.loc,
-                      expected: item.disp,
-                      counted: qty,
-                      diff: qty - item.disp,
-                    },
-                  ],
-                });
-              }
+            await warehouseConsumer.createOperation(kind, {
+              warehouse: String(data.get("warehouse")),
+              sku: String(data.get("sku")),
+              qty: Number(data.get("qty")),
+              supplier: String(data.get("supplier") || ""),
+              dock: String(data.get("dock") || ""),
+              asn: String(data.get("asn") || ""),
+              carrier: String(data.get("carrier") || ""),
+              date: String(data.get("date") || today),
             });
             onClose();
           } catch (err) {

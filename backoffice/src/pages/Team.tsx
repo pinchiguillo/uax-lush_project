@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   useBrand,
@@ -6,13 +6,18 @@ import {
   Badge,
   Button,
   Empty,
+  ExportButton,
   Kpi,
   Modal,
   PageHeader,
   SearchInput,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
-import { events, staffMembers } from "../data";
+import {
+  useBackoffice,
+  backofficeConsumer,
+  normalizeSearch,
+} from "../consumers/backoffice";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, StaffRole } from "../types";
 
@@ -25,19 +30,26 @@ const roleTone: Record<StaffRole, BadgeTone> = {
 
 export function Team() {
   const brand = useBrand();
+  const { staffMembers, events } = useBackoffice();
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | StaffRole>("all");
   const [selectedId, setSelectedId] = useState(staffMembers[0].id);
   const [inviteModal, setInviteModal] = useState(false);
   const [notice, setNotice] = useState("");
 
-  const rows = staffMembers.filter(
-    (m) =>
-      (tab === "all" || m.role === tab) &&
-      `${m.name} ${m.email} ${m.department} ${m.role}`
-        .toLowerCase()
-        .includes(q.toLowerCase()),
-  );
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return staffMembers.filter(
+      (m) =>
+        (tab === "all" || m.role === tab) &&
+        (!needle ||
+          normalizeSearch(
+            `${m.name} ${m.email} ${m.department} ${m.role}`,
+          ).includes(needle)),
+    );
+  }, [staffMembers, tab, debouncedQ]);
+
   const selected =
     rows.find((m) => m.id === selectedId) || rows[0] || staffMembers[0];
   const memberEvents = events.filter((e) => e.name === selected.name);
@@ -48,24 +60,22 @@ export function Team() {
         title={`Equipo de ${brand.name}`}
         subtitle="Personal interno con acceso al backoffice, permisos de soporte y llaves de seguridad"
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("equipo-estiba.csv", [
-              ["Nombre", "Correo", "Rol", "Departamento", "Cuentas", "Estado"],
-              ...rows.map((m) => [
-                m.name,
-                m.email,
-                m.role,
-                m.department,
-                String(m.accountsManaged),
-                m.status,
-              ]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="equipo-estiba.csv"
+          title={`Equipo interno de ${brand.name}`}
+          filters={`Rol: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            ["Nombre", "Correo", "Rol", "Departamento", "Cuentas", "Estado"],
+            ...rows.map((m) => [
+              m.name,
+              m.email,
+              m.role,
+              m.department,
+              String(m.accountsManaged),
+              m.status,
+            ]),
+          ]}
+        />
         <Button
           icon="plus"
           variant="primary"
@@ -154,13 +164,17 @@ export function Team() {
                 {rows.map((m) => (
                   <tr
                     key={m.id}
-                    className={selected?.id === m.id ? "selected-row" : ""}
+                    className={`cursor-pointer ${selected?.id === m.id ? "selected-row" : ""}`}
+                    onClick={() => setSelectedId(m.id)}
                   >
                     <td>
                       <button
                         type="button"
                         className="flex gap-2 items-center text-left"
-                        onClick={() => setSelectedId(m.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedId(m.id);
+                        }}
                       >
                         <Avatar name={m.name} />
                         <span>
@@ -315,19 +329,31 @@ export function Team() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              const form = new FormData(e.currentTarget);
               setInviteModal(false);
-              setNotice(
-                "El alta de personal interno requiere aprovisionamiento en el proveedor SSO corporativo y validación del backend.",
-              );
+              void backofficeConsumer
+                .inviteStaffMember({
+                  name: String(form.get("name") || ""),
+                  email: String(form.get("email") || ""),
+                  role: (form.get("role") as StaffRole) || "Soporte",
+                })
+                .catch((err) => {
+                  setNotice(
+                    err instanceof Error
+                      ? err.message
+                      : "No se pudo enviar la invitación.",
+                  );
+                });
             }}
           >
             <label className="form-field">
               Nombre y apellidos
-              <input required placeholder="Nombre completo" />
+              <input name="name" required placeholder="Nombre completo" />
             </label>
             <label className="form-field">
               Correo corporativo
               <input
+                name="email"
                 required
                 type="email"
                 placeholder={`nombre@${brand.name.toLowerCase()}.internal`}
@@ -335,7 +361,7 @@ export function Team() {
             </label>
             <label className="form-field">
               Rol en el backoffice
-              <select defaultValue="Soporte">
+              <select name="role" defaultValue="Soporte">
                 <option value="Soporte">Soporte (solo lectura)</option>
                 <option value="Soporte avanzado">Soporte avanzado</option>
                 <option value="Gestión de cuentas">Gestión de cuentas</option>

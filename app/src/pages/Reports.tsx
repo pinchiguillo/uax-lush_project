@@ -1,26 +1,37 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Badge,
   Button,
   Empty,
+  ExportButton,
   Kpi,
   PageHeader,
   Panel,
   WarehouseBadge,
-  downloadCsv,
 } from "@estiba/ui";
 import {
   useWarehouse,
+  warehouseConsumer,
   stockStatus,
   abcBreakdown,
   shrinkageReasons,
+  defaultReportMetrics,
+  reportRotationByPeriod,
+  warehouseBenchmarks,
+  reportRecommendations,
 } from "../consumers/warehouse";
 import { StatusTabs } from "../components";
 
 export function Reports() {
-  const { movements, items, warehouses, shipments, cycleCounts } =
-    useWarehouse();
+  const {
+    movements,
+    items,
+    warehouses,
+    shipments,
+    cycleCounts,
+    scheduledExports,
+  } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -33,24 +44,60 @@ export function Reports() {
   );
 
   const [now] = useState(() => new Date());
-  const cutoff = new Date(now);
-  cutoff.setHours(0, 0, 0, 0);
-  cutoff.setDate(cutoff.getDate() - period + 1);
 
-  const rows = movements.filter((m) => {
-    const date = new Date(`${m.date.slice(0, 10)}T00:00:00`);
-    return (
-      (scope === "all" || m.warehouse === scope) &&
-      date >= cutoff &&
-      date <= now
-    );
-  });
+  const rows = useMemo(() => {
+    const cutoff = new Date(now);
+    cutoff.setHours(0, 0, 0, 0);
+    cutoff.setDate(cutoff.getDate() - period + 1);
+    return movements.filter((m) => {
+      const date = new Date(`${m.date.slice(0, 10)}T00:00:00`);
+      return (
+        (scope === "all" || m.warehouse === scope) &&
+        date >= cutoff &&
+        date <= now
+      );
+    });
+  }, [movements, scope, period, now]);
 
-  const warehouseRows = warehouses.filter(
-    (w) => scope === "all" || w.code === scope,
+  const warehouseRows = useMemo(
+    () =>
+      warehouses.filter(
+        (w) => w.active !== false && (scope === "all" || w.code === scope),
+      ),
+    [warehouses, scope],
   );
-  const scopedShipments = shipments.filter(
-    (s) => scope === "all" || s.warehouse === scope,
+
+  const itemsByWh = useMemo(() => {
+    const map = new Map<string, typeof items>();
+    for (const item of items) {
+      const list = map.get(item.warehouse);
+      if (list) list.push(item);
+      else map.set(item.warehouse, [item]);
+    }
+    return map;
+  }, [items]);
+
+  const itemByWhAndSku = useMemo(() => {
+    const map = new Map<string, (typeof items)[number]>();
+    for (const item of items) {
+      map.set(`${item.warehouse}:${item.sku}`, item);
+    }
+    return map;
+  }, [items]);
+
+  const ordersByWh = useMemo(() => {
+    const map = new Map<string, typeof shipments>();
+    for (const order of shipments) {
+      const list = map.get(order.warehouse);
+      if (list) list.push(order);
+      else map.set(order.warehouse, [order]);
+    }
+    return map;
+  }, [shipments]);
+
+  const scopedShipments = useMemo(
+    () => shipments.filter((s) => scope === "all" || s.warehouse === scope),
+    [shipments, scope],
   );
   const onTimeShipments = scopedShipments.filter(
     (s) => s.status !== "Con retraso",
@@ -59,8 +106,9 @@ export function Reports() {
     ? Math.round((onTimeShipments / scopedShipments.length) * 100)
     : 100;
 
-  const scopedCounts = cycleCounts.filter(
-    (c) => scope === "all" || c.warehouse === scope,
+  const scopedCounts = useMemo(
+    () => cycleCounts.filter((c) => scope === "all" || c.warehouse === scope),
+    [cycleCounts, scope],
   );
   const totalCounted = scopedCounts.reduce(
     (n, c) => n + c.locationsCounted,
@@ -73,62 +121,81 @@ export function Reports() {
       )
         .toFixed(1)
         .replace(".", ",") + " %"
-    : "99,1 %";
+    : defaultReportMetrics.defaultAccuracyPct;
 
-  const shrinkageMovements = rows.filter(
-    (m) => m.type === "Ajuste" && m.qty < 0,
+  const { shrinkageUnits, shrinkageValue } = useMemo(() => {
+    let units = 0;
+    let value = 0;
+    for (const m of rows) {
+      if (m.type === "Ajuste" && m.qty < 0) {
+        const absQty = Math.abs(m.qty);
+        units += absQty;
+        const it = itemByWhAndSku.get(`${m.warehouse}:${m.sku}`);
+        value += absQty * (it?.unitCost ?? defaultReportMetrics.defaultUnitCost);
+      }
+    }
+    return { shrinkageUnits: units, shrinkageValue: value };
+  }, [rows, itemByWhAndSku]);
+
+  const filteredShrinkage = useMemo(
+    () =>
+      shrinkageReasons.filter(
+        (s) => scope === "all" || s.warehouse === scope,
+      ),
+    [scope],
   );
-  const shrinkageUnits = -shrinkageMovements.reduce((n, m) => n + m.qty, 0);
-  const shrinkageValue = shrinkageMovements.reduce((n, m) => {
-    const it = items.find(
-      (i) => i.sku === m.sku && i.warehouse === m.warehouse,
-    );
-    return n + Math.abs(m.qty) * (it?.unitCost ?? 1.45);
-  }, 0);
 
-  const filteredShrinkage = shrinkageReasons.filter(
-    (s) => scope === "all" || s.warehouse === scope,
-  );
-
-  const handleExport = () => {
+  const exportConfig = useMemo(() => {
     if (tab === "abc") {
-      downloadCsv("informe-abc.csv", [
-        [
-          "Clasificación",
-          "Catálogo",
-          "Peso en picking",
-          "Ocupación",
-          "Exactitud",
-          "Criterio",
+      return {
+        filename: "informe-abc.csv",
+        title: "Ocupación y rotación ABC",
+        rows: () => [
+          [
+            "Clasificación",
+            "Catálogo",
+            "Peso en picking",
+            "Ocupación",
+            "Exactitud",
+            "Criterio",
+          ],
+          ...abcBreakdown.map((r) => [
+            r.cls,
+            r.skus,
+            r.movementsShare,
+            r.occupancy,
+            r.accuracy,
+            r.note,
+          ]),
         ],
-        ...abcBreakdown.map((r) => [
-          r.cls,
-          r.skus,
-          r.movementsShare,
-          r.occupancy,
-          r.accuracy,
-          r.note,
-        ]),
-      ]);
-    } else if (tab === "shrinkage") {
-      downloadCsv("informe-mermas.csv", [
-        [
-          "Motivo",
-          "Almacén",
-          "Incidencias",
-          "Unidades netas",
-          "Impacto económico",
+      };
+    }
+    if (tab === "shrinkage") {
+      return {
+        filename: "informe-mermas.csv",
+        title: "Mermas y diferencias de inventario",
+        rows: () => [
+          [
+            "Motivo",
+            "Almacén",
+            "Incidencias",
+            "Unidades netas",
+            "Impacto económico",
+          ],
+          ...filteredShrinkage.map((s) => [
+            s.reason,
+            s.warehouse,
+            String(s.incidents),
+            String(s.units),
+            s.value,
+          ]),
         ],
-        ...filteredShrinkage.map((s) => [
-          s.reason,
-          s.warehouse,
-          String(s.incidents),
-          String(s.units),
-          s.value,
-        ]),
-      ]);
-    } else {
-      downloadCsv("informe-operativo.csv", [
+      };
+    }
+    return {
+      filename: "informe-operativo.csv",
+      title: "Rendimiento operativo por almacén",
+      rows: () => [
         [
           "Almacén",
           "Ciudad",
@@ -139,8 +206,8 @@ export function Reports() {
           "Sin stock",
         ],
         ...warehouseRows.map((w) => {
-          const wStock = items.filter((i) => i.warehouse === w.code);
-          const wOrders = shipments.filter((s) => s.warehouse === w.code);
+          const wStock = itemsByWh.get(w.code) || [];
+          const wOrders = ordersByWh.get(w.code) || [];
           return [
             w.code,
             w.city,
@@ -151,9 +218,9 @@ export function Reports() {
             String(wStock.filter((i) => stockStatus(i) === "out").length),
           ];
         }),
-      ]);
-    }
-  };
+      ],
+    };
+  }, [tab, filteredShrinkage, warehouseRows, itemsByWh, ordersByWh]);
 
   return (
     <>
@@ -182,29 +249,32 @@ export function Reports() {
             </Button>
           ))}
         </div>
-        <Button icon="download" onClick={handleExport}>
+        <ExportButton
+          filename={exportConfig.filename}
+          title={exportConfig.title}
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Periodo: ${period} días`}
+          rows={exportConfig.rows}
+        >
           Exportar CSV
-        </Button>
+        </ExportButton>
       </PageHeader>
 
       <div className="kpi-grid">
         <Kpi
           label="Cumplimiento hora de corte"
           value={`${onTimePct} %`}
-          note="Objetivo de nivel de servicio: 97,0 %"
-          warning={onTimePct < 97}
+          note={defaultReportMetrics.serviceLevelNote}
+          warning={onTimePct < defaultReportMetrics.serviceLevelTargetPct}
         />
         <Kpi
           label="Rotación media de stock"
-          value={
-            period === 7 ? "18,5 días" : period === 30 ? "19,2 días" : "21,0 días"
-          }
-          note="−1,4 días respecto al periodo anterior"
+          value={reportRotationByPeriod[period]}
+          note={defaultReportMetrics.rotationNote}
         />
         <Kpi
           label="Exactitud de inventario"
           value={accuracyPct}
-          note={`Basado en ${totalCounted || 142} ubicaciones auditadas`}
+          note={`Basado en ${totalCounted || defaultReportMetrics.defaultAuditedLocations} ubicaciones auditadas`}
         />
         <Kpi
           label="Mermas y roturas"
@@ -214,12 +284,12 @@ export function Reports() {
                   style: "currency",
                   currency: "EUR",
                 })
-              : "1.395,50 €"
+              : defaultReportMetrics.defaultShrinkageFallback
           }
           note={
             shrinkageUnits > 0
               ? `${shrinkageUnits} unidades en ajustes negativos del periodo`
-              : "0,05 % sobre el valor total del inventario"
+              : defaultReportMetrics.defaultShrinkageNote
           }
         />
       </div>
@@ -251,10 +321,8 @@ export function Reports() {
                 </thead>
                 <tbody>
                   {warehouseRows.map((w) => {
-                    const wStock = items.filter((i) => i.warehouse === w.code);
-                    const wOrders = shipments.filter(
-                      (s) => s.warehouse === w.code,
-                    );
+                    const wStock = itemsByWh.get(w.code) || [];
+                    const wOrders = ordersByWh.get(w.code) || [];
                     const wOnTime = wOrders.filter(
                       (s) => s.status !== "Con retraso",
                     ).length;
@@ -264,17 +332,9 @@ export function Reports() {
                     const outStock = wStock.filter(
                       (i) => stockStatus(i) === "out",
                     ).length;
-                    const receptionTimes: Record<string, string> = {
-                      "MAD-01": "38 min",
-                      "BCN-02": "42 min",
-                      "VLC-03": "35 min",
-                      "SVQ-04": "48 min",
-                    };
-                    const productivity: Record<string, string> = {
-                      "MAD-01": "42 líneas/h",
-                      "BCN-02": "38 líneas/h",
-                      "VLC-03": "40 líneas/h",
-                      "SVQ-04": "34 líneas/h",
+                    const benchmark = warehouseBenchmarks[w.code] ?? {
+                      receptionTime: "40 min",
+                      productivity: "38 líneas/h",
                     };
 
                     return (
@@ -319,11 +379,11 @@ export function Reports() {
                           </small>
                         </td>
                         <td>
-                          <span>{receptionTimes[w.code] ?? "40 min"}</span>
+                          <span>{benchmark.receptionTime}</span>
                           <small>desde llegada a ubicación</small>
                         </td>
                         <td>
-                          <strong>{productivity[w.code] ?? "38 líneas/h"}</strong>
+                          <strong>{benchmark.productivity}</strong>
                           <small>media en turno de mañana</small>
                         </td>
                         <td>
@@ -442,48 +502,42 @@ export function Reports() {
       <div className="split-layout mt-6">
         <Panel title="Recomendaciones de optimización">
           <div className="p-5 space-y-4">
-            <div>
-              <h3>Reequilibrio de stock entre BCN-02 y SVQ-04</h3>
-              <p className="muted text-sm mt-1">
-                SVQ-04 opera al 96 % de ocupación pero sufre roturas de stock en
-                embalaje de alta rotación. Compactar 140 palés de Clase C
-                liberaría espacio para el traspaso desde BCN-02.
-              </p>
-            </div>
-            <div className="pt-3 border-t border-line">
-              <h3>Adelanto de ola de picking de las 11:30 en MAD-01</h3>
-              <p className="muted text-sm mt-1">
-                El 70 % de los retrasos sobre el corte de las 13:00 se concentran
-                en pedidos recibidos entre las 11:00 y las 12:00.
-              </p>
-            </div>
+            {reportRecommendations.map((rec, idx) => (
+              <div
+                key={rec.id}
+                className={idx > 0 ? "pt-3 border-t border-line" : ""}
+              >
+                <h3>{rec.title}</h3>
+                <p className="muted text-sm mt-1">{rec.detail}</p>
+              </div>
+            ))}
           </div>
         </Panel>
         <Panel title="Exportaciones programadas">
           <div className="p-5 space-y-3 text-sm">
-            <div className="flex justify-between items-center py-2 border-b border-line">
-              <div>
-                <strong>Cierre diario de stock valorado</strong>
-                <small className="block muted">
-                  Lunes a viernes, 20:00 · CSV
-                </small>
+            {scheduledExports.map((exp, idx) => (
+              <div
+                key={exp.id}
+                className={`flex justify-between items-center py-2 ${idx < scheduledExports.length - 1 ? "border-b border-line" : ""}`}
+              >
+                <div>
+                  <strong>{exp.title}</strong>
+                  <small className="block muted">
+                    {exp.schedule} · {exp.format}
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void warehouseConsumer.toggleScheduledExport(exp.id)
+                  }
+                >
+                  <Badge tone={exp.active ? "success" : "neutral"}>
+                    {exp.active ? "Activo" : "En pausa"}
+                  </Badge>
+                </button>
               </div>
-              <Badge tone="success">Activo</Badge>
-            </div>
-            <div className="flex justify-between items-center py-2 border-b border-line">
-              <div>
-                <strong>Resumen semanal de mermas y caducidades</strong>
-                <small className="block muted">Viernes, 14:00 · PDF / CSV</small>
-              </div>
-              <Badge tone="success">Activo</Badge>
-            </div>
-            <div className="flex justify-between items-center py-2">
-              <div>
-                <strong>Productividad de muelles y transportistas</strong>
-                <small className="block muted">Mensual, día 1 · CSV</small>
-              </div>
-              <Badge>En pausa</Badge>
-            </div>
+            ))}
           </div>
         </Panel>
       </div>

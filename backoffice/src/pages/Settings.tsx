@@ -6,18 +6,16 @@ import {
   PageHeader,
   Panel,
 } from "@estiba/ui";
-import { platformPlans } from "../data";
+import { useBackoffice, backofficeConsumer } from "../consumers/backoffice";
 import { ActionModal, StatusTabs } from "../components";
 
 export function Settings() {
   const brand = useBrand();
+  const { platformPlans, platformSettings } = useBackoffice();
   const [tab, setTab] = useState<
     "plans" | "billing" | "security" | "notifications"
   >("plans");
   const [notice, setNotice] = useState("");
-  const [defaultSupportDuration, setDefaultSupportDuration] = useState("30");
-  const [requireTicket, setRequireTicket] = useState(true);
-  const [requireDualAuth, setRequireDualAuth] = useState(true);
 
   return (
     <>
@@ -42,7 +40,11 @@ export function Settings() {
           active={tab}
           onChange={setTab}
           tabs={[
-            { key: "plans", label: "Planes y límites", count: 3 },
+            {
+              key: "plans",
+              label: "Planes y límites",
+              count: platformPlans.length,
+            },
             { key: "billing", label: "Política de cobros" },
             { key: "security", label: "Soporte y seguridad" },
             { key: "notifications", label: "Correo y proveedores" },
@@ -108,11 +110,14 @@ export function Settings() {
               <div className="grid grid-cols-2 gap-4">
                 <label className="form-field">
                   Máximo de intentos por factura
-                  <input type="number" defaultValue={4} />
+                  <input
+                    type="number"
+                    defaultValue={platformSettings.maxInvoiceAttempts}
+                  />
                 </label>
                 <label className="form-field">
                   Días entre reintentos automáticos
-                  <input defaultValue="7, 14, 21" />
+                  <input defaultValue={platformSettings.retryDays} />
                 </label>
               </div>
               <div className="grid grid-cols-2 gap-4">
@@ -136,11 +141,14 @@ export function Settings() {
             <div className="p-6 space-y-4">
               <label className="form-field">
                 Serie de facturación activa
-                <input defaultValue="FAC-2026-" className="font-mono" />
+                <input
+                  defaultValue={platformSettings.invoiceSeries}
+                  className="font-mono"
+                />
               </label>
               <label className="form-field">
                 Tipo de IVA por defecto (España peninsular)
-                <input defaultValue="21 %" />
+                <input defaultValue={platformSettings.defaultVat} />
               </label>
               <label className="form-field">
                 Pasarela de cobros (tarjetas y SEPA)
@@ -158,8 +166,12 @@ export function Settings() {
               <label className="form-field">
                 Duración predeterminada al entrar como soporte
                 <select
-                  value={defaultSupportDuration}
-                  onChange={(e) => setDefaultSupportDuration(e.target.value)}
+                  value={platformSettings.defaultSupportDuration}
+                  onChange={(e) =>
+                    void backofficeConsumer.updatePlatformSettings({
+                      defaultSupportDuration: e.target.value,
+                    })
+                  }
                 >
                   <option value="15">15 minutos</option>
                   <option value="30">30 minutos (recomendado)</option>
@@ -169,8 +181,12 @@ export function Settings() {
               <label className="check-field">
                 <input
                   type="checkbox"
-                  checked={requireTicket}
-                  onChange={(e) => setRequireTicket(e.target.checked)}
+                  checked={platformSettings.requireTicket}
+                  onChange={(e) =>
+                    void backofficeConsumer.updatePlatformSettings({
+                      requireTicket: e.target.checked,
+                    })
+                  }
                 />
                 <span>
                   Exigir motivo y referencia de ticket (p. ej.{" "}
@@ -181,8 +197,12 @@ export function Settings() {
               <label className="check-field">
                 <input
                   type="checkbox"
-                  checked={requireDualAuth}
-                  onChange={(e) => setRequireDualAuth(e.target.checked)}
+                  checked={platformSettings.requireDualAuth}
+                  onChange={(e) =>
+                    void backofficeConsumer.updatePlatformSettings({
+                      requireDualAuth: e.target.checked,
+                    })
+                  }
                 />
                 <span>
                   Requerir autorización de otra persona con rol{" "}

@@ -1,22 +1,25 @@
 import { OperationForm } from "../components/OperationForm";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Avatar,
   Badge,
   Button,
   Empty,
+  ExportButton,
   Kpi,
   PageHeader,
+  Pagination,
   SearchInput,
   WarehouseBadge,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
 import {
   useWarehouse,
-  runAction,
-  recordMovement,
+  warehouseConsumer,
+  runConsumerAction,
   normalizeSearch,
+  paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
 import type { BadgeTone, ReceiptStatus } from "../types";
@@ -38,22 +41,31 @@ export function Receipts() {
     : "all";
 
   const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | ReceiptStatus>("all");
+  const [page, setPage] = useState(1);
   const [selectedCode, setSelectedCode] = useState(receipts[0]?.code || "");
   const [notice, setNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const scopedReceipts = receipts.filter(
-    (r) => scope === "all" || r.warehouse === scope,
+  const scopedReceipts = useMemo(
+    () => receipts.filter((r) => scope === "all" || r.warehouse === scope),
+    [receipts, scope],
   );
-  const rows = scopedReceipts.filter(
-    (r) =>
-      (tab === "all" || r.status === tab) &&
-      normalizeSearch(
-        `${r.code} ${r.supplier} ${r.asn} ${r.dock} ${r.operator}`,
-      ).includes(normalizeSearch(q)),
-  );
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return scopedReceipts.filter(
+      (r) =>
+        (tab === "all" || r.status === tab) &&
+        (!needle ||
+          normalizeSearch(
+            `${r.code} ${r.supplier} ${r.asn} ${r.dock} ${r.operator}`,
+          ).includes(needle)),
+    );
+  }, [scopedReceipts, tab, debouncedQ]);
+
+  const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
   const selected = rows.find((r) => r.code === selectedCode) || rows[0];
 
   return (
@@ -66,33 +78,31 @@ export function Receipts() {
             : `Muelles de entrada y descargas en ${scope}`
         }
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("recepciones.csv", [
-              [
-                "Recepción",
-                "Proveedor",
-                "Almacén",
-                "Muelle",
-                "Estado",
-                "Palés recibidos",
-                "Unidades recibidas",
-              ],
-              ...rows.map((r) => [
-                r.code,
-                r.supplier,
-                r.warehouse,
-                r.dock,
-                r.status,
-                `${r.palletsReceived}/${r.palletsExpected}`,
-                `${r.unitsReceived}/${r.unitsExpected}`,
-              ]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="recepciones.csv"
+          title="Órdenes de recepción y descargas"
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            [
+              "Recepción",
+              "Proveedor",
+              "Almacén",
+              "Muelle",
+              "Estado",
+              "Palés recibidos",
+              "Unidades recibidas",
+            ],
+            ...rows.map((r) => [
+              r.code,
+              r.supplier,
+              r.warehouse,
+              r.dock,
+              r.status,
+              `${r.palletsReceived}/${r.palletsExpected}`,
+              `${r.unitsReceived}/${r.unitsExpected}`,
+            ]),
+          ]}
+        />
         <Button icon="plus" variant="primary" onClick={() => setCreating(true)}>
           Nueva recepción
         </Button>
@@ -132,7 +142,10 @@ export function Receipts() {
         <section className="panel">
           <StatusTabs
             active={tab}
-            onChange={setTab}
+            onChange={(next) => {
+              setTab(next);
+              setPage(1);
+            }}
             tabs={[
               { key: "all", label: "Todas", count: scopedReceipts.length },
               {
@@ -171,7 +184,10 @@ export function Receipts() {
           <div className="toolbar">
             <SearchInput
               value={q}
-              onChange={setQ}
+              onChange={(val) => {
+                setQ(val);
+                setPage(1);
+              }}
               placeholder="Buscar recepción, proveedor, albarán o muelle"
             />
           </div>
@@ -188,16 +204,20 @@ export function Receipts() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {paginated.data.map((r) => (
                   <tr
                     key={r.code}
-                    className={selected?.code === r.code ? "selected-row" : ""}
+                    className={`cursor-pointer ${selected?.code === r.code ? "selected-row" : ""}`}
+                    onClick={() => setSelectedCode(r.code)}
                   >
                     <td>
                       <button
                         type="button"
                         className="text-left"
-                        onClick={() => setSelectedCode(r.code)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCode(r.code);
+                        }}
                       >
                         <strong className="font-mono">{r.code}</strong>
                         <small>{r.eta}</small>
@@ -244,9 +264,13 @@ export function Receipts() {
             </table>
           </div>
           {rows.length === 0 && <Empty />}
-          <div className="table-footer">
-            <span>{rows.length} recepciones en la vista actual</span>
-          </div>
+          <Pagination
+            page={paginated.page}
+            pageSize={paginated.pageSize}
+            total={paginated.total}
+            onPageChange={setPage}
+            label="recepciones en la vista actual"
+          />
         </section>
 
         {selected && (
@@ -316,26 +340,10 @@ export function Receipts() {
                     if (busy) return;
                     setBusy(true);
                     try {
-                      await runAction((d) => {
-                        const r = d.receipts.find(
-                          (r) => r.code === selected.code,
-                        )!;
-                        if (r.status === "Confirmada")
-                          throw Error("La recepción ya está confirmada.");
-                        for (const line of r.lines) {
-                          if (line.received)
-                            recordMovement(d, {
-                              sku: line.sku,
-                              itemName: line.name,
-                              warehouse: r.warehouse,
-                              type: "Recepción",
-                              qty: line.received,
-                              origin: r.dock,
-                              destination: line.destLoc,
-                            });
-                        }
-                        r.status = "Confirmada";
-                      }, setNotice);
+                      await runConsumerAction(
+                        () => warehouseConsumer.confirmReceipt(selected.code),
+                        setNotice,
+                      );
                     } finally {
                       setBusy(false);
                     }
@@ -349,15 +357,13 @@ export function Receipts() {
                     if (busy) return;
                     setBusy(true);
                     try {
-                      await runAction((d) => {
-                        const r = d.receipts.find(
-                          (r) => r.code === selected.code,
-                        )!;
-                        if (r.status === "Confirmada")
-                          throw Error("La recepción ya está cerrada.");
-                        r.status = "Incidencia";
-                        r.notes = "Incidencia registrada: pendiente de revisión.";
-                      }, setNotice);
+                      await runConsumerAction(
+                        () =>
+                          warehouseConsumer.reportReceiptIncident(
+                            selected.code,
+                          ),
+                        setNotice,
+                      );
                     } finally {
                       setBusy(false);
                     }

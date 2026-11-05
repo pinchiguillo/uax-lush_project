@@ -1,4 +1,4 @@
-import type { WarehouseSummary } from "../../types";
+import type { FloorConfig, WarehouseSummary } from "../../types";
 
 export const warehouses: WarehouseSummary[] = [
   {
@@ -16,7 +16,7 @@ export const warehouses: WarehouseSummary[] = [
     rec: "3 de 5",
     low: 14,
     out: 2,
-    href: "Inventario.dc.html",
+    active: true,
   },
   {
     code: "BCN-02",
@@ -33,7 +33,7 @@ export const warehouses: WarehouseSummary[] = [
     rec: "2 de 2",
     low: 6,
     out: 0,
-    href: "Main.dc.html",
+    active: true,
   },
   {
     code: "VLC-03",
@@ -50,7 +50,7 @@ export const warehouses: WarehouseSummary[] = [
     rec: "1 de 3",
     low: 5,
     out: 0,
-    href: "Main.dc.html",
+    active: true,
   },
   {
     code: "SVQ-04",
@@ -67,60 +67,99 @@ export const warehouses: WarehouseSummary[] = [
     rec: "0 de 1",
     low: 12,
     out: 10,
-    href: "Main.dc.html",
+    active: true,
   },
 ];
 
-export const dashboardAttention: [string, string, string, string, string][] = [
-  [
-    "danger",
-    "10 artículos sin stock en SVQ-04",
-    "31 pedidos de hoy no se pueden preparar. BCN-02 tiene stock de 8 de esos artículos.",
-    "Proponer traspasos",
-    "/transfers/new",
-  ],
-  [
-    "warning",
-    "23 expediciones con retraso",
-    "Han pasado la hora de corte de las 13:00. La mayoría están en MAD-01 (9) y SVQ-04 (8).",
-    "Ver expediciones",
-    "/shipments",
-  ],
-  [
-    "warning",
-    "8 lotes caducan en los próximos 7 días en BCN-02",
-    "Todos en la cámara de frío. Prioriza su salida en el picking de hoy.",
-    "Ver lotes",
-    "/lots",
-  ],
-  [
-    "warning",
-    "Traspaso TR-0418 sin recoger: VLC-03 → MAD-01",
-    "La salida estaba prevista ayer y el transportista no ha confirmado la recogida.",
-    "Ver traspaso",
-    "/transfers/new",
-  ],
-  [
-    "warning",
-    "Recuento del pasillo 07 pendiente de aprobar en MAD-01",
-    "3 diferencias que suman −12 uds. Lo contó Pablo Gil esta mañana.",
-    "Revisar",
-    "/counts",
-  ],
+export const defaultFloorConfig: FloorConfig = {
+  aislesCount: 8,
+  racksPerAisle: 20,
+  pickingRows: 6,
+  pickingCols: 12,
+  elevationLevels: ["D", "C", "B", "A"],
+  elevationModules: [10, 11, 12, 13],
+  coldChamberCode: "F1",
+  inboundDocks: ["M-E1", "M-E2", "M-E3", "M-E4", "M-E5"],
+  outboundDocks: ["M-S1", "M-S2", "M-S3", "M-S4"],
+  zones: {
+    receptionPct: 56,
+    qualityPct: 25,
+    storagePct: 88,
+    coldPct: 66,
+    pickingPct: 79,
+    expeditionPct: 45,
+  },
+};
+
+export const floorConfigByWarehouse: Record<string, FloorConfig> = {
+  "MAD-01": defaultFloorConfig,
+  "BCN-02": {
+    ...defaultFloorConfig,
+    inboundDocks: ["M-E1", "M-E2", "M-E3", "M-E4"],
+    outboundDocks: ["M-S1", "M-S2", "M-S3"],
+    zones: {
+      receptionPct: 48,
+      qualityPct: 20,
+      storagePct: 74,
+      coldPct: 82,
+      pickingPct: 68,
+      expeditionPct: 41,
+    },
+  },
+  "VLC-03": {
+    ...defaultFloorConfig,
+    inboundDocks: ["M-E1", "M-E2", "M-E3"],
+    outboundDocks: ["M-S1", "M-S2", "M-S3"],
+    zones: {
+      receptionPct: 42,
+      qualityPct: 18,
+      storagePct: 66,
+      coldPct: 54,
+      pickingPct: 61,
+      expeditionPct: 38,
+    },
+  },
+  "SVQ-04": {
+    ...defaultFloorConfig,
+    inboundDocks: ["M-E1", "M-E2", "M-E3"],
+    outboundDocks: ["M-S1", "M-S2"],
+    zones: {
+      receptionPct: 72,
+      qualityPct: 34,
+      storagePct: 96,
+      coldPct: 70,
+      pickingPct: 91,
+      expeditionPct: 62,
+    },
+  },
+};
+
+export const abcClassBySku: Record<string, "A" | "B" | "C"> = {
+  "CJ-6040-DC": "A",
+  "CJ-4030-SC": "A",
+  "FS-500-TR": "A",
+  "PR-ESQ-35": "A",
+  "BL-ZIP-23": "B",
+  "ET-100-150": "B",
+  "CN-48-MRR": "B",
+  "PL-1208-EU": "B",
+  "GU-NIT-L": "C",
+  "FL-BUR-10": "C",
+  "PE-FRA-RJ": "C",
+  "FJ-PP-16": "C",
+};
+
+export const carriersList = [
+  "Rhenus Logistics",
+  "DHL Supply Chain",
+  "Transportes Turia",
+  "Flota propia Norvia",
+  "Seur Industrial",
+  "Andalucía Cargo",
 ];
 
-export const dashboardActivity: [string, string, string][] = [
-  ["Lucía Martín", "confirmó la recepción RC-2290 en MAD-01", "hace 5 min"],
-  ["Jorge Ruiz", "expidió 18 pedidos desde BCN-02", "hace 12 min"],
-  [
-    "Ana Soler",
-    "ajustó −4 uds de CJ-6040-DC por rotura en MAD-01",
-    "hace 26 min",
-  ],
-  ["Marta Castro", "recibió el traspaso TR-0417 en VLC-03", "hace 1 h"],
-  [
-    "Pablo Gil",
-    "bloqueó la ubicación 03-15-D por daños en la estantería",
-    "hace 2 h",
-  ],
+export const vehicleTypesList = [
+  "Lona tautliner (hasta 33 palés)",
+  "Rígido plataforma (hasta 14 palés)",
+  "Frigorífico isotermo",
 ];

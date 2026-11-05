@@ -1,7 +1,20 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode, ButtonHTMLAttributes } from "react";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
+
+export function useDebouncedValue<T>(value: T, delayMs = 150): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    if (delayMs <= 0) {
+      setDebounced(value);
+      return;
+    }
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
 export function Button({
   children,
   icon,
@@ -185,4 +198,148 @@ export function downloadCsv(name: string, rows: string[][]) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function ExportButton({
+  filename,
+  title,
+  filters = [],
+  headers,
+  rows,
+  label = "Exportar",
+  children,
+  variant = "default",
+  onExport,
+}: {
+  filename: string;
+  title: string;
+  filters?: string | string[];
+  headers?: string[];
+  rows: string[][] | (() => string[][]);
+  label?: string;
+  children?: ReactNode;
+  variant?: "default" | "primary" | "danger" | "ghost";
+  onExport?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const resolvedRows = open
+    ? typeof rows === "function"
+      ? rows()
+      : rows
+    : typeof rows === "function"
+      ? []
+      : rows;
+  const recordCount = headers
+    ? resolvedRows.length
+    : Math.max(0, resolvedRows.length - 1);
+  const activeFilters = (
+    typeof filters === "string"
+      ? filters.split(" · ").map((f) => f.trim())
+      : filters
+  ).filter(Boolean);
+  return (
+    <>
+      <Button icon="download" variant={variant} onClick={() => setOpen(true)}>
+        {children ?? label}
+      </Button>
+      {open && (
+        <Modal title="Confirmar exportación" onClose={() => setOpen(false)}>
+          <p className="muted mb-4">
+            Revisa el contenido y los filtros antes de generar el archivo.
+          </p>
+          <div className="panel p-4 mb-4">
+            <div className="flex justify-between py-1.5 border-b border-line">
+              <span className="muted">Contenido</span>
+              <strong>{title}</strong>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-line">
+              <span className="muted">Registros a exportar</span>
+              <strong className="mono">{recordCount}</strong>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-line gap-4">
+              <span className="muted">Filtros aplicados</span>
+              <span className="text-right">
+                {activeFilters.length
+                  ? activeFilters.join(" · ")
+                  : "Todos los registros visibles"}
+              </span>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-line">
+              <span className="muted">Formato</span>
+              <span>CSV UTF-8 (separado por ;)</span>
+            </div>
+            <div className="flex justify-between pt-1.5">
+              <span className="muted">Archivo</span>
+              <span className="mono">{filename}</span>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setOpen(false)}>Cancelar</Button>
+            <Button
+              variant="primary"
+              icon="download"
+              onClick={() => {
+                const data = typeof rows === "function" ? rows() : rows;
+                downloadCsv(filename, headers ? [headers, ...data] : data);
+                setOpen(false);
+                onExport?.();
+              }}
+            >
+              Descargar CSV
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+export function Pagination({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  label = "registros",
+  rightNote,
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPageChange: (next: number) => void;
+  label?: string;
+  rightNote?: ReactNode;
+}) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const start = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const end = Math.min(total, safePage * pageSize);
+  return (
+    <div className="table-footer">
+      <span>
+        Mostrando {start === end ? end : `${start}–${end}`} de {total} {label}
+      </span>
+      <div className="flex items-center gap-2">
+        {rightNote && <span>{rightNote}</span>}
+        {totalPages > 1 && (
+          <div className="flex items-center gap-1.5">
+            <Button
+              disabled={safePage <= 1}
+              onClick={() => onPageChange(safePage - 1)}
+            >
+              Anterior
+            </Button>
+            <span className="px-2 mono">
+              {safePage} / {totalPages}
+            </span>
+            <Button
+              disabled={safePage >= totalPages}
+              onClick={() => onPageChange(safePage + 1)}
+            >
+              Siguiente
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }

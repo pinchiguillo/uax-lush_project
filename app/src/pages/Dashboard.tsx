@@ -1,14 +1,14 @@
-import { Link, useSearchParams } from "react-router-dom";
+import { useMemo } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Avatar,
   Badge,
-  Button,
+  ExportButton,
   Icon,
   Kpi,
   PageHeader,
   Panel,
   WarehouseBadge,
-  downloadCsv,
 } from "@estiba/ui";
 import {
   useWarehouse,
@@ -26,43 +26,67 @@ export function Dashboard() {
     receipts,
     updatedAt,
   } = useWarehouse();
-  const warehouses = baseWarehouses.map((w) => {
-    const stock = items.filter((i) => i.warehouse === w.code);
-    const orders = shipments.filter((s) => s.warehouse === w.code);
-    return {
-      ...w,
-      shipped: orders.filter((s) => s.status === "Expedido").length,
-      packed: orders.filter((s) => s.status === "Empaquetado").length,
-      picking: orders.filter((s) => s.status === "En picking").length,
-      pending: orders.filter((s) => s.status === "Pendiente").length,
-      late: orders.filter((s) => s.status === "Con retraso").length,
-      low: stock.filter((i) => stockStatus(i) === "low").length,
-      out: stock.filter((i) => stockStatus(i) === "out").length,
-      rec: String(
-        receipts.filter(
-          (r) => r.warehouse === w.code && r.status === "Confirmada",
-        ).length,
-      ),
-    };
-  });
+  const navigate = useNavigate();
+
+  const warehouses = useMemo(() => {
+    const itemsByWh = new Map<string, typeof items>();
+    for (const item of items) {
+      const list = itemsByWh.get(item.warehouse);
+      if (list) list.push(item);
+      else itemsByWh.set(item.warehouse, [item]);
+    }
+    const ordersByWh = new Map<string, typeof shipments>();
+    for (const order of shipments) {
+      const list = ordersByWh.get(order.warehouse);
+      if (list) list.push(order);
+      else ordersByWh.set(order.warehouse, [order]);
+    }
+    return baseWarehouses
+      .filter((w) => w.active !== false)
+      .map((w) => {
+        const stock = itemsByWh.get(w.code) || [];
+        const orders = ordersByWh.get(w.code) || [];
+        return {
+          ...w,
+          shipped: orders.filter((s) => s.status === "Expedido").length,
+          packed: orders.filter((s) => s.status === "Empaquetado").length,
+          picking: orders.filter((s) => s.status === "En picking").length,
+          pending: orders.filter((s) => s.status === "Pendiente").length,
+          late: orders.filter((s) => s.status === "Con retraso").length,
+          low: stock.filter((i) => stockStatus(i) === "low").length,
+          out: stock.filter((i) => stockStatus(i) === "out").length,
+          rec: String(
+            receipts.filter(
+              (r) => r.warehouse === w.code && r.status === "Confirmada",
+            ).length,
+          ),
+        };
+      });
+  }, [baseWarehouses, items, shipments, receipts]);
+
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
-    ? requestedScope
+    ? requestedScope!
     : "all";
   const rows = warehouses.filter((w) => scope === "all" || w.code === scope);
-  const scopedItems = items.filter(
-    (i) => scope === "all" || i.warehouse === scope,
+  const scopedItems = useMemo(
+    () => items.filter((i) => scope === "all" || i.warehouse === scope),
+    [items, scope],
   );
-  const valuation = inventoryValue(scopedItems);
-  const dashboardActivity = movements
-    .filter((m) => scope === "all" || m.warehouse === scope)
-    .slice(0, 5)
-    .map((m) => [
-      m.operator,
-      `${m.type}: ${m.qty} uds de ${m.itemName} en ${m.warehouse}`,
-      `${m.date} ${m.time}`,
-    ]);
+  const valuation = useMemo(() => inventoryValue(scopedItems), [scopedItems]);
+  const dashboardActivity = useMemo(
+    () =>
+      movements
+        .filter((m) => scope === "all" || m.warehouse === scope)
+        .slice(0, 5)
+        .map((m) => [
+          m.operator,
+          `${m.type}: ${m.qty} uds de ${m.itemName} en ${m.warehouse}`,
+          `${m.date} ${m.time}`,
+        ]),
+    [movements, scope],
+  );
   const dashboardAttention: string[][] = [];
   const out = scopedItems.filter((i) => stockStatus(i) === "out").length;
   const late = rows.reduce((n, w) => n + w.late, 0);
@@ -97,6 +121,7 @@ export function Dashboard() {
       "Ver lotes",
       `/lots${query}`,
     ]);
+
   return (
     <>
       <PageHeader
@@ -107,20 +132,13 @@ export function Dashboard() {
             : `Vista del almacén ${scope}`
         }
       >
-        <span className="subtle text-xs self-center mr-2">
-          Actualizado: {new Date(updatedAt).toLocaleTimeString("es-ES")}
+        <span className="subtle text-xs self-center">
+          Actualizado:{" "}
+          {new Date(updatedAt).toLocaleTimeString("es-ES", {
+            hour: "2-digit",
+            minute: "2-digit",
+          })}
         </span>
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("almacenes.csv", [
-              ["Almacén", "Ocupación", "Expedidas"],
-              ...rows.map((w) => [w.code, String(w.occ), String(w.shipped)]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
       </PageHeader>
       <div className="kpi-grid">
         <Kpi
@@ -137,7 +155,7 @@ export function Dashboard() {
         />
         <Kpi
           label="Ocupación media"
-          value={`${Math.round(rows.reduce((n, w) => n + w.occ, 0) / rows.length)} %`}
+          value={`${Math.round(rows.reduce((n, w) => n + w.occ, 0) / (rows.length || 1))} %`}
           note={`${rows.filter((w) => w.occ > 85).length} almacenes por encima del 85 %`}
           warning
         />
@@ -199,7 +217,22 @@ export function Dashboard() {
       <Panel
         title="Almacenes"
         action={
-          <span className="subtle text-xs">Expedido / total registrado</span>
+          <div className="flex items-center gap-3">
+            <span className="subtle text-xs">Expedido / total registrado</span>
+            <ExportButton
+              filename="almacenes.csv"
+              title="Resumen operativo de almacenes"
+              filters={
+                scope === "all"
+                  ? "Todos los almacenes activos"
+                  : `Almacén: ${scope}`
+              }
+              rows={() => [
+                ["Almacén", "Ocupación", "Expedidas"],
+                ...rows.map((w) => [w.code, String(w.occ), String(w.shipped)]),
+              ]}
+            />
+          </div>
         }
       >
         <div className="table-scroll">
@@ -222,7 +255,11 @@ export function Dashboard() {
             </thead>
             <tbody>
               {rows.map((w) => (
-                <tr key={w.code}>
+                <tr
+                  key={w.code}
+                  className="cursor-pointer"
+                  onClick={() => navigate(`/inventory?warehouse=${w.code}`)}
+                >
                   <td>
                     <WarehouseBadge code={w.code} /> <strong>{w.name}</strong>
                     <small>
@@ -278,7 +315,7 @@ export function Dashboard() {
                   <td>{w.rec}</td>
                   <td>{w.low}</td>
                   <td>{w.out ? <Badge tone="danger">{w.out}</Badge> : "0"}</td>
-                  <td>
+                  <td onClick={(e) => e.stopPropagation()}>
                     <Link
                       aria-label={`Abrir ${w.code}`}
                       to={`/inventory?warehouse=${w.code}`}

@@ -1,417 +1,405 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import {
-  useBrand,
-  Avatar,
-  Badge,
-  Button,
-  Icon,
-  Logo,
-  Modal,
-  ThemeSelect,
-  WarehouseBadge,
-} from "@estiba/ui";
+import { Badge, Button, Icon, Logo, WarehouseBadge } from "@estiba/ui";
+import { authConsumer, useAuth } from "../consumers/auth";
+
 export function OrganizationChooser() {
+  const { user, organizations, activeOrgId } = useAuth();
+  const navigate = useNavigate();
+  const [notice, setNotice] = useState(
+    "La vista previa incluye Norvia Distribución. La selección de otras organizaciones y las invitaciones se conectarán al backend.",
+  );
+
   return (
-    <>
-      <header className="auth-top">
-        <Logo />
-        <ThemeSelect />
-      </header>
-      <main className="mx-auto max-w-2xl px-5 py-8">
-        <h1>Hola, Lucía</h1>
-        <p className="muted mt-2 mb-7">
+    <main className="org-chooser">
+      <div className="org-chooser-box">
+        <h1>Hola, {user.firstName}</h1>
+        <p className="muted mt-2 mb-6">
           Elige la organización con la que vas a trabajar. Podrás cambiarla
           cuando quieras desde la barra superior.
         </p>
-        {[
-          [
-            "Norvia Distribución",
-            "Administradora, 4 almacenes",
-            "MAD-01,BCN-02,VLC-03,SVQ-04",
-          ],
-          [
-            "Agroval Cooperativa",
-            "Responsable de almacén, 2 almacenes",
-            "LOG-01,HSC-02",
-          ],
-          ["Transportes Ferrán", "Solo consulta, 1 almacén", "ZAZ-01"],
-        ].map(([name, role, wh], i) => (
-          <div className="org-card" key={name}>
-            <Avatar name={name} />
-            <div>
-              <h3>{name}</h3>
-              <p className="muted text-sm mt-1">{role}</p>
-              <div className="flex gap-2 mt-3">
-                {wh.split(",").map((c) => (
+        {organizations.map((org) => (
+          <button
+            key={org.id}
+            type="button"
+            className={`org-card org-card-button ${activeOrgId === org.id ? "active" : ""}`}
+            onClick={() => {
+              if (org.available === false) {
+                setNotice(
+                  `${org.name} no incluye datos de demostración en este entorno local.`,
+                );
+                return;
+              }
+              void authConsumer.selectOrganization(org.id).then(() => {
+                navigate("/");
+              });
+            }}
+          >
+            <div className="avatar">{org.initials}</div>
+            <div className="grow">
+              <h2>{org.name}</h2>
+              <p className="muted text-sm">{org.role}</p>
+              <div className="flex flex-wrap gap-2 mt-2">
+                {org.warehouses.map((c) => (
                   <WarehouseBadge key={c} code={c} />
                 ))}
               </div>
             </div>
-            {i === 0 ? (
-              <Link to="/" aria-label="Abrir Norvia Distribución">
+            {org.available !== false ? (
+              <span className="icon-button" aria-hidden="true">
                 <Icon name="arrow" />
-              </Link>
+              </span>
             ) : (
               <Badge>Sin datos de demo</Badge>
             )}
-          </div>
+          </button>
         ))}
-        <p className="alert mt-6">
-          La vista previa incluye Norvia Distribución. La selección de otras
-          organizaciones y las invitaciones se conectarán al backend.
+        <p className="alert my-4" role="status">
+          {notice}
         </p>
-        <div className="flex justify-between text-sm mt-7">
-          <span className="muted">lucia.martin@example.com</span>
+        <div className="flex justify-between text-xs muted mt-6">
+          <span>{user.email}</span>
           <Link className="text-link" to="/login">
             Volver al acceso
           </Link>
         </div>
-      </main>
-    </>
+      </div>
+    </main>
   );
 }
+
 export function Access() {
-  const brand = useBrand();
-  const { pathname } = useLocation(),
-    navigate = useNavigate();
-  const [email, setEmail] = useState(""),
-    [password, setPassword] = useState(""),
-    [repeat, setRepeat] = useState(""),
-    [show, setShow] = useState(false),
-    [message, setMessage] = useState(""),
-    [modal, setModal] = useState(""),
-    [invited, setInvited] = useState(false);
-  const register = pathname === "/register",
-    forgot = pathname === "/forgot-password",
-    sent = pathname === "/forgot-password/sent",
-    verify = pathname === "/verify-email",
-    mfa = pathname === "/mfa",
-    reset = pathname === "/reset-password",
-    expired = pathname === "/expired-link";
-  const title = register
-    ? "Crea tu cuenta"
-    : forgot
-      ? "Recupera tu contraseña"
-      : sent
-        ? "Revisa tu correo"
-        : verify
-          ? "Confirma tu correo"
-          : mfa
-            ? "Escribe tu código"
-            : reset
-              ? "Crea una contraseña nueva"
-              : expired
-                ? "Este enlace ya no sirve"
-                : "Hola de nuevo";
-  const description = register
-    ? "Elige cómo empiezas. Después podrás crear más organizaciones o unirte a otras."
-    : forgot
-      ? `Escribe el correo con el que entras en ${brand.name} y te enviaremos un enlace para crear una nueva.`
-      : sent
-        ? "Si existe una cuenta con este correo, recibirás un enlace para crear una contraseña nueva."
-        : verify
-          ? "Abre el enlace de tu correo para activar tu cuenta."
-          : mfa
-            ? "Es el código de 6 dígitos de tu aplicación de autenticación."
-            : reset
-              ? "Al guardarla se cerrarán las sesiones abiertas en otros dispositivos."
-              : expired
-                ? "Ha caducado o ya se había usado. Pide uno nuevo."
-                : "Entra para ver el stock y la actividad de tus almacenes.";
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [email, setEmail] = useState(user.email),
+    [password, setPassword] = useState("••••••••••••"),
+    [confirmPassword, setConfirmPassword] = useState("••••••••••••"),
+    [code, setCode] = useState("482910"),
+    [error, setError] = useState("");
+  const view =
+    {
+      "/register": "register",
+      "/forgot-password": "forgot",
+      "/forgot-password/sent": "sent",
+      "/verify-email": "verify",
+      "/mfa": "mfa",
+      "/reset-password": "reset",
+      "/expired-link": "expired",
+    }[pathname] || "login";
   return (
-    <>
-      <header className="auth-top">
-        <Link to="/login">
-          <Logo />
-        </Link>
-        <div className="flex items-center gap-5">
-          <ThemeSelect />
-          <Link className="text-link" to="/">
-            Ver demo
-          </Link>
+    <div className="auth-layout">
+      <aside className="auth-brand">
+        <Logo />
+        <div>
+          <p className="eyebrow">Operaciones de almacén</p>
+          <h1>Controla entradas, ubicaciones y salidas desde un único panel</h1>
+          <p className="muted mt-4">
+            Inventario por ubicación, recepciones, picking, expediciones y
+            traspasos entre almacenes con trazabilidad de cada movimiento.
+          </p>
+          <dl className="auth-metrics">
+            <div>
+              <dt>Almacenes activos</dt>
+              <dd>Multi-sede</dd>
+            </div>
+            <div>
+              <dt>Trazabilidad</dt>
+              <dd>Lote y ubicación</dd>
+            </div>
+            <div>
+              <dt>Permisos</dt>
+              <dd>Por almacén y rol</dd>
+            </div>
+          </dl>
         </div>
-      </header>
+        <small className="subtle">
+          Estiba · Gestión de almacenes e inventario
+        </small>
+      </aside>
       <main className="auth-main">
         <div className="auth-card">
-          <h1>{title}</h1>
-          <p className="muted">{description}</p>
-          <p className="text-xs subtle mt-4">
-            Prototipo de acceso · No se enviarán credenciales ni correos.
-          </p>
-          {message && (
-            <p className="alert mt-5" role="status">
-              {message}
-            </p>
-          )}
-          {sent || verify || expired ? (
-            <div className="mt-7">
-              <Icon name={expired ? "clock" : "mail"} size={36} />
-              <p className="muted my-5">
-                {expired
-                  ? "Solicita un enlace nuevo para continuar."
-                  : "La entrega de correo se habilitará al conectar el servicio de identidad."}
+          {view === "login" && (
+            <>
+              <h2>Hola de nuevo</h2>
+              <p className="muted mt-2 mb-6">
+                Introduce tus datos para entrar en tu espacio de trabajo.
               </p>
-              <Button
-                variant="primary"
-                onClick={() =>
-                  expired
-                    ? navigate("/forgot-password")
-                    : setMessage(
-                        "No se ha enviado ningún correo: el servicio de identidad aún no está conectado.",
-                      )
-                }
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!email.includes("@") || password.length < 8) {
+                    setError(
+                      "Introduce un correo válido y una contraseña de al menos 8 caracteres.",
+                    );
+                    return;
+                  }
+                  void authConsumer.login(email).then(() => {
+                    navigate("/mfa");
+                  });
+                }}
               >
-                {expired ? "Pedir un enlace nuevo" : "Reenviar el enlace"}
-              </Button>
-              <Link className="text-link mt-5" to="/login">
-                Volver a entrar
-              </Link>
-            </div>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (reset && password !== repeat) {
-                  setMessage("Las contraseñas no coinciden.");
-                  return;
-                }
-                setMessage(
-                  "El servicio de identidad aún no está conectado. Puedes explorar la aplicación con «Ver demo».",
-                );
-              }}
-            >
-              {register && (
-                <>
-                  <fieldset className="mb-6">
-                    <legend className="font-semibold mb-3">
-                      Cómo empiezas
-                    </legend>
-                    <div className="grid grid-cols-2 gap-3">
-                      <label className="check-field">
-                        <input
-                          type="radio"
-                          name="start"
-                          checked={!invited}
-                          onChange={() => setInvited(false)}
-                        />
-                        Empiezo con mi empresa
-                      </label>
-                      <label className="check-field">
-                        <input
-                          type="radio"
-                          name="start"
-                          checked={invited}
-                          onChange={() => setInvited(true)}
-                        />
-                        Me ha invitado mi equipo
-                      </label>
-                    </div>
-                  </fieldset>
-                  <label className="form-field">
-                    Nombre y apellidos
-                    <input required autoComplete="name" />
-                  </label>
-                </>
-              )}
-              {!mfa && !reset && (
+                {error && <p className="alert mb-4">{error}</p>}
                 <label className="form-field">
-                  Correo electrónico
+                  Correo de trabajo
                   <input
                     type="email"
                     required
-                    autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nombre@empresa.es"
                   />
                 </label>
-              )}
-              {!forgot && !mfa && (
                 <label className="form-field">
-                  {reset ? "Contraseña nueva" : "Contraseña"}
-                  <span className="password-field">
-                    <input
-                      type={show ? "text" : "password"}
-                      required
-                      minLength={register || reset ? 8 : 1}
-                      pattern={
-                        register || reset
-                          ? "(?=.*[A-Za-z])(?=.*[0-9]).{8,}"
-                          : undefined
-                      }
-                      title="Al menos 8 caracteres, una letra y un número"
-                      autoComplete={
-                        register || reset ? "new-password" : "current-password"
-                      }
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
-                    <button
-                      className="icon-button"
-                      type="button"
-                      aria-label={
-                        show ? "Ocultar contraseña" : "Mostrar contraseña"
-                      }
-                      onClick={() => setShow(!show)}
-                    >
-                      <Icon name={show ? "eyeOff" : "eye"} />
-                    </button>
-                  </span>
-                  {(register || reset) && (
-                    <small>
-                      Al menos 8 caracteres, con una letra y un número.
-                    </small>
-                  )}
-                </label>
-              )}
-              {reset && (
-                <label className="form-field">
-                  Repite la contraseña
+                  Contraseña
                   <input
-                    type={show ? "text" : "password"}
+                    type="password"
                     required
-                    autoComplete="new-password"
-                    value={repeat}
-                    onChange={(e) => setRepeat(e.target.value)}
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
                   />
                 </label>
-              )}
-              {mfa && (
+                <div className="flex justify-between items-center mb-5 text-sm">
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" defaultChecked /> Mantener la sesión
+                    iniciada
+                  </label>
+                  <Link className="text-link" to="/forgot-password">
+                    ¿Has olvidado tu contraseña?
+                  </Link>
+                </div>
+                <Button variant="primary" className="w-full" type="submit">
+                  Entrar
+                </Button>
+              </form>
+              <p className="mt-6 text-sm muted">
+                ¿Primera vez en Estiba?{" "}
+                <Link className="text-link" to="/register">
+                  Crear una cuenta
+                </Link>
+              </p>
+            </>
+          )}
+          {view === "register" && (
+            <>
+              <h2>Crea tu cuenta</h2>
+              <p className="muted mt-2 mb-6">
+                Configura tu organización y tu primer almacén en menos de dos
+                minutos.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (password.length < 8) {
+                    setError(
+                      "La contraseña debe tener al menos 8 caracteres.",
+                    );
+                    return;
+                  }
+                  navigate("/verify-email");
+                }}
+              >
+                {error && <p className="alert mb-4">{error}</p>}
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="form-field">
+                    Nombre
+                    <input required defaultValue={user.firstName} />
+                  </label>
+                  <label className="form-field">
+                    Apellidos
+                    <input required defaultValue="Martín" />
+                  </label>
+                </div>
+                <label className="form-field">
+                  Correo de trabajo
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </label>
+                <label className="form-field">
+                  Organización
+                  <input required defaultValue="Norvia Distribución" />
+                </label>
+                <label className="form-field">
+                  Contraseña
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <small>Mínimo 8 caracteres, con letras y números.</small>
+                </label>
+                <Button variant="primary" className="w-full" type="submit">
+                  Crear cuenta
+                </Button>
+              </form>
+              <p className="mt-6 text-sm muted">
+                ¿Ya tienes cuenta?{" "}
+                <Link className="text-link" to="/login">
+                  Iniciar sesión
+                </Link>
+              </p>
+            </>
+          )}
+          {view === "forgot" && (
+            <>
+              <h2>Recuperar contraseña</h2>
+              <p className="muted mt-2 mb-6">
+                Te enviaremos un enlace para restablecerla. Caduca a los 30
+                minutos.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  navigate("/forgot-password/sent");
+                }}
+              >
+                <label className="form-field">
+                  Correo de trabajo
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </label>
+                <Button variant="primary" className="w-full" type="submit">
+                  Enviar enlace
+                </Button>
+              </form>
+              <p className="mt-6 text-sm">
+                <Link className="text-link" to="/login">
+                  Volver a iniciar sesión
+                </Link>
+              </p>
+            </>
+          )}
+          {view === "sent" && (
+            <>
+              <Badge tone="success">Correo enviado</Badge>
+              <h2 className="mt-4">Revisa tu bandeja de entrada</h2>
+              <p className="muted mt-2 mb-6">
+                Si existe una cuenta para {email}, recibirás un enlace para
+                cambiar tu contraseña en unos segundos.
+              </p>
+              <Link className="btn btn-primary w-full" to="/reset-password">
+                Abrir enlace de demostración
+              </Link>
+            </>
+          )}
+          {view === "verify" && (
+            <>
+              <Badge tone="primary">Verificación pendiente</Badge>
+              <h2 className="mt-4">Confirma tu correo</h2>
+              <p className="muted mt-2 mb-6">
+                Hemos enviado un enlace de activación a {email}. Confírmalo
+                para acceder a Norvia Distribución.
+              </p>
+              <Link className="btn btn-primary w-full" to="/organizations">
+                Continuar a la organización
+              </Link>
+            </>
+          )}
+          {view === "mfa" && (
+            <>
+              <h2>Escribe tu código</h2>
+              <p className="muted mt-2 mb-6">
+                Abre tu aplicación de autenticación e introduce el código de 6
+                dígitos.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!/^\d{6}$/.test(code)) {
+                    setError("Introduce los 6 dígitos numéricos del código.");
+                    return;
+                  }
+                  navigate("/organizations");
+                }}
+              >
+                {error && <p className="alert mb-4">{error}</p>}
                 <label className="form-field">
                   Código de verificación
                   <input
-                    required
+                    className="font-mono tracking-widest text-center text-lg"
                     inputMode="numeric"
-                    autoComplete="one-time-code"
-                    pattern="[0-9]{6}"
+                    pattern="\d{6}"
                     maxLength={6}
-                    placeholder="000000"
-                    className="text-center text-2xl tracking-widest"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
                   />
                 </label>
-              )}
-              {register ? (
-                <>
-                  <label className="check-field mb-3">
-                    <input type="checkbox" required />
-                    <span>
-                      He leído y acepto las{" "}
-                      <button
-                        type="button"
-                        className="text-link"
-                        onClick={() =>
-                          setModal(
-                            "Las condiciones y la política de privacidad aún no tienen una URL definida en el diseño.",
-                          )
-                        }
-                      >
-                        condiciones y la política de privacidad
-                      </button>
-                      .
-                    </span>
-                  </label>
-                  <label className="check-field mb-6">
-                    <input type="checkbox" />
-                    Quiero recibir novedades de {brand.name} por correo.
-                    Opcional.
-                  </label>
-                </>
-              ) : (
-                !forgot &&
-                !reset && (
-                  <label className="check-field mb-6">
-                    <input type="checkbox" />
-                    {mfa
-                      ? "Confiar en este dispositivo"
-                      : "No cerrar sesión en este dispositivo"}
-                  </label>
-                )
-              )}
-              <Button type="submit" variant="primary">
-                {register
-                  ? invited
-                    ? "Crear cuenta y unirme"
-                    : "Crear cuenta"
-                  : forgot
-                    ? "Enviar el enlace"
-                    : mfa
-                      ? "Verificar"
-                      : reset
-                        ? "Guardar y entrar"
-                        : "Entrar"}
-              </Button>
-              {!register && !forgot && !mfa && !reset && (
-                <Link className="text-link mt-4" to="/forgot-password">
-                  ¿Has olvidado tu contraseña?
-                </Link>
-              )}
-              {mfa && (
-                <button
-                  type="button"
-                  className="text-link mt-4"
-                  onClick={() =>
-                    setModal(
-                      "La recuperación por código se conectará al servicio de identidad.",
-                    )
+                <Button variant="primary" className="w-full" type="submit">
+                  Verificar y continuar
+                </Button>
+              </form>
+            </>
+          )}
+          {view === "reset" && (
+            <>
+              <h2>Crea una contraseña nueva</h2>
+              <p className="muted mt-2 mb-6">
+                Elige una contraseña que no hayas usado antes en Estiba.
+              </p>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (password.length < 8 || password !== confirmPassword) {
+                    setError(
+                      "Las contraseñas deben coincidir y tener al menos 8 caracteres.",
+                    );
+                    return;
                   }
-                >
-                  Usa un código de recuperación
-                </button>
-              )}
-              {!forgot && !mfa && !reset && (
-                <>
-                  <p className="text-center muted my-5 text-xs">
-                    o continúa con
-                  </p>
-                  <div className="grid grid-cols-2 gap-3">
-                    {["Google", "Microsoft"].map((p) => (
-                      <Button
-                        key={p}
-                        type="button"
-                        onClick={() =>
-                          setModal(
-                            `${p} aún no está configurado como proveedor de acceso.`,
-                          )
-                        }
-                      >
-                        {p}
-                      </Button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </form>
-          )}
-        </div>
-        <div className="auth-foot">
-          {register ? (
-            <>
-              ¿Ya tienes cuenta?{" "}
-              <Link className="text-link" to="/login">
-                Entrar
-              </Link>
+                  navigate("/login");
+                }}
+              >
+                {error && <p className="alert mb-4">{error}</p>}
+                <label className="form-field">
+                  Nueva contraseña
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </label>
+                <label className="form-field">
+                  Repite la contraseña
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                  />
+                </label>
+                <Button variant="primary" className="w-full" type="submit">
+                  Guardar contraseña
+                </Button>
+              </form>
             </>
-          ) : (
+          )}
+          {view === "expired" && (
             <>
-              ¿Aún no tienes cuenta?{" "}
-              <Link className="text-link" to="/register">
-                Crear una cuenta
+              <Badge tone="danger">Enlace caducado</Badge>
+              <h2 className="mt-4">Este enlace ya no es válido</h2>
+              <p className="muted mt-2 mb-6">
+                Los enlaces de seguridad caducan a los 30 minutos o al usarse
+                una vez.
+              </p>
+              <Link className="btn btn-primary w-full" to="/forgot-password">
+                Solicitar un enlace nuevo
               </Link>
             </>
           )}
-        </div>
-        <div className="text-center">
-          <Link to="/organizations" className="text-link">
-            Explorar la demo sin iniciar sesión <Icon name="arrow" size={14} />
-          </Link>
         </div>
       </main>
-      {modal && (
-        <Modal title="Pendiente de configuración" onClose={() => setModal("")}>
-          <p>{modal}</p>
-        </Modal>
-      )}
-    </>
+    </div>
   );
 }

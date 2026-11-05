@@ -8,23 +8,46 @@ import {
   Panel,
   SearchInput,
   WarehouseBadge,
+  useDebouncedValue,
 } from "@estiba/ui";
-import { useWarehouse, runAction, normalizeSearch } from "../consumers/warehouse";
+import {
+  useWarehouse,
+  warehouseConsumer,
+  runConsumerAction,
+  normalizeSearch,
+  legalRequirementsSpec,
+  roleDescriptions,
+} from "../consumers/warehouse";
 import { roleLevels, allowedWarehouseRoles } from "../permissions";
 import { StatusTabs } from "../components";
 
 export function Permissions() {
-  const { people, warehouses, settings } = useWarehouse();
-  const setPeople = (next: typeof people) =>
-    runAction((d) => {
-      d.people = next;
-    }, setMessage);
-  const [q, setQ] = useState(""),
-    [invite, setInvite] = useState(false),
-    [message, setMessage] = useState(""),
-    [tab, setTab] = useState<
-      "people" | "general" | "warehouses" | "integrations" | "billing"
-    >("people");
+  const { people, warehouses, settings, planSummary } = useWarehouse();
+  const [q, setQ] = useState("");
+  const debouncedQ = useDebouncedValue(q, 150);
+  const [invite, setInvite] = useState(false);
+  const [editingPerson, setEditingPerson] = useState<
+    (typeof people)[number] | null
+  >(null);
+  const [draftRoles, setDraftRoles] = useState<string[]>([]);
+  const [warehouseModal, setWarehouseModal] = useState<{
+    mode: "create" | "edit";
+    code?: string;
+    name?: string;
+    city?: string;
+    locs?: string;
+  } | null>(null);
+  const [message, setMessage] = useState("");
+  const [tab, setTab] = useState<
+    "people" | "general" | "warehouses" | "billing"
+  >("people");
+
+  const openPersonModal = (person: (typeof people)[number]) => {
+    setEditingPerson(person);
+    setDraftRoles(
+      warehouses.map((_, idx) => person.wh[idx] || "Sin acceso"),
+    );
+  };
 
   return (
     <>
@@ -55,7 +78,6 @@ export function Permissions() {
               label: "Almacenes",
               count: warehouses.length,
             },
-            { key: "integrations", label: "Integraciones" },
             { key: "billing", label: "Facturación" },
           ]}
         />
@@ -71,7 +93,8 @@ export function Permissions() {
                 puedes darlo igual o menor.
               </p>
               <p className="text-xs subtle mt-2">
-                Los cambios se guardan y se aplican a los permisos por almacén.
+                Pulsa en una persona o en «Editar permisos» para modificar sus
+                accesos por almacén de forma segura.
               </p>
             </div>
             <div className="toolbar">
@@ -87,23 +110,28 @@ export function Permissions() {
                   <tr>
                     <th>Persona</th>
                     <th>Rol general</th>
-                    {["MAD-01", "BCN-02", "VLC-03", "SVQ-04"].map((c) => (
-                      <th key={c}>
-                        <WarehouseBadge code={c} />
+                    {warehouses.map((w) => (
+                      <th key={w.code}>
+                        <WarehouseBadge code={w.code} />
                       </th>
                     ))}
                     <th>Último acceso</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
                   {people
                     .filter((p) =>
                       normalizeSearch(`${p.name} ${p.job} ${p.role}`).includes(
-                        normalizeSearch(q),
+                        normalizeSearch(debouncedQ),
                       ),
                     )
                     .map((p) => (
-                      <tr key={p.name}>
+                      <tr
+                        key={p.name}
+                        className="cursor-pointer"
+                        onClick={() => openPersonModal(p)}
+                      >
                         <td>
                           <div className="flex gap-2 items-center">
                             <Avatar name={p.name} />
@@ -116,39 +144,41 @@ export function Permissions() {
                         <td>
                           <Badge>{p.role}</Badge>
                         </td>
-                        {p.wh.map((role, i) => (
-                          <td key={i}>
-                            {p.role === "Administración" ? (
-                              <span className="muted text-xs">
-                                Administración
-                              </span>
-                            ) : (
-                              <select
-                                aria-label={`Permiso de ${p.name} en ${["MAD-01", "BCN-02", "VLC-03", "SVQ-04"][i]}`}
-                                value={role}
-                                onChange={(e) =>
-                                  setPeople(
-                                    people.map((x) =>
-                                      x.name === p.name
-                                        ? {
-                                            ...x,
-                                            wh: x.wh.map((r, j) =>
-                                              j === i ? e.target.value : r,
-                                            ),
-                                          }
-                                        : x,
-                                    ),
-                                  )
-                                }
-                              >
-                                {allowedWarehouseRoles(p.role).map((r) => (
-                                  <option key={r}>{r}</option>
-                                ))}
-                              </select>
-                            )}
-                          </td>
-                        ))}
+                        {warehouses.map((w, i) => {
+                          const role = p.wh[i] || "Sin acceso";
+                          return (
+                            <td key={w.code}>
+                              {p.role === "Administración" ? (
+                                <span className="muted text-xs">
+                                  Administración
+                                </span>
+                              ) : (
+                                <Badge
+                                  tone={
+                                    role === "Sin acceso"
+                                      ? "neutral"
+                                      : role === "Responsable"
+                                        ? "primary"
+                                        : "success"
+                                  }
+                                >
+                                  {role}
+                                </Badge>
+                              )}
+                            </td>
+                          );
+                        })}
                         <td>{p.last}</td>
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {p.role !== "Administración" && (
+                            <Button
+                              aria-label={`Editar permisos de ${p.name}`}
+                              onClick={() => openPersonModal(p)}
+                            >
+                              Editar permisos
+                            </Button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                 </tbody>
@@ -158,24 +188,7 @@ export function Permissions() {
           <div className="mt-6">
             <Panel title="Qué permite cada rol">
               <div className="grid md:grid-cols-2 gap-6 p-5">
-                {[
-                  [
-                    "Administración",
-                    "Todo, en todos los almacenes, incluida la configuración, las personas y la facturación.",
-                  ],
-                  [
-                    "Responsable",
-                    "Opera el almacén, aprueba ajustes y recuentos, crea traspasos y edita la distribución.",
-                  ],
-                  [
-                    "Operario",
-                    "Recibe, ubica, reubica, prepara y expide. Propone ajustes, que aprueba un responsable.",
-                  ],
-                  [
-                    "Solo consulta",
-                    "Ve stock, mapa, movimientos e informes. No puede cambiar nada.",
-                  ],
-                ].map(([r, d]) => (
+                {roleDescriptions.map(([r, d]) => (
                   <div key={r}>
                     <h3>{r}</h3>
                     <p className="muted mt-2">{d}</p>
@@ -188,46 +201,42 @@ export function Permissions() {
       )}
 
       {tab === "general" && (
-        <Panel title="Datos fiscales y preferencias de la organización">
+        <Panel
+          title="Datos fiscales y preferencias de la organización"
+          action={<Badge tone="primary">{legalRequirementsSpec.reference}</Badge>}
+        >
           <form
             className="p-6 max-w-2xl space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
               const form = new FormData(e.currentTarget);
-              void runAction((d) => {
-                d.settings = {
-                  name: String(form.get("name")),
-                  legalName: String(form.get("legalName")),
-                  taxId: String(form.get("taxId")),
-                  address: String(form.get("address")),
-                  cutoff: String(form.get("cutoff")),
-                  picking: String(form.get("picking")),
-                };
-              }, setMessage);
+              void runConsumerAction(
+                () =>
+                  warehouseConsumer.saveGeneralSettings({
+                    name: String(form.get("name")),
+                    legalName: String(form.get("legalName")),
+                    taxId: String(form.get("taxId")),
+                    address: String(form.get("address")),
+                    cutoff: String(form.get("cutoff")),
+                    picking: String(form.get("picking")),
+                  }),
+                setMessage,
+              );
             }}
           >
-            <label className="form-field">
-              Nombre comercial
-              <input name="name" required defaultValue={settings.name} />
-            </label>
-            <div className="grid md:grid-cols-2 gap-4">
-              <label className="form-field">
-                Razón social
+            {legalRequirementsSpec.fields.map((field) => (
+              <label className="form-field" key={field.key}>
+                {field.label}
                 <input
-                  name="legalName"
+                  name={field.key}
                   required
-                  defaultValue={settings.legalName}
+                  placeholder={field.placeholder}
+                  pattern={field.pattern}
+                  defaultValue={settings[field.key]}
                 />
+                <small>{field.helperText}</small>
               </label>
-              <label className="form-field">
-                CIF
-                <input name="taxId" required defaultValue={settings.taxId} />
-              </label>
-            </div>
-            <label className="form-field">
-              Dirección fiscal
-              <input name="address" required defaultValue={settings.address} />
-            </label>
+            ))}
             <div className="grid md:grid-cols-2 gap-4">
               <label className="form-field">
                 Hora de corte de expediciones por defecto
@@ -249,7 +258,27 @@ export function Permissions() {
       )}
 
       {tab === "warehouses" && (
-        <Panel title="Almacenes de la organización (4 de 10 del plan Empresa)">
+        <Panel
+          title={`Almacenes de la organización (${warehouses.length} de ${planSummary.maxWarehouses} del ${planSummary.name})`}
+          action={
+            <Button
+              icon="plus"
+              variant="primary"
+              disabled={warehouses.length >= planSummary.maxWarehouses}
+              onClick={() =>
+                setWarehouseModal({
+                  mode: "create",
+                  code: "",
+                  name: "",
+                  city: "",
+                  locs: "2.000 ubicaciones",
+                })
+              }
+            >
+              Añadir almacén
+            </Button>
+          }
+        >
           <div className="table-scroll">
             <table>
               <thead>
@@ -260,64 +289,63 @@ export function Permissions() {
                   <th>Capacidad</th>
                   <th>Ocupación</th>
                   <th>Estado</th>
+                  <th>Acciones</th>
                 </tr>
               </thead>
               <tbody>
-                {warehouses.map((w) => (
-                  <tr key={w.code}>
-                    <td>
-                      <WarehouseBadge code={w.code} />
-                    </td>
-                    <td>
-                      <strong>{w.name}</strong>
-                    </td>
-                    <td>{w.city}</td>
-                    <td>{w.locs}</td>
-                    <td>{w.occ} %</td>
-                    <td>
-                      <Badge tone="success">Operativo</Badge>
-                    </td>
-                  </tr>
-                ))}
+                {warehouses.map((w) => {
+                  const isActive = w.active !== false;
+                  return (
+                    <tr key={w.code}>
+                      <td>
+                        <WarehouseBadge code={w.code} />
+                      </td>
+                      <td>
+                        <strong>{w.name}</strong>
+                      </td>
+                      <td>{w.city}</td>
+                      <td>{w.locs}</td>
+                      <td>{w.occ} %</td>
+                      <td>
+                        <Badge tone={isActive ? "success" : "neutral"}>
+                          {isActive ? "Operativo" : "Inactivo"}
+                        </Badge>
+                      </td>
+                      <td>
+                        <div className="flex gap-2">
+                          <Button
+                            onClick={() =>
+                              setWarehouseModal({
+                                mode: "edit",
+                                code: w.code,
+                                name: w.name,
+                                city: w.city,
+                                locs: w.locs,
+                              })
+                            }
+                          >
+                            Editar
+                          </Button>
+                          <Button
+                            onClick={() =>
+                              void runConsumerAction(
+                                () =>
+                                  warehouseConsumer.toggleWarehouseStatus(
+                                    w.code,
+                                  ),
+                                setMessage,
+                              )
+                            }
+                          >
+                            {isActive ? "Desactivar" : "Activar"}
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          </div>
-        </Panel>
-      )}
-
-      {tab === "integrations" && (
-        <Panel title="Integraciones y conectores">
-          <div className="p-5 space-y-4">
-            {[
-              [
-                "ERP / Facturación",
-                "Sincronización de albaranes de compra y pedidos de venta.",
-                "Pendiente de configurar",
-              ],
-              [
-                "Agencias de transporte (EDI / Etiquetas SSCC)",
-                "Rhenus Logistics, DHL Supply Chain y Seur Industrial.",
-                "En pruebas",
-              ],
-              [
-                "Lectores RF y terminales Android",
-                "API para pistolas de lectura de códigos EAN-13 y GS1-128.",
-                "Activo",
-              ],
-            ].map(([name, desc, state]) => (
-              <div
-                key={name}
-                className="flex flex-wrap justify-between items-center gap-4 pb-4 border-b border-line"
-              >
-                <div>
-                  <h3>{name}</h3>
-                  <p className="muted text-sm mt-1">{desc}</p>
-                </div>
-                <Badge tone={state === "Activo" ? "success" : "neutral"}>
-                  {state}
-                </Badge>
-              </div>
-            ))}
           </div>
         </Panel>
       )}
@@ -327,25 +355,181 @@ export function Permissions() {
           <div className="p-6 space-y-4">
             <div className="flex flex-wrap justify-between items-center gap-4 pb-4 border-b border-line">
               <div>
-                <h3>Plan Empresa</h3>
-                <p className="muted text-sm mt-1">
-                  Hasta 10 almacenes y 50 personas · Renovación mensual
-                </p>
+                <h3>{planSummary.name}</h3>
+                <p className="muted text-sm mt-1">{planSummary.description}</p>
               </div>
-              <Badge tone="success">Al corriente de pago</Badge>
+              <Badge tone="success">{planSummary.status}</Badge>
             </div>
             <div className="grid md:grid-cols-2 gap-6">
               <div>
                 <p className="detail-label">Almacenes en uso</p>
-                <p className="text-xl font-bold mt-1">4 de 10</p>
+                <p className="text-xl font-bold mt-1">
+                  {warehouses.length} de {planSummary.maxWarehouses}
+                </p>
               </div>
               <div>
                 <p className="detail-label">Personas activas</p>
-                <p className="text-xl font-bold mt-1">18 de 50</p>
+                <p className="text-xl font-bold mt-1">
+                  {people.length} de {planSummary.maxPeople}
+                </p>
               </div>
             </div>
           </div>
         </Panel>
+      )}
+
+      {editingPerson && (
+        <Modal
+          title={`Permisos por almacén · ${editingPerson.name}`}
+          onClose={() => setEditingPerson(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runConsumerAction(
+                () =>
+                  warehouseConsumer.updatePersonRoles(
+                    editingPerson.name,
+                    draftRoles,
+                  ),
+                setMessage,
+              ).then((ok) => {
+                if (ok) setEditingPerson(null);
+              });
+            }}
+          >
+            <p className="muted text-sm mb-4">
+              Rol general en la organización:{" "}
+              <strong>{editingPerson.role}</strong>
+            </p>
+            {editingPerson.role === "Administración" ? (
+              <p className="alert mb-4">
+                Las personas con rol de Administración tienen acceso completo a
+                todos los almacenes de la organización.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {warehouses.map((w, idx) => (
+                  <label className="form-field" key={w.code}>
+                    <span>
+                      <WarehouseBadge code={w.code} /> {w.name} ({w.city})
+                    </span>
+                    <select
+                      aria-label={`Permiso de ${editingPerson.name} en ${w.code}`}
+                      value={draftRoles[idx] || "Sin acceso"}
+                      onChange={(e) =>
+                        setDraftRoles(
+                          draftRoles.map((r, j) =>
+                            j === idx ? e.target.value : r,
+                          ),
+                        )
+                      }
+                    >
+                      {allowedWarehouseRoles(editingPerson.role).map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 mt-5">
+              <Button type="button" onClick={() => setEditingPerson(null)}>
+                Cancelar
+              </Button>
+              {editingPerson.role !== "Administración" && (
+                <Button variant="primary" type="submit">
+                  Guardar permisos
+                </Button>
+              )}
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {warehouseModal && (
+        <Modal
+          title={
+            warehouseModal.mode === "create"
+              ? "Añadir almacén"
+              : `Editar almacén ${warehouseModal.code}`
+          }
+          onClose={() => setWarehouseModal(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const form = new FormData(e.currentTarget);
+              void runConsumerAction(
+                () =>
+                  warehouseConsumer.saveWarehouse({
+                    code:
+                      warehouseModal.mode === "edit"
+                        ? warehouseModal.code!
+                        : String(form.get("code")),
+                    name: String(form.get("name")),
+                    city: String(form.get("city")),
+                    locs: String(form.get("locs")),
+                    editingCode:
+                      warehouseModal.mode === "edit"
+                        ? warehouseModal.code
+                        : undefined,
+                  }),
+                setMessage,
+              ).then((ok) => {
+                if (ok) setWarehouseModal(null);
+              });
+            }}
+          >
+            <label className="form-field">
+              Código del almacén
+              <input
+                name="code"
+                required
+                disabled={warehouseModal.mode === "edit"}
+                placeholder="p. ej. BIO-05"
+                defaultValue={warehouseModal.code}
+              />
+            </label>
+            <label className="form-field">
+              Nombre del centro
+              <input
+                name="name"
+                required
+                placeholder="p. ej. Parque Logístico Zamudio"
+                defaultValue={warehouseModal.name}
+              />
+            </label>
+            <label className="form-field">
+              Ciudad / Provincia
+              <input
+                name="city"
+                required
+                placeholder="p. ej. Bilbao"
+                defaultValue={warehouseModal.city}
+              />
+            </label>
+            <label className="form-field">
+              Capacidad de ubicaciones
+              <input
+                name="locs"
+                required
+                placeholder="p. ej. 2.000 ubicaciones"
+                defaultValue={warehouseModal.locs}
+              />
+            </label>
+            <div className="flex justify-end gap-2 mt-5">
+              <Button type="button" onClick={() => setWarehouseModal(null)}>
+                Cancelar
+              </Button>
+              <Button variant="primary" type="submit">
+                Guardar almacén
+              </Button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {invite && (
@@ -354,19 +538,12 @@ export function Permissions() {
             onSubmit={(e) => {
               e.preventDefault();
               const form = new FormData(e.currentTarget);
-              const email = String(form.get("email")).trim().toLowerCase();
+              const email = String(form.get("email"));
               const role = String(form.get("role"));
-              void runAction((d) => {
-                if (d.people.some((p) => p.name.toLowerCase() === email))
-                  throw Error("La persona ya está registrada.");
-                d.people.push({
-                  name: email,
-                  job: "Invitación pendiente",
-                  role,
-                  wh: d.warehouses.map(() => "Sin acceso"),
-                  last: "Pendiente",
-                });
-              }, setMessage);
+              void runConsumerAction(
+                () => warehouseConsumer.invitePerson(email, role),
+                setMessage,
+              );
             }}
           >
             <label className="form-field">

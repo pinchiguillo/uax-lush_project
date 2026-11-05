@@ -1,50 +1,124 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Button,
   Badge,
   Icon,
+  Modal,
   PageHeader,
   Panel,
   WarehouseBadge,
 } from "@estiba/ui";
-import { transferSeed, transferTotals } from "../transfer";
 import {
   useWarehouse,
-  runAction,
-  advanceTransfer,
+  warehouseConsumer,
+  runConsumerAction,
+  transferTotals,
+  defaultFloorConfig,
 } from "../consumers/warehouse";
+import type { TransferLine } from "../types";
 
 export function Transfer() {
-  const { transfersList, items } = useWarehouse();
-  const [lines, setLines] = useState(() => transferSeed.map((l) => ({ ...l }))),
+  const {
+    transfersList,
+    items,
+    warehouses,
+    carriers,
+    vehicleTypes,
+    floorConfigByWarehouse,
+    transferSeed,
+  } = useWarehouse();
+
+  const activeWarehouses = useMemo(
+    () => warehouses.filter((w) => w.active !== false),
+    [warehouses],
+  );
+
+  const [lines, setLines] = useState<TransferLine[]>(() =>
+      transferSeed.map((l) => ({ ...l })),
+    ),
+    [removedLine, setRemovedLine] = useState<{
+      line: TransferLine;
+      index: number;
+    } | null>(null),
+    [editingLineSku, setEditingLineSku] = useState<string | null>(null),
+    [editQty, setEditQty] = useState<number>(0),
+    [editDest, setEditDest] = useState<string>(""),
     [message, setMessage] = useState(""),
-    [step, setStep] = useState(1),
+    [step, setStep] = useState(0),
     [originWh, setOriginWh] = useState("BCN-02"),
     [destWh, setDestWh] = useState("MAD-01"),
-    [carrier, setCarrier] = useState("Rhenus Logistics"),
+    [carrier, setCarrier] = useState(carriers[0] || "Rhenus Logistics"),
+    [vehicleType, setVehicleType] = useState(
+      vehicleTypes[0] || "Lona tautliner (hasta 33 palés)",
+    ),
     [pickupDate, setPickupDate] = useState(() =>
       new Date().toISOString().slice(0, 10),
     ),
     [dock, setDock] = useState("M-E1");
 
-  const currentLines = lines.map((l) => ({
-    ...l,
-    avail:
-      items.find((i) => i.sku === l.sku && i.warehouse === originWh)?.disp || 0,
-  }));
+  const destDocks =
+    (floorConfigByWarehouse[destWh] || defaultFloorConfig).inboundDocks;
+
+  const itemsByWhAndSku = useMemo(() => {
+    const map = new Map<string, (typeof items)[number]>();
+    for (const item of items) {
+      map.set(`${item.warehouse}:${item.sku}`, item);
+    }
+    return map;
+  }, [items]);
+
+  const currentLines = useMemo(
+    () =>
+      lines.map((l) => {
+        const originItem = itemsByWhAndSku.get(`${originWh}:${l.sku}`);
+        const destItem = itemsByWhAndSku.get(`${destWh}:${l.sku}`);
+        const destStock = destItem ? destItem.disp : 0;
+        const destMin = destItem ? destItem.min : l.madMin;
+        return {
+          ...l,
+          avail: originItem?.disp || 0,
+          min: originItem?.min ?? l.min,
+          dest: destItem?.loc || l.dest,
+          destStock,
+          destMin,
+        };
+      }),
+    [lines, itemsByWhAndSku, originWh, destWh],
+  );
+
   const [submitting, setSubmitting] = useState(false);
   const [advancingCode, setAdvancingCode] = useState<string | null>(null);
   const totals = transferTotals(currentLines);
+
   const quantity = (sku: string, qty: number) => {
     const validQty = Number.isFinite(qty)
       ? Math.max(0, Math.min(99999, Math.trunc(qty)))
       : 0;
-    setLines(
-      lines.map((l) =>
-        l.sku === sku ? { ...l, qty: validQty } : l,
-      ),
-    );
+    setLines(lines.map((l) => (l.sku === sku ? { ...l, qty: validQty } : l)));
   };
+
+  const handleRemoveLine = (sku: string) => {
+    const index = lines.findIndex((x) => x.sku === sku);
+    if (index === -1) return;
+    const target = lines[index];
+    setRemovedLine({ line: target, index });
+    setLines(lines.filter((x) => x.sku !== sku));
+  };
+
+  const handleUndoRemove = () => {
+    if (!removedLine) return;
+    const next = [...lines];
+    next.splice(removedLine.index, 0, removedLine.line);
+    setLines(next);
+    setRemovedLine(null);
+  };
+
+  const openEditModal = (line: (typeof currentLines)[number]) => {
+    setEditingLineSku(line.sku);
+    setEditQty(line.qty);
+    setEditDest(line.dest);
+  };
+
   const save = () => {
     try {
       localStorage.setItem("estiba-transfer-draft", JSON.stringify(lines));
@@ -73,6 +147,8 @@ export function Transfer() {
     }
   };
 
+  const editingLine = currentLines.find((l) => l.sku === editingLineSku);
+
   return (
     <>
       <PageHeader title="Nuevo traspaso" subtitle="Traspasos / Nuevo traspaso">
@@ -98,6 +174,21 @@ export function Transfer() {
           {message}
         </p>
       )}
+      {removedLine && (
+        <div
+          role="status"
+          className="alert mb-5 flex justify-between items-center gap-3"
+        >
+          <span>
+            Se ha quitado <strong>{removedLine.line.name}</strong> (
+            {removedLine.line.sku}) del traspaso.
+          </span>
+          <div className="flex gap-2">
+            <Button onClick={handleUndoRemove}>Deshacer</Button>
+            <Button onClick={() => setRemovedLine(null)}>Cerrar</Button>
+          </div>
+        </div>
+      )}
 
       {step === 0 && (
         <div className="detail-layout">
@@ -110,28 +201,33 @@ export function Transfer() {
                     value={originWh}
                     onChange={(e) => setOriginWh(e.target.value)}
                   >
-                    <option value="BCN-02">
-                      BCN-02 · Zona Franca (Barcelona)
-                    </option>
-                    <option value="VLC-03">
-                      VLC-03 · Riba-roja (Valencia)
-                    </option>
-                    <option value="MAD-01">MAD-01 · Coslada (Madrid)</option>
+                    {activeWarehouses.map((w) => (
+                      <option key={w.code} value={w.code}>
+                        {w.code} · {w.name} ({w.city})
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="form-field">
                   Almacén de destino (entrada)
                   <select
                     value={destWh}
-                    onChange={(e) => setDestWh(e.target.value)}
+                    onChange={(e) => {
+                      const nextWh = e.target.value;
+                      setDestWh(nextWh);
+                      const nextDocks = (
+                        floorConfigByWarehouse[nextWh] || defaultFloorConfig
+                      ).inboundDocks;
+                      if (!nextDocks.includes(dock)) {
+                        setDock(nextDocks[0] || "M-E1");
+                      }
+                    }}
                   >
-                    <option value="MAD-01">MAD-01 · Coslada (Madrid)</option>
-                    <option value="SVQ-04">
-                      SVQ-04 · Dos Hermanas (Sevilla)
-                    </option>
-                    <option value="VLC-03">
-                      VLC-03 · Riba-roja (Valencia)
-                    </option>
+                    {activeWarehouses.map((w) => (
+                      <option key={w.code} value={w.code}>
+                        {w.code} · {w.name} ({w.city})
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
@@ -149,9 +245,11 @@ export function Transfer() {
                     value={dock}
                     onChange={(e) => setDock(e.target.value)}
                   >
-                    <option value="M-E1">Muelle M-E1</option>
-                    <option value="M-E2">Muelle M-E2</option>
-                    <option value="M-E3">Muelle M-E3</option>
+                    {destDocks.map((d) => (
+                      <option key={d} value={d}>
+                        Muelle {d}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
@@ -208,18 +306,24 @@ export function Transfer() {
                     value={carrier}
                     onChange={(e) => setCarrier(e.target.value)}
                   >
-                    <option>Rhenus Logistics</option>
-                    <option>DHL Supply Chain</option>
-                    <option>Transportes Turia</option>
-                    <option>Flota propia Norvia</option>
+                    {carriers.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <label className="form-field">
                   Tipo de vehículo
-                  <select defaultValue="Lona tautliner">
-                    <option>Lona tautliner (hasta 33 palés)</option>
-                    <option>Rígido plataforma (hasta 14 palés)</option>
-                    <option>Frigorífico isotermo</option>
+                  <select
+                    value={vehicleType}
+                    onChange={(e) => setVehicleType(e.target.value)}
+                  >
+                    {vehicleTypes.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
@@ -286,7 +390,7 @@ export function Transfer() {
                       <th>SKU</th>
                       <th>Artículo</th>
                       <th>Cantidad</th>
-                      <th>Ubicación destino</th>
+                      <th>Ubicación destino ({destWh})</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -311,43 +415,23 @@ export function Transfer() {
                   onClick={() => {
                     if (submitting) return;
                     setSubmitting(true);
-                    void runAction((d) => {
-                      if (originWh === destWh)
-                        throw Error("Elige almacenes diferentes.");
-                      if (totals.invalid) throw Error("Revisa las cantidades.");
-                      for (const line of lines) {
-                        const item = d.items.find(
-                          (i) => i.sku === line.sku && i.warehouse === originWh,
-                        );
-                        if (
-                          !item ||
-                          item.st === "blocked" ||
-                          item.disp < line.qty
-                        )
-                          throw Error(
-                            `Stock insuficiente o bloqueado: ${line.sku}`,
-                          );
-                        item.disp -= line.qty;
-                        item.res += line.qty;
-                      }
-                      d.transfersList.unshift({
-                        code: `TR-${crypto.randomUUID().slice(0, 8)}`,
-                        origin: originWh,
-                        destination: destWh,
-                        status: "En preparación",
-                        scheduledDate: pickupDate,
-                        carrier,
-                        pallets: totals.pallets,
-                        units: totals.units,
-                        linesCount: lines.length,
-                        createdBy: "Usuario local",
-                        lines: lines.map((l) => ({
-                          sku: l.sku,
-                          qty: l.qty,
-                          location: l.dest,
-                        })),
-                      });
-                    }, setMessage)
+                    void runConsumerAction(
+                      () =>
+                        warehouseConsumer.createTransferOrder({
+                          originWh,
+                          destWh,
+                          pickupDate,
+                          carrier,
+                          lines: currentLines.map((l) => ({
+                            sku: l.sku,
+                            qty: l.qty,
+                            dest: l.dest,
+                            pallet: l.pallet,
+                            kg: l.kg,
+                          })),
+                        }),
+                      setMessage,
+                    )
                       .then((saved) => {
                         if (saved) setLines([]);
                       })
@@ -431,6 +515,7 @@ export function Transfer() {
                           <td>
                             <div className="quantity-control">
                               <button
+                                type="button"
                                 aria-label={`Restar 10 a ${l.sku}`}
                                 onClick={() => quantity(l.sku, l.qty - 10)}
                               >
@@ -448,6 +533,7 @@ export function Transfer() {
                                 }
                               />
                               <button
+                                type="button"
                                 aria-label={`Sumar 10 a ${l.sku}`}
                                 onClick={() => quantity(l.sku, l.qty + 10)}
                               >
@@ -475,19 +561,27 @@ export function Transfer() {
                           <td>
                             <code>{l.dest}</code>
                             <small>
-                              {l.mad} → {l.mad + l.qty} uds
+                              {l.destStock} → {l.destStock + l.qty} uds (mín.{" "}
+                              {l.destMin})
                             </small>
                           </td>
                           <td>
-                            <button
-                              className="icon-button"
-                              aria-label={`Quitar ${l.sku}`}
-                              onClick={() =>
-                                setLines(lines.filter((x) => x.sku !== l.sku))
-                              }
-                            >
-                              <Icon name="close" />
-                            </button>
+                            <div className="flex items-center gap-1 justify-end">
+                              <Button
+                                aria-label={`Editar ${l.sku}`}
+                                onClick={() => openEditModal(l)}
+                              >
+                                Editar
+                              </Button>
+                              <button
+                                type="button"
+                                className="icon-button"
+                                aria-label={`Quitar ${l.sku}`}
+                                onClick={() => handleRemoveLine(l.sku)}
+                              >
+                                <Icon name="close" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -522,12 +616,9 @@ export function Transfer() {
               <p className="muted text-sm">
                 En {destWh} cubre el mínimo de{" "}
                 {
-                  lines.filter((l) => {
-                    const item = items.find(
-                      (i) => i.sku === l.sku && i.warehouse === destWh,
-                    );
-                    return item && item.disp + l.qty >= item.min;
-                  }).length
+                  currentLines.filter(
+                    (l) => l.destStock + l.qty >= l.destMin,
+                  ).length
                 }{" "}
                 artículos.
               </p>
@@ -575,15 +666,18 @@ export function Transfer() {
                   <td>{t.status}</td>
                   <td>
                     {t.lines?.length &&
-                    ["En preparación", "En tránsito"].includes(t.status) ? (
+                    ["Sin recoger", "En preparación", "En tránsito"].includes(
+                      t.status,
+                    ) ? (
                       <Button
                         disabled={advancingCode === t.code}
                         onClick={async () => {
                           if (advancingCode) return;
                           setAdvancingCode(t.code);
                           try {
-                            await runAction(
-                              (d) => advanceTransfer(d, t.code),
+                            await runConsumerAction(
+                              () =>
+                                warehouseConsumer.advanceTransferOrder(t.code),
                               setMessage,
                             );
                           } finally {
@@ -591,7 +685,8 @@ export function Transfer() {
                           }
                         }}
                       >
-                        {t.status === "En preparación"
+                        {t.status === "En preparación" ||
+                        t.status === "Sin recoger"
                           ? "Confirmar recogida"
                           : "Confirmar recepción"}
                       </Button>
@@ -605,6 +700,64 @@ export function Transfer() {
           </table>
         </div>
       </Panel>
+
+      {editingLine && (
+        <Modal
+          title={`Editar línea · ${editingLine.sku}`}
+          onClose={() => setEditingLineSku(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setLines(
+                lines.map((l) =>
+                  l.sku === editingLine.sku
+                    ? {
+                        ...l,
+                        qty: Math.max(0, Math.min(99999, Math.trunc(editQty))),
+                        dest: editDest.trim() || l.dest,
+                      }
+                    : l,
+                ),
+              );
+              setEditingLineSku(null);
+            }}
+          >
+            <p className="muted text-sm mb-4">
+              {editingLine.name} · Disponible en {originWh}:{" "}
+              <strong>{editingLine.avail} uds</strong>
+            </p>
+            <label className="form-field">
+              Cantidad a traspasar (uds)
+              <input
+                type="number"
+                min={1}
+                max={editingLine.avail}
+                step={1}
+                required
+                value={editQty}
+                onChange={(e) => setEditQty(Number(e.target.value))}
+              />
+            </label>
+            <label className="form-field">
+              Ubicación de destino en {destWh}
+              <input
+                required
+                value={editDest}
+                onChange={(e) => setEditDest(e.target.value)}
+              />
+            </label>
+            <div className="flex justify-end gap-2 mt-4">
+              <Button type="button" onClick={() => setEditingLineSku(null)}>
+                Cancelar
+              </Button>
+              <Button variant="primary" type="submit">
+                Aplicar cambios
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </>
   );
 }

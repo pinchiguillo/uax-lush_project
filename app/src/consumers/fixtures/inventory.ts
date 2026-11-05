@@ -312,6 +312,29 @@ export const movements: MovementRecord[] = [
   },
 ];
 
+const esMonths = [
+  "ene",
+  "feb",
+  "mar",
+  "abr",
+  "may",
+  "jun",
+  "jul",
+  "ago",
+  "sep",
+  "oct",
+  "nov",
+  "dic",
+];
+
+function relativeEsDate(offsetDays: number, base = new Date()): string {
+  const d = new Date(base);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + offsetDays);
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${day} ${esMonths[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 export const lots: LotRecord[] = [
   {
     lot: "LT-2603-F1",
@@ -323,8 +346,8 @@ export const lots: LotRecord[] = [
     location: "F1-01-A",
     qty: 42,
     reserved: 18,
-    receivedDate: "04 abr 2026",
-    expiryDate: "05 oct 2026",
+    receivedDate: relativeEsDate(-180),
+    expiryDate: relativeEsDate(3),
     daysLeft: 3,
     status: "urgent",
     supplier: "Química del Vallès",
@@ -340,8 +363,8 @@ export const lots: LotRecord[] = [
     location: "F1-02-B",
     qty: 180,
     reserved: 60,
-    receivedDate: "06 abr 2026",
-    expiryDate: "06 oct 2026",
+    receivedDate: relativeEsDate(-175),
+    expiryDate: relativeEsDate(4),
     daysLeft: 4,
     status: "urgent",
     supplier: "TermoPack Ibérica",
@@ -357,8 +380,8 @@ export const lots: LotRecord[] = [
     location: "F1-04-A",
     qty: 75,
     reserved: 0,
-    receivedDate: "10 abr 2026",
-    expiryDate: "08 oct 2026",
+    receivedDate: relativeEsDate(-170),
+    expiryDate: relativeEsDate(6),
     daysLeft: 6,
     status: "urgent",
     supplier: "Etiquetas Levante",
@@ -374,8 +397,8 @@ export const lots: LotRecord[] = [
     location: "PK-07-01",
     qty: 22,
     reserved: 10,
-    receivedDate: "18 abr 2026",
-    expiryDate: "14 oct 2026",
+    receivedDate: relativeEsDate(-160),
+    expiryDate: relativeEsDate(12),
     daysLeft: 12,
     status: "warning",
     supplier: "Protección Laboral Sur",
@@ -391,8 +414,8 @@ export const lots: LotRecord[] = [
     location: "PK-02-04",
     qty: 96,
     reserved: 48,
-    receivedDate: "02 may 2026",
-    expiryDate: "21 oct 2026",
+    receivedDate: relativeEsDate(-150),
+    expiryDate: relativeEsDate(19),
     daysLeft: 19,
     status: "warning",
     supplier: "Embalajes Henares",
@@ -408,8 +431,8 @@ export const lots: LotRecord[] = [
     location: "05-03-A",
     qty: 24,
     reserved: 0,
-    receivedDate: "14 feb 2026",
-    expiryDate: "28 sep 2026",
+    receivedDate: relativeEsDate(-220),
+    expiryDate: relativeEsDate(-4),
     daysLeft: -4,
     status: "blocked",
     supplier: "Plásticos del Norte",
@@ -425,8 +448,8 @@ export const lots: LotRecord[] = [
     location: "02-11-C",
     qty: 240,
     reserved: 40,
-    receivedDate: "12 ago 2026",
-    expiryDate: "12 feb 2027",
+    receivedDate: relativeEsDate(-50),
+    expiryDate: relativeEsDate(133),
     daysLeft: 133,
     status: "ok",
     supplier: "Plásticos del Norte",
@@ -442,8 +465,8 @@ export const lots: LotRecord[] = [
     location: "03-12-C",
     qty: 380,
     reserved: 50,
-    receivedDate: "09 sep 2026",
-    expiryDate: "09 sep 2027",
+    receivedDate: relativeEsDate(-23),
+    expiryDate: relativeEsDate(342),
     daysLeft: 342,
     status: "ok",
     supplier: "Cartonajes Turia",

@@ -1,53 +1,71 @@
-import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useMemo, useState } from "react";
+import {
+  Link,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import {
   useBrand,
   Avatar,
   Badge,
   Button,
   Empty,
+  ExportButton,
   Icon,
   Modal,
   PageHeader,
   Panel,
   SearchInput,
   WarehouseBadge,
-  downloadCsv,
+  useDebouncedValue,
 } from "@estiba/ui";
-import { organizations, statusTone, events } from "../data";
+import {
+  useBackoffice,
+  backofficeConsumer,
+  statusTone,
+  normalizeSearch,
+} from "../consumers/backoffice";
+
 export function Organizations() {
+  const { organizations } = useBackoffice();
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams(),
     [q, setQ] = useState(""),
     [plan, setPlan] = useState("all"),
     [near, setNear] = useState(false),
     [dialog, setDialog] = useState(false);
+  const debouncedQ = useDebouncedValue(q, 150);
   const status = params.get("status") || "Todas";
-  const rows = organizations.filter(
-    (o) =>
-      (status === "Todas" || o.status === status) &&
-      (plan === "all" || o.plan === plan) &&
-      (!near ||
-        o.warehouses / o.maxWh >= 0.9 ||
-        o.people / o.maxPeople >= 0.9) &&
-      `${o.name} ${o.id} ${o.cif}`.toLowerCase().includes(q.toLowerCase()),
-  );
+  const rows = useMemo(() => {
+    const needle = normalizeSearch(debouncedQ);
+    return organizations.filter(
+      (o) =>
+        (status === "Todas" || o.status === status) &&
+        (plan === "all" || o.plan === plan) &&
+        (!near ||
+          o.warehouses / o.maxWh >= 0.9 ||
+          o.people / o.maxPeople >= 0.9) &&
+        (!needle ||
+          normalizeSearch(`${o.name} ${o.id} ${o.cif}`).includes(needle)),
+    );
+  }, [organizations, status, plan, near, debouncedQ]);
+
   return (
     <>
       <PageHeader
         title="Organizaciones"
         subtitle="151 organizaciones cliente, 120 activas · muestra de 8 organizaciones"
       >
-        <Button
-          icon="download"
-          onClick={() =>
-            downloadCsv("organizaciones.csv", [
-              ["Organización", "Plan", "Estado"],
-              ...rows.map((o) => [o.name, o.plan, o.status]),
-            ])
-          }
-        >
-          Exportar
-        </Button>
+        <ExportButton
+          filename="organizaciones.csv"
+          title="Directorio de organizaciones cliente"
+          filters={`Estado: ${status} · Plan: ${plan}${near ? " · Cerca del límite" : ""}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          rows={() => [
+            ["Organización", "Plan", "Estado"],
+            ...rows.map((o) => [o.name, o.plan, o.status]),
+          ]}
+        />
         <Button variant="primary" icon="plus" onClick={() => setDialog(true)}>
           Crear organización
         </Button>
@@ -64,6 +82,7 @@ export function Organizations() {
           ].map((s) => (
             <button
               key={s}
+              type="button"
               className={s === status ? "active" : ""}
               onClick={() => setParams(s === "Todas" ? {} : { status: s })}
             >
@@ -117,11 +136,16 @@ export function Organizations() {
             </thead>
             <tbody>
               {rows.map((o) => (
-                <tr key={o.id}>
+                <tr
+                  key={o.id}
+                  className="cursor-pointer"
+                  onClick={() => navigate(`/organizations/${o.id}`)}
+                >
                   <td>
                     <Link
-                      className="font-semibold hover:underline"
+                      className="font-semibold text-link"
                       to={`/organizations/${o.id}`}
+                      onClick={(e) => e.stopPropagation()}
                     >
                       {o.name}
                     </Link>
@@ -152,7 +176,7 @@ export function Organizations() {
                       {o.owner}
                     </div>
                   </td>
-                  <td>
+                  <td onClick={(e) => e.stopPropagation()}>
                     <Link
                       to={`/organizations/${o.id}`}
                       aria-label={`Abrir ${o.name}`}
@@ -181,20 +205,22 @@ export function Organizations() {
     </>
   );
 }
+
 export function OrganizationDetail() {
   const brand = useBrand();
+  const { organizations, events, orgNotesById, orgWarehousesById } =
+    useBackoffice();
   const { id } = useParams(),
     org = organizations.find((o) => o.id === id),
     [tab, setTab] = useState("Resumen"),
     [notice, setNotice] = useState(""),
-    [notes, setNotes] = useState([
-      "Lucía prefiere que la avisemos por correo antes de entrar en su cuenta, salvo urgencias.",
-      "Preguntan por la integración con su ERP. Aún no hay fecha: no prometer nada.",
-    ]),
     [note, setNote] = useState(""),
     [adding, setAdding] = useState(false);
   if (!org) return <Empty title="Organización no incluida en la demo" />;
   const norvia = org.id === "ORG-0412";
+  const notes = orgNotesById[org.id] || [];
+  const warehouses = orgWarehousesById[org.id] || [];
+
   return (
     <>
       <Link className="text-link mb-4" to="/organizations">
@@ -232,6 +258,7 @@ export function OrganizationDetail() {
         ].map((t) => (
           <button
             key={t}
+            type="button"
             className={tab === t ? "active" : ""}
             onClick={() => setTab(t)}
           >
@@ -291,7 +318,7 @@ export function OrganizationDetail() {
             )}
             {(tab === "Resumen" || tab === "Almacenes") && (
               <Panel title="Almacenes">
-                {norvia ? (
+                {warehouses.length > 0 ? (
                   <div className="table-scroll">
                     <table>
                       <thead>
@@ -303,19 +330,14 @@ export function OrganizationDetail() {
                         </tr>
                       </thead>
                       <tbody>
-                        {[
-                          ["MAD-01", "Coslada", "4.200", 86, 8],
-                          ["BCN-02", "Zona Franca", "3.600", 71, 6],
-                          ["VLC-03", "Riba-roja", "2.400", 64, 4],
-                          ["SVQ-04", "Dos Hermanas", "1.800", 96, 3],
-                        ].map(([code, name, n, occ, p]) => (
-                          <tr key={code}>
+                        {warehouses.map((w) => (
+                          <tr key={w.code}>
                             <td>
-                              <WarehouseBadge code={String(code)} /> {name}
+                              <WarehouseBadge code={w.code} /> {w.name}
                             </td>
-                            <td>{n}</td>
-                            <td>{occ} %</td>
-                            <td>{p}</td>
+                            <td>{w.locs}</td>
+                            <td>{w.occ} %</td>
+                            <td>{w.people}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -405,7 +427,7 @@ export function OrganizationDetail() {
                   Solo las ve el equipo de {brand.name}. Cambios locales de
                   demo.
                 </p>
-                {(norvia ? notes : []).map((n, i) => (
+                {notes.map((n, i) => (
                   <div key={i} className="p-5 border-b border-line">
                     <small className="muted">
                       {i === 0 ? "Fijada · " : ""}Sara Llorente
@@ -433,9 +455,12 @@ export function OrganizationDetail() {
               e.preventDefault();
               if (!note.trim()) return;
               if (norvia) {
-                setNotes([...notes, note.trim()]);
-                setNote("");
-                setAdding(false);
+                void backofficeConsumer
+                  .addOrganizationNote(org.id, note)
+                  .then(() => {
+                    setNote("");
+                    setAdding(false);
+                  });
               } else
                 setNotice(
                   "Las notas locales de esta demo solo están disponibles para Norvia.",
