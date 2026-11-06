@@ -27,17 +27,6 @@ function withSuspense(element: ReactElement): ReactElement {
   );
 }
 
-export const authPaths = [
-  "/login",
-  "/register",
-  "/forgot-password",
-  "/forgot-password/sent",
-  "/verify-email",
-  "/mfa",
-  "/reset-password",
-  "/expired-link",
-];
-
 export const appRoutes: { path: string; element: ReactElement }[] = [
   { path: "/", element: withSuspense(<DashboardPage />) },
   { path: "/inventory", element: withSuspense(<InventoryPage />) },

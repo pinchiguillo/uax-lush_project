@@ -17,7 +17,6 @@ describe("Estiba routes", () => {
       import("./pages/Counts"),
       import("./pages/Reports"),
       import("./pages/Permissions"),
-      import("./pages/Access"),
     ]);
     const routesToWarm = [
       "/",
@@ -31,8 +30,6 @@ describe("Estiba routes", () => {
       "/counts",
       "/reports",
       "/settings/people",
-      "/login",
-      "/organizations",
     ];
     for (const path of routesToWarm) {
       renderToString(
@@ -142,43 +139,7 @@ describe("Estiba routes", () => {
     expect(html).toContain("Quién puede trabajar");
     expect(html).not.toContain("Get started");
   });
-  it("renders /login", () => {
-    const html = renderToString(
-      <MemoryRouter initialEntries={["/login"]}>
-        <App />
-      </MemoryRouter>,
-    );
-    expect(html).toContain("Hola de nuevo");
-    expect(html).not.toContain("Get started");
-  });
-  it("renders /register", () => {
-    const html = renderToString(
-      <MemoryRouter initialEntries={["/register"]}>
-        <App />
-      </MemoryRouter>,
-    );
-    expect(html).toContain("Crea tu cuenta");
-    expect(html).not.toContain("Get started");
-  });
-  it("renders /mfa", () => {
-    const html = renderToString(
-      <MemoryRouter initialEntries={["/mfa"]}>
-        <App />
-      </MemoryRouter>,
-    );
-    expect(html).toContain("Escribe tu código");
-    expect(html).not.toContain("Get started");
-  });
-  it("renders /reset-password", () => {
-    const html = renderToString(
-      <MemoryRouter initialEntries={["/reset-password"]}>
-        <App />
-      </MemoryRouter>,
-    );
-    expect(html).toContain("Crea una contraseña nueva");
-    expect(html).not.toContain("Get started");
-  });
-  it("provides shell navigation affordances to access auth and organizations", () => {
+  it("provides shell navigation affordances to access organizations", () => {
     const html = renderToString(
       <MemoryRouter initialEntries={["/"]}>
         <App />

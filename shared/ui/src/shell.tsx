@@ -1012,7 +1012,12 @@ export function Shell({
                 if (selected) {
                   e.preventDefault();
                   setSearch(false);
-                  navigate(buildTargetUrl(selected.to));
+                  if (!backoffice && selected.to === "/organizations") {
+                    setOrgNotice("");
+                    setOrgModal(true);
+                  } else {
+                    navigate(buildTargetUrl(selected.to));
+                  }
                 }
               }
             }}
@@ -1061,7 +1066,14 @@ export function Shell({
                     aria-current={isSelected ? "true" : undefined}
                     className={`nav-item ${isSelected ? "active" : ""}`}
                     onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => setSearch(false)}
+                    onClick={(e) => {
+                      setSearch(false);
+                      if (!backoffice && n.to === "/organizations") {
+                        e.preventDefault();
+                        setOrgNotice("");
+                        setOrgModal(true);
+                      }
+                    }}
                   >
                     <Icon name={n.icon} />
                     <span>{n.label}</span>

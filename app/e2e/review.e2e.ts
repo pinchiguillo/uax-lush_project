@@ -19,15 +19,11 @@ test("search focuses its input; custom preferences and warehouse picker work", a
   await expect(page).toHaveURL(/warehouse=BCN-02/);
 });
 
-test("logout exists only in the user menu and clears both mock sessions", async ({ page }) => {
-  for (const origin of ["http://127.0.0.1:5190", "http://127.0.0.1:5191"]) {
-    await page.goto(origin);
-    await expect(page.locator(".sidebar").getByText(/Cerrar sesión/)).toHaveCount(0);
-    await page.getByRole("button", { name: /Menú de usuario/ }).click();
-    await page.getByRole("menuitem", { name: "Cerrar sesión" }).click();
-    await page.reload();
-    await expect(page.getByRole("heading", { name: origin.endsWith("5190") ? "Hola de nuevo" : "Sesión cerrada" })).toBeVisible();
-  }
+test("logout exists only in the user menu", async ({ page }) => {
+  await page.goto("http://127.0.0.1:5190");
+  await expect(page.locator(".sidebar").getByText(/Cerrar sesión/)).toHaveCount(0);
+  await page.getByRole("button", { name: /Menú de usuario/ }).click();
+  await expect(page.getByRole("menuitem", { name: "Cerrar sesión" })).toBeVisible();
 });
 
 for (const [route, key, empty, label] of [

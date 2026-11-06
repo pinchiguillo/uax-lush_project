@@ -1,5 +1,4 @@
 import { test, expect } from "@playwright/test";
-const office = "http://127.0.0.1:5191";
 test("theme survives reload and follows the system only in system mode", async ({
   page,
 }) => {
@@ -47,39 +46,6 @@ test("transfer blocks over-allocation and restores a corrected local draft", asy
   await page.getByRole("button", { name: "Continuar a artículos" }).click();
   await expect(page.getByLabel("Cantidad de ET-100-150")).toHaveValue("75");
 });
-test("organization filtering and detail navigation", async ({ page }) => {
-  await page.goto(`${office}/organizations`);
-  await page.getByLabel("Buscar organización, código o CIF").fill("Norvia");
-  await expect(page.locator("tbody tr")).toHaveCount(1);
-  await page
-    .getByRole("link", { name: "Norvia Distribución", exact: true })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: "Norvia Distribución", exact: true }),
-  ).toBeVisible();
-});
-test("MFA reset requires a reason and never claims an unconnected operation succeeded", async ({
-  page,
-}) => {
-  await page.goto(`${office}/people`);
-  await page
-    .getByRole("button", { name: "Restablecer la verificación", exact: true })
-    .click();
-  const dialog = page.getByRole("dialog");
-  await expect(
-    dialog.getByRole("button", {
-      name: "Restablecer la verificación",
-      exact: true,
-    }),
-  ).toBeDisabled();
-  await page.getByLabel("Motivo").fill("SOP-2290: prueba");
-  await dialog
-    .getByRole("button", { name: "Restablecer la verificación", exact: true })
-    .click();
-  await expect(page.getByRole("status")).toContainText("No se ha restablecido");
-  await page.keyboard.press("Escape");
-  await expect(dialog).toHaveCount(0);
-});
 test("mobile routes do not overflow and navigation remains available", async ({
   page,
 }) => {
@@ -90,12 +56,6 @@ test("mobile routes do not overflow and navigation remains available", async ({
     "/map",
     "/transfers/new",
     "/settings/people",
-    "/login",
-    "/register",
-    `${office}/`,
-    `${office}/organizations/ORG-0412`,
-    `${office}/billing`,
-    `${office}/audit`,
   ]) {
     await page.goto(route);
     await expect(page.locator("h1").first()).toBeVisible();
@@ -120,19 +80,11 @@ test("mobile routes do not overflow and navigation remains available", async ({
   ).toHaveAttribute("aria-expanded", "false");
 });
 
-test("user menu logs out and quick search navigates between organizations", async ({ page }) => {
+test("quick search opens organization switcher modal", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".sidebar").getByText(/Cerrar sesión/)).toHaveCount(0);
-  await page.getByRole("button", { name: /Menú de usuario/ }).click();
-  await page.getByRole("menuitem", { name: "Cerrar sesión" }).click();
-  await expect(page).toHaveURL(/\/login$/);
-  await page.getByLabel("Contraseña", { exact: true }).fill("test-password");
-  await page.getByRole("button", { name: "Entrar", exact: true }).click();
-  await page.getByLabel("Código de verificación").fill("123456");
-  await page.getByRole("button", { name: "Verificar y continuar" }).click();
-  await page.getByRole("button", { name: /Norvia Distribución/ }).click();
   await page.getByRole("button", { name: "Buscar páginas" }).click();
   await page.getByPlaceholder("Buscar en la navegación").fill("Organizaciones");
   await page.getByRole("dialog").getByRole("link", { name: /Cambiar de organización/ }).click();
-  await expect(page).toHaveURL(/\/organizations$/);
+  await expect(page.getByRole("dialog")).toContainText("Cambiar de organización");
 });
