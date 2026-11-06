@@ -46,8 +46,8 @@ export default function App() {
 function AppContent() {
   const { session, authenticated } = useBackoffice();
   if (!authenticated) return <main className="auth-main"><Panel title="Sesión cerrada">
-    <div className="p-6"><p>Has cerrado la sesión del backoffice.</p>
-    <Button onClick={() => void backofficeConsumer.login()}>Iniciar sesión de demostración</Button></div>
+    <div className="p-6"><p className="muted mb-4">Has cerrado la sesión del backoffice.</p>
+    <Button variant="primary" onClick={() => void backofficeConsumer.login()}>Iniciar sesión de demostración</Button></div>
   </Panel></main>;
   return (
     <Shell backoffice {...session} onLogout={() => void backofficeConsumer.logout()}>

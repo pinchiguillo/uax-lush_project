@@ -190,7 +190,9 @@ test("transfer reserves, dispatches and receives stock without duplicating it", 
 
   }
   await page.getByLabel("Cantidad de CJ-6040-DC").fill("10");
-  await page.getByRole("button", { name: /Revisión/ }).click();
+  await expect(page.locator(".transfer-steps").getByRole("button", { name: /Revisión/ })).toBeDisabled();
+  await page.getByRole("button", { name: "Continuar a transporte" }).click();
+  await page.getByRole("button", { name: "Continuar a revisión" }).click();
   await page
     .getByRole("button", { name: "Confirmar y crear traspaso" })
     .click();

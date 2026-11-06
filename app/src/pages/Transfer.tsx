@@ -143,8 +143,12 @@ export function Transfer() {
             <button
               key={s}
               type="button"
-              onClick={() => setStep(i)}
-              className={step === i ? "active" : ""}
+              disabled={i > step}
+              aria-current={step === i ? "step" : undefined}
+              onClick={() => {
+                if (i < step) setStep(i);
+              }}
+              className={step === i ? "active" : i < step ? "completed" : ""}
             >
               <span>{i < step ? <Icon name="check" size={14} /> : i + 1}</span>
               {s}
@@ -174,10 +178,10 @@ export function Transfer() {
       )}
 
       {step === 0 && (
-        <div className="detail-layout">
+        <div className="detail-layout mb-6">
           <Panel title="Selección de almacén de origen y destino">
             <div className="p-6 space-y-5">
-              <div className="grid md:grid-cols-2 gap-4">
+              <div className="grid md:grid-cols-2 gap-6">
                 <label className="form-field">
                   Almacén de origen (salida)
                   <select
@@ -212,7 +216,7 @@ export function Transfer() {
                   </select>
                 </label>
               </div>
-              <div className="grid md:grid-cols-2 gap-4">
+              <div className="grid md:grid-cols-2 gap-6">
                 <label className="form-field">
                   Ventana de recogida prevista
                   <input
@@ -277,10 +281,10 @@ export function Transfer() {
       )}
 
       {step === 2 && (
-        <div className="detail-layout">
+        <div className="detail-layout mb-6">
           <Panel title="Transporte y condiciones de carga">
             <div className="p-6 space-y-5">
-              <div className="grid md:grid-cols-2 gap-4">
+              <div className="grid md:grid-cols-2 gap-6">
                 <label className="form-field">
                   Agencia o transportista
                   <select
@@ -342,7 +346,7 @@ export function Transfer() {
       )}
 
       {step === 3 && (
-        <div className="detail-layout">
+        <div className="detail-layout mb-6">
           <Panel title="Revisión antes de emitir">
             <div className="p-6 space-y-5">
               <div className="flex flex-wrap gap-6 items-center pb-4 border-b border-line">
@@ -446,8 +450,8 @@ export function Transfer() {
       )}
 
       {step === 1 && (
-        <div className="detail-layout">
-          <div>
+        <div className="detail-layout mb-6">
+          <div className="flex flex-col gap-6">
             <Panel title="Origen y destino">
               <div className="flex flex-wrap gap-8 p-5">
                 <div>
@@ -467,7 +471,7 @@ export function Transfer() {
                 </div>
               </div>
             </Panel>
-            <div className="mt-5">
+            <div>
               <Panel title="Artículos" action={<Badge>{lines.length}</Badge>}>
                 <p className="p-5 muted text-sm">
                   Artículos seleccionados para trasladar de {originWh} a{" "}
@@ -624,50 +628,52 @@ export function Transfer() {
           </Panel>
         </div>
       )}
-      <Panel title="Traspasos registrados">
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Código</th>
-                <th>Origen</th>
-                <th>Destino</th>
-                <th>Unidades</th>
-                <th>Estado</th>
-                <th>Acción</th>
-              </tr>
-            </thead>
-            <tbody>
-              {transfersList.map((t) => (
-                <tr key={t.code}>
-                  <td>{t.code}</td>
-                  <td>{t.origin}</td>
-                  <td>{t.destination}</td>
-                  <td>{t.units}</td>
-                  <td>{t.status}</td>
-                  <td>
-                    {t.lines?.length &&
-                    ["Sin recoger", "En preparación", "En tránsito"].includes(
-                      t.status,
-                    ) ? (
-                      <Button
-                        onClick={() => setPendingTransfer({ code: t.code, status: t.status })}
-                      >
-                        {t.status === "En preparación" ||
-                        t.status === "Sin recoger"
-                          ? "Confirmar recogida"
-                          : "Confirmar recepción"}
-                      </Button>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
+      <div className="mt-6">
+        <Panel title="Traspasos registrados">
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Origen</th>
+                  <th>Destino</th>
+                  <th>Unidades</th>
+                  <th>Estado</th>
+                  <th>Acción</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
+              </thead>
+              <tbody>
+                {transfersList.map((t) => (
+                  <tr key={t.code}>
+                    <td>{t.code}</td>
+                    <td>{t.origin}</td>
+                    <td>{t.destination}</td>
+                    <td>{t.units}</td>
+                    <td>{t.status}</td>
+                    <td>
+                      {t.lines?.length &&
+                      ["Sin recoger", "En preparación", "En tránsito"].includes(
+                        t.status,
+                      ) ? (
+                        <Button
+                          onClick={() => setPendingTransfer({ code: t.code, status: t.status })}
+                        >
+                          {t.status === "En preparación" ||
+                          t.status === "Sin recoger"
+                            ? "Confirmar recogida"
+                            : "Confirmar recepción"}
+                        </Button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      </div>
 
       {pendingTransfer && confirmingTransfer && <OperationConfirmation
         key={`${pendingTransfer.code}:${pendingTransfer.status}`}
