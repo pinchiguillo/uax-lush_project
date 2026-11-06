@@ -1,0 +1,92 @@
+/* Modo oscuro: valores de shared/ui de la rama de diseño, más lo que usan las clases es-*. */
+:root {
+  color-scheme: light;
+  --on-signal: #171a1d;
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #14191f;
+  --bg-surface: #1d242c;
+  --bg-subtle: #222b35;
+  --bg-muted: #2b3540;
+  --bg-pressed: #35414e;
+  --line: #3a4653;
+  --line-strong: #596877;
+  --line-control: #81909e;
+  --ink: #eef2f6;
+  --ink-secondary: #bec8d2;
+  --ink-tertiary: #a3afbc;
+  --ink-disabled: #74818e;
+  --primary: #82aaff;
+  --primary-hover: #a7c2ff;
+  --primary-pressed: #bed2ff;
+  --primary-soft: #243655;
+  --primary-soft-hover: #2d4268;
+  --primary-line: #46669a;
+  --on-primary: #101a2d;
+  --success: #67d8b5;
+  --success-soft: #193a32;
+  --success-line: #326954;
+  --warning: #ffd28c;
+  --warning-soft: #43321d;
+  --warning-line: #775830;
+  --danger: #ffa59c;
+  --danger-soft: #452824;
+  --danger-line: #82514b;
+  --danger-hover: #ffc3bd;
+  --on-danger: #23100e;
+  --transit: #c5a3ff;
+  --transit-soft: #352648;
+  --transit-line: #68528c;
+  --signal-soft: #4a3d12;
+  --warning-solid: #ffb84d;
+  --danger-solid: #ff8f84;
+  --occ-empty: #222b35;
+  --occ-low: #2c4f80;
+  --occ-mid: #3d6cb2;
+  --occ-high: #8fb4f0;
+  --occ-full: #c9dcff;
+  --occ-blocked: #596877;
+  --on-occ: #101a2d;
+  --stage-pending: #4f78b3;
+  --stage-picking: #6f9be0;
+  --stage-packed: #93b6f0;
+  --stage-shipped: #bcd3fa;
+  --wh-1: #6fa8f5;
+  --wh-2: #ff8f5e;
+  --wh-3: #3fd4a0;
+  --wh-4: #f0b429;
+  --wh-5: #f59bbd;
+  --wh-6: #7fd44a;
+  --wh-7: #a99bf5;
+  --wh-8: #ff7b78;
+  --shadow-raise: 0 1px 2px #0003;
+  --shadow-float: 0 8px 24px #0005;
+  --shadow-overlay: 0 24px 56px #0007;
+}
+[data-theme="dark"] .brand-dark-image {
+  display: block;
+}
+[data-theme="dark"] .brand-light-image {
+  display: none;
+}
+[data-theme="dark"] .es-loc--warning {
+  color: var(--on-signal);
+}
+[data-theme="dark"] .es-loc--low,
+[data-theme="dark"] .es-loc--mid {
+  border-color: var(--primary-line);
+}
+[data-theme="dark"] .es-scrim,
+[data-theme="dark"] .bo-nav-scrim,
+[data-theme="dark"] .page-people .pane-scrim,
+[data-theme="dark"] .work.page-people .pane-scrim,
+[data-theme="dark"] .work.page-people .bo-nav-scrim {
+  background: rgba(0, 0, 0, 0.6);
+}
+[data-theme="dark"] .bo-staffdot {
+  color: var(--on-signal);
+}
+[data-theme="dark"] .es-ctx__sep {
+  color: var(--ink-tertiary);
+}
