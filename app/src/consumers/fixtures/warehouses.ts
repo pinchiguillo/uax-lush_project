@@ -72,6 +72,8 @@ export const warehouses: WarehouseSummary[] = [
 ];
 
 export const defaultFloorConfig: FloorConfig = {
+  storageLevel: "C",
+  pickingPrefix: "PK",
   aislesCount: 8,
   racksPerAisle: 20,
   pickingRows: 6,

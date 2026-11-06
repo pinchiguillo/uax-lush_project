@@ -1,7 +1,8 @@
+import { BrandProvider, ThemeProvider } from "@estiba/ui";
 import { lazy, Suspense } from "react";
 import { useWarehouse } from "./consumers/warehouse";
 import { authConsumer, useAuth } from "./consumers/auth";
-import { Routes, Route, useLocation, Link } from "react-router-dom";
+import { Routes, Route, useLocation, Link, Navigate } from "react-router-dom";
 import { Shell, PageHeader, Empty, Panel } from "@estiba/ui";
 import { appRoutes, authPaths } from "./routes";
 
@@ -13,8 +14,14 @@ const OrganizationChooser = lazy(() =>
 );
 
 export default function App() {
-  const { settings, warehouses } = useWarehouse();
-  const { user, organizations } = useAuth();
+  const { brand } = useAuth();
+  return <BrandProvider brand={brand}><ThemeProvider><AppContent /></ThemeProvider></BrandProvider>;
+}
+
+function AppContent() {
+  const { warehouses } = useWarehouse();
+  const { user, organizations, activeOrgId, authenticated } = useAuth();
+  const activeOrganization = organizations.find((org) => org.id === activeOrgId);
   const { pathname } = useLocation();
   const activeWarehouseCodes = warehouses
     .filter((w) => w.active !== false)
@@ -32,6 +39,7 @@ export default function App() {
         <Access key={pathname} />
       </Suspense>
     );
+  if (!authenticated) return <Navigate to="/login" replace />;
   if (pathname === "/organizations")
     return (
       <Suspense
@@ -46,7 +54,7 @@ export default function App() {
     );
   return (
     <Shell
-      organizationName={settings.name}
+      organizationName={activeOrganization?.name ?? ""}
       warehouseCodes={activeWarehouseCodes}
       user={user}
       organizations={organizations}

@@ -28,7 +28,7 @@ import {
 } from "../consumers/backoffice";
 
 export function Organizations() {
-  const { organizations } = useBackoffice();
+  const { organizations, platformPlans, platformSettings } = useBackoffice();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams(),
     [q, setQ] = useState(""),
@@ -44,18 +44,18 @@ export function Organizations() {
         (status === "Todas" || o.status === status) &&
         (plan === "all" || o.plan === plan) &&
         (!near ||
-          o.warehouses / o.maxWh >= 0.9 ||
-          o.people / o.maxPeople >= 0.9) &&
+          o.warehouses / o.maxWh >= platformSettings.nearLimitRatio ||
+          o.people / o.maxPeople >= platformSettings.nearLimitRatio) &&
         (!needle ||
           normalizeSearch(`${o.name} ${o.id} ${o.cif}`).includes(needle)),
     );
-  }, [organizations, status, plan, near, debouncedQ]);
+  }, [organizations, status, plan, near, debouncedQ, platformSettings.nearLimitRatio]);
 
   return (
     <>
       <PageHeader
         title="Organizaciones"
-        subtitle="151 organizaciones cliente, 120 activas · muestra de 8 organizaciones"
+        subtitle={`${organizations.length} organizaciones cliente, ${organizations.filter((org) => org.status === "Activa").length} activas`}
       >
         <ExportButton
           filename="organizaciones.csv"
@@ -102,7 +102,7 @@ export function Organizations() {
             onChange={(e) => setPlan(e.target.value)}
           >
             <option value="all">Plan</option>
-            {["Básico", "Profesional", "Empresa"].map((p) => (
+            {platformPlans.map(({ name: p }) => (
               <option key={p}>{p}</option>
             ))}
           </select>
@@ -208,7 +208,7 @@ export function Organizations() {
 
 export function OrganizationDetail() {
   const brand = useBrand();
-  const { organizations, events, orgNotesById, orgWarehousesById } =
+  const { organizations, events, orgNotesById, orgWarehousesById, organizationProfiles } =
     useBackoffice();
   const { id } = useParams(),
     org = organizations.find((o) => o.id === id),
@@ -217,7 +217,7 @@ export function OrganizationDetail() {
     [note, setNote] = useState(""),
     [adding, setAdding] = useState(false);
   if (!org) return <Empty title="Organización no incluida en la demo" />;
-  const norvia = org.id === "ORG-0412";
+  const profile = organizationProfiles[org.id];
   const notes = orgNotesById[org.id] || [];
   const warehouses = orgWarehousesById[org.id] || [];
 
@@ -330,10 +330,10 @@ export function OrganizationDetail() {
                         </tr>
                       </thead>
                       <tbody>
-                        {warehouses.map((w) => (
+                        {warehouses.map((w, index) => (
                           <tr key={w.code}>
                             <td>
-                              <WarehouseBadge code={w.code} /> {w.name}
+                              <WarehouseBadge code={w.code} colorIndex={index + 1} /> {w.name}
                             </td>
                             <td>{w.locs}</td>
                             <td>{w.occ} %</td>
@@ -346,7 +346,7 @@ export function OrganizationDetail() {
                 ) : (
                   <Empty
                     title="Sin detalle de almacenes en esta demo"
-                    detail="La referencia incluye el detalle completo de Norvia Distribución."
+                    detail="No hay almacenes registrados para esta organización."
                   />
                 )}
               </Panel>
@@ -381,8 +381,7 @@ export function OrganizationDetail() {
                   <div>
                     <p className="detail-label">Razón social</p>
                     <p>
-                      {org.name}
-                      {norvia ? ", S.L." : ""}
+                      {profile?.legalName ?? "Sin razón social registrada"}
                     </p>
                   </div>
                   <div>
@@ -393,20 +392,20 @@ export function OrganizationDetail() {
                     <p className="detail-label">Provincia</p>
                     <p>{org.province}</p>
                   </div>
-                  {norvia && (
+                  {profile && (
                     <>
                       <div>
                         <p className="detail-label">Dirección fiscal</p>
-                        <p>Av. de la Industria 14, 28823 Coslada (Madrid)</p>
+                        <p>{profile.address}</p>
                       </div>
                       <div>
                         <p className="detail-label">Contacto principal</p>
-                        <p>Lucía Martín</p>
+                        <p>{profile.contact.name}</p>
                         <a
                           className="text-link"
-                          href="mailto:lucia.martin@example.com"
+                          href={`mailto:${profile.contact.email}`}
                         >
-                          lucia.martin@example.com
+                          {profile.contact.email}
                         </a>
                       </div>
                     </>
@@ -430,9 +429,9 @@ export function OrganizationDetail() {
                 {notes.map((n, i) => (
                   <div key={i} className="p-5 border-b border-line">
                     <small className="muted">
-                      {i === 0 ? "Fijada · " : ""}Sara Llorente
+                      {n.pinned ? "Fijada · " : ""}{n.author}
                     </small>
-                    <p className="mt-2 text-sm">{n}</p>
+                    <p className="mt-2 text-sm">{n.text}</p>
                   </div>
                 ))}
               </Panel>
@@ -454,17 +453,14 @@ export function OrganizationDetail() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!note.trim()) return;
-              if (norvia) {
+              {
                 void backofficeConsumer
                   .addOrganizationNote(org.id, note)
                   .then(() => {
                     setNote("");
                     setAdding(false);
                   });
-              } else
-                setNotice(
-                  "Las notas locales de esta demo solo están disponibles para Norvia.",
-                );
+              }
             }}
           >
             <label className="form-field">

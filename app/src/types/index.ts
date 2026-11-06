@@ -193,6 +193,8 @@ export interface TransferRecord {
 }
 
 export interface FloorConfig {
+  storageLevel: string;
+  pickingPrefix: string;
   aislesCount: number;
   racksPerAisle: number;
   pickingRows: number;
@@ -247,3 +249,25 @@ export interface LegalFieldSpec {
   helperText: string;
   pattern?: string;
 }
+
+
+export interface AuthState {
+  authenticated: boolean;
+  user: import("@estiba/ui").ShellUser & { firstName: string; lastName: string };
+  activeOrgId: string;
+  organizations: import("@estiba/ui").ShellOrganization[];
+  brand: import("@estiba/ui").BrandConfig;
+  security: { passwordMinLength: number; mfaDigits: number; linkExpiryMinutes: number };
+}
+
+export interface OperationalPolicy {
+  occupancyWarningPct: number;
+  occupancyCriticalPct: number;
+  urgentExpiryDays: number;
+  warningExpiryDays: number;
+  coldStorageDescription: string;
+  transferQuantityStep: number;
+  maxTransferQuantity: number;
+}
+export interface VehicleType { name: string; palletCapacity: number | null }
+export interface ReportPeriod { days: number; label: string }

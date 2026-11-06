@@ -7,7 +7,7 @@ export function OrganizationChooser() {
   const { user, organizations, activeOrgId } = useAuth();
   const navigate = useNavigate();
   const [notice, setNotice] = useState(
-    "La vista previa incluye Norvia Distribución. La selección de otras organizaciones y las invitaciones se conectarán al backend.",
+    "Selecciona una organización disponible para continuar.",
   );
 
   return (
@@ -40,8 +40,8 @@ export function OrganizationChooser() {
               <h2>{org.name}</h2>
               <p className="muted text-sm">{org.role}</p>
               <div className="flex flex-wrap gap-2 mt-2">
-                {org.warehouses.map((c) => (
-                  <WarehouseBadge key={c} code={c} />
+                {org.warehouses.map((c, index) => (
+                  <WarehouseBadge key={c} code={c} colorIndex={index + 1} />
                 ))}
               </div>
             </div>
@@ -69,13 +69,14 @@ export function OrganizationChooser() {
 }
 
 export function Access() {
-  const { user } = useAuth();
+  const { user, organizations, activeOrgId, security, brand } = useAuth();
+  const organization = organizations.find((org) => org.id === activeOrgId);
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [email, setEmail] = useState(user.email),
-    [password, setPassword] = useState("••••••••••••"),
-    [confirmPassword, setConfirmPassword] = useState("••••••••••••"),
-    [code, setCode] = useState("482910"),
+    [password, setPassword] = useState(""),
+    [confirmPassword, setConfirmPassword] = useState(""),
+    [code, setCode] = useState(""),
     [error, setError] = useState("");
   const view =
     {
@@ -114,7 +115,7 @@ export function Access() {
           </dl>
         </div>
         <small className="subtle">
-          Estiba · Gestión de almacenes e inventario
+          {brand.name} · Gestión de almacenes e inventario
         </small>
       </aside>
       <main className="auth-main">
@@ -128,9 +129,9 @@ export function Access() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!email.includes("@") || password.length < 8) {
+                  if (!email.includes("@") || password.length < security.passwordMinLength) {
                     setError(
-                      "Introduce un correo válido y una contraseña de al menos 8 caracteres.",
+                      `Introduce un correo válido y una contraseña de al menos ${security.passwordMinLength} caracteres.`,
                     );
                     return;
                   }
@@ -154,7 +155,7 @@ export function Access() {
                   <input
                     type="password"
                     required
-                    minLength={8}
+                    minLength={security.passwordMinLength}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
@@ -173,7 +174,7 @@ export function Access() {
                 </Button>
               </form>
               <p className="mt-6 text-sm muted">
-                ¿Primera vez en Estiba?{" "}
+                ¿Primera vez en {brand.name}?{" "}
                 <Link className="text-link" to="/register">
                   Crear una cuenta
                 </Link>
@@ -190,9 +191,9 @@ export function Access() {
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (password.length < 8) {
+                  if (password.length < security.passwordMinLength) {
                     setError(
-                      "La contraseña debe tener al menos 8 caracteres.",
+                      `La contraseña debe tener al menos ${security.passwordMinLength} caracteres.`,
                     );
                     return;
                   }
@@ -207,7 +208,7 @@ export function Access() {
                   </label>
                   <label className="form-field">
                     Apellidos
-                    <input required defaultValue="Martín" />
+                    <input required defaultValue={user.lastName} />
                   </label>
                 </div>
                 <label className="form-field">
@@ -221,18 +222,18 @@ export function Access() {
                 </label>
                 <label className="form-field">
                   Organización
-                  <input required defaultValue="Norvia Distribución" />
+                  <input required defaultValue={organization?.name ?? ""} />
                 </label>
                 <label className="form-field">
                   Contraseña
                   <input
                     type="password"
                     required
-                    minLength={8}
+                    minLength={security.passwordMinLength}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
-                  <small>Mínimo 8 caracteres, con letras y números.</small>
+                  <small>Mínimo {security.passwordMinLength} caracteres, con letras y números.</small>
                 </label>
                 <Button variant="primary" className="w-full" type="submit">
                   Crear cuenta
@@ -250,7 +251,7 @@ export function Access() {
             <>
               <h2>Recuperar contraseña</h2>
               <p className="muted mt-2 mb-6">
-                Te enviaremos un enlace para restablecerla. Caduca a los 30
+                Te enviaremos un enlace para restablecerla. Caduca a los {security.linkExpiryMinutes}
                 minutos.
               </p>
               <form
@@ -298,7 +299,7 @@ export function Access() {
               <h2 className="mt-4">Confirma tu correo</h2>
               <p className="muted mt-2 mb-6">
                 Hemos enviado un enlace de activación a {email}. Confírmalo
-                para acceder a Norvia Distribución.
+                para acceder a {organization?.name}.
               </p>
               <Link className="btn btn-primary w-full" to="/organizations">
                 Continuar a la organización
@@ -309,14 +310,14 @@ export function Access() {
             <>
               <h2>Escribe tu código</h2>
               <p className="muted mt-2 mb-6">
-                Abre tu aplicación de autenticación e introduce el código de 6
+                Abre tu aplicación de autenticación e introduce el código de {security.mfaDigits}
                 dígitos.
               </p>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!/^\d{6}$/.test(code)) {
-                    setError("Introduce los 6 dígitos numéricos del código.");
+                  if (!new RegExp(`^\\d{${security.mfaDigits}}$`).test(code)) {
+                    setError(`Introduce los ${security.mfaDigits} dígitos numéricos del código.`);
                     return;
                   }
                   navigate("/organizations");
@@ -328,8 +329,8 @@ export function Access() {
                   <input
                     className="font-mono tracking-widest text-center text-lg"
                     inputMode="numeric"
-                    pattern="\d{6}"
-                    maxLength={6}
+                    pattern={`\\d{${security.mfaDigits}}`}
+                    maxLength={security.mfaDigits}
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
                   />
@@ -344,14 +345,14 @@ export function Access() {
             <>
               <h2>Crea una contraseña nueva</h2>
               <p className="muted mt-2 mb-6">
-                Elige una contraseña que no hayas usado antes en Estiba.
+                Elige una contraseña que no hayas usado antes en {brand.name}.
               </p>
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (password.length < 8 || password !== confirmPassword) {
+                  if (password.length < security.passwordMinLength || password !== confirmPassword) {
                     setError(
-                      "Las contraseñas deben coincidir y tener al menos 8 caracteres.",
+                      `Las contraseñas deben coincidir y tener al menos ${security.passwordMinLength} caracteres.`,
                     );
                     return;
                   }
@@ -364,7 +365,7 @@ export function Access() {
                   <input
                     type="password"
                     required
-                    minLength={8}
+                    minLength={security.passwordMinLength}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
@@ -374,7 +375,7 @@ export function Access() {
                   <input
                     type="password"
                     required
-                    minLength={8}
+                    minLength={security.passwordMinLength}
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                   />
@@ -390,7 +391,7 @@ export function Access() {
               <Badge tone="danger">Enlace caducado</Badge>
               <h2 className="mt-4">Este enlace ya no es válido</h2>
               <p className="muted mt-2 mb-6">
-                Los enlaces de seguridad caducan a los 30 minutos o al usarse
+                Los enlaces de seguridad caducan a los {security.linkExpiryMinutes} minutos o al usarse
                 una vez.
               </p>
               <Link className="btn btn-primary w-full" to="/forgot-password">

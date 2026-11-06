@@ -1,3 +1,4 @@
+import { OperationConfirmation } from "../components/OperationConfirmation";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -16,25 +17,19 @@ import {
 } from "@estiba/ui";
 import {
   useWarehouse,
+  useWarehouseSelector,
+  selectShipmentContext,
   warehouseConsumer,
   runConsumerAction,
   normalizeSearch,
   paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
-import type { BadgeTone, ShipmentStatus } from "../types";
-
-const shipmentTone: Record<ShipmentStatus, BadgeTone> = {
-  "Con retraso": "danger",
-  "En picking": "warning",
-  Empaquetado: "primary",
-  Pendiente: "neutral",
-  Expedido: "success",
-};
+import type { ShipmentStatus } from "../types";
 
 export function Shipments() {
-  const { shipments, warehouses, shipmentLines, settings } = useWarehouse();
-  const [params] = useSearchParams();
+  const { shipmentTone, shipments, warehouses, shipmentLines, settings } = useWarehouse();
+  const [params, setParams] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
     ? requestedScope!
@@ -44,9 +39,15 @@ export function Shipments() {
   const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | ShipmentStatus>("all");
   const [page, setPage] = useState(1);
-  const [selectedCode, setSelectedCode] = useState(shipments[0]?.code || "");
+  const selectedCode = params.get("shipment");
+  const setSelectedCode = (code: string) => {
+    const next = new URLSearchParams(params);
+    if (code === selectedCode) next.delete("shipment"); else next.set("shipment", code);
+    setParams(next);
+  };
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [pendingShipment, setPendingShipment] = useState<{ code: string; status: ShipmentStatus } | null>(null);
+  const confirmingShipment = shipments.find((shipment) => shipment.code === pendingShipment?.code);
 
   const scopedShipments = useMemo(
     () => shipments.filter((s) => scope === "all" || s.warehouse === scope),
@@ -65,7 +66,9 @@ export function Shipments() {
   }, [scopedShipments, tab, debouncedQ]);
 
   const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
-  const selected = rows.find((s) => s.code === selectedCode) || rows[0];
+  const selected = rows.find((s) => s.code === selectedCode) ?? null;
+
+  const context = useWarehouseSelector((state) => selectShipmentContext(state, scope, selected?.warehouse));
 
   const totalShipped = scopedShipments.filter(
     (s) => s.status === "Expedido",
@@ -112,7 +115,7 @@ export function Shipments() {
               s.warehouse,
               s.dock,
               s.carrier,
-              s.cutoff,
+              s.cutoff || settings.cutoff,
               s.status,
             ]),
           ]}
@@ -139,7 +142,7 @@ export function Shipments() {
         <Kpi
           label={`Con retraso (corte ${settings.cutoff})`}
           value={String(totalLate)}
-          note="Mayor concentración en MAD-01 y SVQ-04"
+          note={`${context.lateSummary || "Sin expediciones con retraso"} · ${settings.fefo ? "FEFO" : "FIFO"}`}
           warning
         />
         <Kpi
@@ -225,7 +228,7 @@ export function Shipments() {
                         }}
                       >
                         <strong className="font-mono">{s.code}</strong>
-                        <small>Corte {s.cutoff}</small>
+                        <small>Corte {s.cutoff || settings.cutoff}</small>
                       </button>
                     </td>
                     <td>
@@ -233,7 +236,7 @@ export function Shipments() {
                       <small>{s.destinationCity}</small>
                     </td>
                     <td>
-                      <WarehouseBadge code={s.warehouse} />{" "}
+                      <WarehouseBadge code={s.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === s.warehouse)?.n} />{" "}
                       <span className="font-mono">{s.dock}</span>
                     </td>
                     <td>
@@ -266,7 +269,7 @@ export function Shipments() {
           />
         </section>
 
-        {selected && (
+        {selected ? (
           <aside
             className="panel detail-pane"
             aria-label="Detalle de expedición"
@@ -275,7 +278,7 @@ export function Shipments() {
               <div>
                 <h2>{selected.code}</h2>
                 <small className="font-mono subtle">
-                  Hora de corte {selected.cutoff}
+                  Hora de corte {selected.cutoff || settings.cutoff}
                 </small>
               </div>
               <Badge tone={shipmentTone[selected.status]}>
@@ -292,7 +295,7 @@ export function Shipments() {
                   <div className="flex justify-between">
                     <dt className="muted">Almacén y muelle</dt>
                     <dd>
-                      <WarehouseBadge code={selected.warehouse} />{" "}
+                      <WarehouseBadge code={selected.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === selected.warehouse)?.n} />{" "}
                       <span className="font-mono">{selected.dock}</span>
                     </dd>
                   </div>
@@ -333,19 +336,8 @@ export function Shipments() {
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  disabled={selected.status === "Expedido" || busy}
-                  onClick={async () => {
-                    if (busy) return;
-                    setBusy(true);
-                    try {
-                      await runConsumerAction(
-                        () => warehouseConsumer.advanceShipment(selected.code),
-                        setNotice,
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
+                  disabled={selected.status === "Expedido"}
+                  onClick={() => setPendingShipment({ code: selected.code, status: selected.status })}
                 >
                   {selected.status === "En picking"
                     ? "Confirmar empaquetado"
@@ -355,7 +347,7 @@ export function Shipments() {
                       : "Iniciar picking"}
                 </Button>
                 <Button onClick={() => window.print()}>Imprimir orden</Button>
-                {selected.warehouse === "SVQ-04" && (
+                {context.needsReplenishment && (
                   <Link className="text-link mt-2" to="/transfers/new">
                     Solicitar traspaso de reposición{" "}
                     <Icon name="arrow" size={14} />
@@ -364,9 +356,26 @@ export function Shipments() {
               </div>
             </div>
           </aside>
+        ) : (
+          <aside className="panel detail-pane"><Empty title="Ninguna expedición seleccionada" detail="Selecciona una fila para consultar su detalle." /></aside>
         )}
       </div>
 
+      {pendingShipment && confirmingShipment && <OperationConfirmation
+        key={`${pendingShipment.code}:${pendingShipment.status}`}
+        title={pendingShipment.status === "En picking" ? "Confirmar empaquetado" : pendingShipment.status === "Empaquetado" ? "Confirmar carga y salida" : "Iniciar picking"}
+        details={[
+          { label: "Expedición", value: confirmingShipment.code },
+          { label: "Origen", value: confirmingShipment.warehouse },
+          { label: "Destino", value: `${confirmingShipment.customer} · ${confirmingShipment.destinationCity}` },
+          { label: "Transportista", value: confirmingShipment.carrier },
+          { label: "Líneas", value: String(confirmingShipment.linesCount) },
+        ]}
+        lines={shipmentLines[confirmingShipment.code] ?? []}
+        canConfirm={confirmingShipment.status === pendingShipment.status}
+        onClose={() => setPendingShipment(null)}
+        onConfirm={() => warehouseConsumer.advanceShipment(confirmingShipment.code)}
+      />}
       <ActionModal notice={notice} onClose={() => setNotice("")} />
     </>
   );

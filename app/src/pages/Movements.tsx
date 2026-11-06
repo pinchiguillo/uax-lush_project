@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import {
   Avatar,
   Badge,
@@ -20,21 +20,15 @@ import {
   warehouseConsumer,
   normalizeSearch,
   paginateRows,
+  resolveWarehouse,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
-import type { BadgeTone, MovementType } from "../types";
-
-const movementTone: Record<MovementType, BadgeTone> = {
-  Recepción: "success",
-  Expedición: "primary",
-  Traspaso: "neutral",
-  Ajuste: "danger",
-  Reubicación: "warning",
-};
+import type { MovementType } from "../types";
 
 export function Movements() {
-  const { movements, warehouses, items } = useWarehouse();
-  const [params] = useSearchParams();
+  const { movementTone, movements, warehouses, items, movementTypes } = useWarehouse();
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
     ? requestedScope!
@@ -44,7 +38,12 @@ export function Movements() {
   const debouncedQ = useDebouncedValue(q, 150);
   const [typeFilter, setTypeFilter] = useState<"all" | MovementType>("all");
   const [page, setPage] = useState(1);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedId = params.get("movement");
+  const setSelectedId = (id: string | null) => {
+    const next = new URLSearchParams(params);
+    if (id) next.set("movement", id); else next.delete("movement");
+    setParams(next);
+  };
   const [notice, setNotice] = useState("");
   const [adjustModal, setAdjustModal] = useState(false);
 
@@ -230,7 +229,7 @@ export function Movements() {
                     key={m.id}
                     className={`cursor-pointer ${selected?.id === m.id ? "selected-row" : ""}`}
                     onClick={() =>
-                      setSelectedId((prev) => (prev === m.id ? null : m.id))
+                      setSelectedId(selectedId === m.id ? null : m.id)
                     }
                   >
                     <td>
@@ -239,9 +238,7 @@ export function Movements() {
                         className="text-left"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedId((prev) =>
-                            prev === m.id ? null : m.id,
-                          );
+                          setSelectedId(selectedId === m.id ? null : m.id);
                         }}
                       >
                         <strong className="font-mono">{m.id}</strong>
@@ -257,7 +254,7 @@ export function Movements() {
                       <small className="font-mono">{m.sku}</small>
                     </td>
                     <td>
-                      <WarehouseBadge code={m.warehouse} />{" "}
+                      <WarehouseBadge code={m.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === m.warehouse)?.n} />{" "}
                       <span className="font-mono text-xs">
                         {m.origin} → {m.destination}
                       </span>
@@ -327,7 +324,7 @@ export function Movements() {
             </div>
             <div className="detail-body">
               <div className="flex items-center justify-between">
-                <WarehouseBadge code={selected.warehouse} />
+                <WarehouseBadge code={selected.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === selected.warehouse)?.n} />
                 <span className="font-mono text-xs muted">
                   Doc. {selected.reference}
                 </span>
@@ -442,18 +439,15 @@ export function Movements() {
           >
             <label className="form-field">
               Tipo de operación
-              <select name="type" defaultValue="Reubicación">
-                <option>Reubicación</option>
-                <option>Ajuste</option>
-                <option>Recepción</option>
-                <option>Expedición</option>
+              <select name="type" defaultValue={movementTypes[0] ?? ""} onChange={(event) => { if (event.target.value === "Traspaso") navigate(`/transfers/new?warehouse=${resolveWarehouse(warehouses, scope)}`); }}>
+                {movementTypes.map((type) => <option key={type}>{type}</option>)}
               </select>
             </label>
             <label className="form-field">
               Almacén
               <select
                 name="warehouse"
-                defaultValue={scope === "all" ? "MAD-01" : scope}
+                defaultValue={resolveWarehouse(warehouses, scope)}
               >
                 {warehouses.map((w) => (
                   <option key={w.code}>{w.code}</option>
@@ -466,7 +460,7 @@ export function Movements() {
                 name="sku"
                 required
                 list="movement-skus"
-                placeholder="p. ej. CJ-6040-DC"
+                placeholder="SKU del artículo"
               />
               <datalist id="movement-skus">
                 {[...new Set(items.map((i) => i.sku))].map((sku) => (
@@ -477,11 +471,11 @@ export function Movements() {
             <div className="grid grid-cols-2 gap-3">
               <label className="form-field">
                 Ubicación origen
-                <input name="origin" required placeholder="03-12-C" />
+                <input name="origin" required placeholder="Ubicación origen" />
               </label>
               <label className="form-field">
                 Ubicación destino
-                <input name="destination" required placeholder="PK-02-04" />
+                <input name="destination" required placeholder="Ubicación destino" />
               </label>
             </div>
             <label className="form-field">
@@ -491,7 +485,6 @@ export function Movements() {
                 required
                 type="number"
                 step="1"
-                defaultValue={10}
               />
               <small>Usa una cantidad negativa para salidas o mermas.</small>
             </label>

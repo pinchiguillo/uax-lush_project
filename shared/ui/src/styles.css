@@ -1458,3 +1458,38 @@ dialog::backdrop {
   .movements-layout td:nth-child(6)::before { content: "Operario"; }
   .movements-layout td > * { grid-column: 2; min-width: 0; }
 }
+
+.select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  max-width: 100%;
+}
+.select-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-options { display: grid; gap: 4px; }
+.select-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px;
+  border-radius: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+.select-option:hover, .select-option:focus-visible, .select-option[aria-selected="true"] { background: var(--primary-soft); }
+.user-dropdown-pref { display: grid; gap: 8px; }
+a.attention-row, a.activity-row { color: inherit; text-decoration: none; }
+.attention-row, .activity-row { transition: background-color 120ms ease; }
+a.attention-row:hover, a.activity-row:hover, a.attention-row:focus-visible, a.activity-row:focus-visible { background: var(--primary-soft); }
+.map-detail { position: sticky; top: 80px; max-height: calc(100dvh - 100px); overflow-y: auto; align-self: start; }
+.floorplan button.selected { outline: 3px solid var(--primary); outline-offset: 2px; position: relative; z-index: 1; }
+@media (max-width: 900px) { .map-detail { position: static; max-height: none; } }
+@media (prefers-reduced-motion: reduce) { .attention-row, .activity-row { transition: none; } }

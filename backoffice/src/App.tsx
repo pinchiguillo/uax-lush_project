@@ -1,6 +1,8 @@
+import { backofficeConsumer, useBackoffice } from "./consumers/backoffice";
+import { BrandProvider, ThemeProvider } from "@estiba/ui";
 import { lazy, Suspense } from "react";
 import { Routes, Route, Link } from "react-router-dom";
-import { Shell, PageHeader, Panel, Empty } from "@estiba/ui";
+import { Shell, PageHeader, Panel, Empty, Button } from "@estiba/ui";
 
 const loaders = {
   Dashboard: () =>
@@ -37,8 +39,18 @@ const Team = lazy(loaders.Team);
 const Settings = lazy(loaders.Settings);
 
 export default function App() {
+  const { brand } = useBackoffice();
+  return <BrandProvider brand={brand}><ThemeProvider><AppContent /></ThemeProvider></BrandProvider>;
+}
+
+function AppContent() {
+  const { session, authenticated } = useBackoffice();
+  if (!authenticated) return <main className="auth-main"><Panel title="Sesión cerrada">
+    <div className="p-6"><p>Has cerrado la sesión del backoffice.</p>
+    <Button onClick={() => void backofficeConsumer.login()}>Iniciar sesión de demostración</Button></div>
+  </Panel></main>;
   return (
-    <Shell backoffice>
+    <Shell backoffice {...session} onLogout={() => void backofficeConsumer.logout()}>
       <Suspense
         fallback={
           <div className="panel p-6 muted text-sm" role="status">

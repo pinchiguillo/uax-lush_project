@@ -14,12 +14,6 @@ import {
   useWarehouse,
   warehouseConsumer,
   stockStatus,
-  abcBreakdown,
-  shrinkageReasons,
-  defaultReportMetrics,
-  reportRotationByPeriod,
-  warehouseBenchmarks,
-  reportRecommendations,
 } from "../consumers/warehouse";
 import { StatusTabs } from "../components";
 
@@ -31,6 +25,13 @@ export function Reports() {
     shipments,
     cycleCounts,
     scheduledExports,
+    abcBreakdown,
+    shrinkageReasons,
+    defaultReportMetrics,
+    reportRotationByPeriod,
+    warehouseBenchmarks,
+    reportRecommendations,
+    reportPeriods, reportPolicy, operationalPolicy,
   } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
@@ -38,7 +39,7 @@ export function Reports() {
     ? requestedScope!
     : "all";
 
-  const [period, setPeriod] = useState<7 | 30 | 90>(30);
+  const [period, setPeriod] = useState(reportPolicy.defaultPeriodDays);
   const [tab, setTab] = useState<"operations" | "abc" | "shrinkage">(
     "operations",
   );
@@ -135,14 +136,14 @@ export function Reports() {
       }
     }
     return { shrinkageUnits: units, shrinkageValue: value };
-  }, [rows, itemByWhAndSku]);
+  }, [rows, itemByWhAndSku, defaultReportMetrics.defaultUnitCost]);
 
   const filteredShrinkage = useMemo(
     () =>
       shrinkageReasons.filter(
         (s) => scope === "all" || s.warehouse === scope,
       ),
-    [scope],
+    [scope, shrinkageReasons],
   );
 
   const exportConfig = useMemo(() => {
@@ -220,7 +221,7 @@ export function Reports() {
         }),
       ],
     };
-  }, [tab, filteredShrinkage, warehouseRows, itemsByWh, ordersByWh]);
+  }, [tab, filteredShrinkage, warehouseRows, itemsByWh, ordersByWh, abcBreakdown]);
 
   return (
     <>
@@ -233,13 +234,7 @@ export function Reports() {
         }
       >
         <div className="flex gap-2">
-          {(
-            [
-              [7, "7 días"],
-              [30, "30 días"],
-              [90, "Trimestre"],
-            ] as const
-          ).map(([days, label]) => (
+          {reportPeriods.map(({ days, label }) => (
             <Button
               key={days}
               variant={period === days ? "primary" : "default"}
@@ -332,15 +327,12 @@ export function Reports() {
                     const outStock = wStock.filter(
                       (i) => stockStatus(i) === "out",
                     ).length;
-                    const benchmark = warehouseBenchmarks[w.code] ?? {
-                      receptionTime: "40 min",
-                      productivity: "38 líneas/h",
-                    };
+                    const benchmark = warehouseBenchmarks[w.code];
 
                     return (
                       <tr key={w.code}>
                         <td>
-                          <WarehouseBadge code={w.code} />{" "}
+                          <WarehouseBadge code={w.code} colorIndex={warehouses.find((warehouse) => warehouse.code === w.code)?.n} />{" "}
                           <strong>{w.name}</strong>
                           <small>
                             {w.city} · {w.locs}
@@ -349,9 +341,9 @@ export function Reports() {
                         <td>
                           <span
                             className={
-                              w.occ >= 95
+                              w.occ >= operationalPolicy.occupancyCriticalPct
                                 ? "danger"
-                                : w.occ >= 85
+                                : w.occ >= operationalPolicy.occupancyWarningPct
                                   ? "warning"
                                   : ""
                             }
@@ -363,9 +355,9 @@ export function Reports() {
                               style={{
                                 width: `${w.occ}%`,
                                 background:
-                                  w.occ >= 95
+                                  w.occ >= operationalPolicy.occupancyCriticalPct
                                     ? "var(--danger)"
-                                    : w.occ >= 85
+                                    : w.occ >= operationalPolicy.occupancyWarningPct
                                       ? "var(--warning-solid)"
                                       : undefined,
                               }}
@@ -379,11 +371,11 @@ export function Reports() {
                           </small>
                         </td>
                         <td>
-                          <span>{benchmark.receptionTime}</span>
+                          <span>{benchmark?.receptionTime ?? "—"}</span>
                           <small>desde llegada a ubicación</small>
                         </td>
                         <td>
-                          <strong>{benchmark.productivity}</strong>
+                          <strong>{benchmark?.productivity ?? "—"}</strong>
                           <small>media en turno de mañana</small>
                         </td>
                         <td>
@@ -442,8 +434,7 @@ export function Reports() {
             </div>
             <div className="table-footer">
               <span>
-                La reclasificación ABC se calcula cada lunes según las salidas
-                de las últimas 8 semanas
+                {reportPolicy.abcSchedule}
               </span>
             </div>
           </>
@@ -469,7 +460,7 @@ export function Reports() {
                         <strong>{s.reason}</strong>
                       </td>
                       <td>
-                        <WarehouseBadge code={s.warehouse} />
+                        <WarehouseBadge code={s.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === s.warehouse)?.n} />
                       </td>
                       <td>{s.incidents}</td>
                       <td className="danger font-mono font-bold">

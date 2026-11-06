@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, Modal } from "@estiba/ui";
-import { useWarehouse, warehouseConsumer } from "../consumers/warehouse";
+import { useWarehouse, warehouseConsumer, resolveWarehouse } from "../consumers/warehouse";
 
 export function OperationForm({
   kind,
@@ -11,10 +11,11 @@ export function OperationForm({
   scope: string;
   onClose: () => void;
 }) {
-  const { warehouses, items } = useWarehouse();
-  const [warehouse, setWarehouse] = useState(
-    scope === "all" ? "MAD-01" : scope,
+  const { warehouses, items, carriers, floorConfigByWarehouse } = useWarehouse();
+  const [requestedWarehouse, setWarehouse] = useState(
+    resolveWarehouse(warehouses, scope),
   );
+  const warehouse = resolveWarehouse(warehouses, requestedWarehouse);
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -72,7 +73,7 @@ export function OperationForm({
         </label>
         <label className="form-field">
           SKU
-          <select name="sku">
+          <select name="sku" key={warehouse} required>
             {warehouseSkus.map((sku) => (
               <option key={sku}>{sku}</option>
             ))}
@@ -92,15 +93,21 @@ export function OperationForm({
           <>
             {[
               ["supplier", "Proveedor"],
-              ["dock", "Muelle"],
               ["asn", "ASN"],
-              ["carrier", "Transportista"],
             ].map(([name, label]) => (
               <label className="form-field" key={name}>
                 {label}
                 <input name={name} required />
               </label>
             ))}
+            <label className="form-field">Muelle
+              <select name="dock" required key={warehouse}>
+                {(floorConfigByWarehouse[warehouse]?.inboundDocks ?? []).map((dock) => <option key={dock}>{dock}</option>)}
+              </select>
+            </label>
+            <label className="form-field">Transportista
+              <select name="carrier" required>{carriers.map((carrier) => <option key={carrier}>{carrier}</option>)}</select>
+            </label>
             <label className="form-field">
               Fecha prevista
               <input
@@ -117,7 +124,7 @@ export function OperationForm({
             {error}
           </p>
         )}
-        <Button type="submit" variant="primary" disabled={busy}>
+        <Button type="submit" variant="primary" disabled={busy || !warehouse || !warehouseSkus.length}>
           {busy ? "Guardando…" : "Guardar"}
         </Button>
       </form>

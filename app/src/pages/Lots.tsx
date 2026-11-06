@@ -21,17 +21,9 @@ import {
   paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
-import type { BadgeTone, LotStatus } from "../types";
-
-const statusMeta: Record<LotStatus, { label: string; tone: BadgeTone }> = {
-  urgent: { label: "Caduca ≤ 7 días", tone: "warning" },
-  warning: { label: "Caduca ≤ 30 días", tone: "neutral" },
-  ok: { label: "Vigente", tone: "success" },
-  blocked: { label: "Caducado / Bloqueado", tone: "danger" },
-};
 
 export function Lots() {
-  const { lots, warehouses } = useWarehouse();
+  const { statusMeta, lots, warehouses, operationalPolicy, settings } = useWarehouse();
   const [params] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -82,7 +74,7 @@ export function Lots() {
         title="Lotes y caducidad"
         subtitle={
           scope === "all"
-            ? "Control FEFO (primero en caducar, primero en salir) y trazabilidad sanitaria"
+            ? `Control ${settings.fefo ? "FEFO" : "FIFO"} y trazabilidad sanitaria`
             : `Control de lotes en ${scope}`
         }
       >
@@ -135,17 +127,17 @@ export function Lots() {
 
       <div className="kpi-grid">
         <Kpi
-          label="Caducan en ≤ 7 días"
+          label={`Caducan en ≤ ${operationalPolicy.urgentExpiryDays} días`}
           value={String(
-            scopedLots.filter((l) => l.daysLeft >= 0 && l.daysLeft <= 7).length,
+            scopedLots.filter((l) => l.daysLeft >= 0 && l.daysLeft <= operationalPolicy.urgentExpiryDays).length,
           )}
           note="En los almacenes seleccionados"
           warning
         />
         <Kpi
-          label="Caducan en 8–30 días"
+          label={`Caducan en ${operationalPolicy.urgentExpiryDays + 1}–${operationalPolicy.warningExpiryDays} días`}
           value={String(
-            scopedLots.filter((l) => l.daysLeft > 7 && l.daysLeft <= 30).length,
+            scopedLots.filter((l) => l.daysLeft > operationalPolicy.urgentExpiryDays && l.daysLeft <= operationalPolicy.warningExpiryDays).length,
           )}
           note="En los almacenes seleccionados"
           warning
@@ -247,7 +239,7 @@ export function Lots() {
                       </small>
                     </td>
                     <td>
-                      <WarehouseBadge code={l.warehouse} />{" "}
+                      <WarehouseBadge code={l.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === l.warehouse)?.n} />{" "}
                       <span className="font-mono">{l.location}</span>
                       <small>{l.zone}</small>
                     </td>
@@ -261,7 +253,7 @@ export function Lots() {
                         className={
                           l.daysLeft < 0
                             ? "danger"
-                            : l.daysLeft <= 7
+                            : l.daysLeft <= operationalPolicy.urgentExpiryDays
                               ? "warning"
                               : ""
                         }
@@ -324,7 +316,7 @@ export function Lots() {
                   <div className="flex justify-between">
                     <dt className="muted">Almacén y zona</dt>
                     <dd>
-                      <WarehouseBadge code={selected.warehouse} />{" "}
+                      <WarehouseBadge code={selected.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === selected.warehouse)?.n} />{" "}
                       {selected.zone}
                     </dd>
                   </div>
@@ -344,14 +336,14 @@ export function Lots() {
                     <dt className="muted">Cadena de frío</dt>
                     <dd>
                       {selected.coldChain
-                        ? "Sí · Controlada (2 °C – 6 °C)"
+                        ? operationalPolicy.coldStorageDescription
                         : "Ambiente seco"}
                     </dd>
                   </div>
                 </dl>
               </section>
 
-              {selected.daysLeft <= 7 && selected.daysLeft >= 0 && (
+              {selected.daysLeft <= operationalPolicy.urgentExpiryDays && selected.daysLeft >= 0 && (
                 <p className="alert">
                   Este lote caduca en {selected.daysLeft} días. Debe asignarse a
                   las próximas órdenes de picking antes que cualquier otro lote.

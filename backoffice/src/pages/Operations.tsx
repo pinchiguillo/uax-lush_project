@@ -17,12 +17,15 @@ import {
 } from "@estiba/ui";
 import {
   useBackoffice,
+  useBackofficeSelector,
+  selectBillingMetrics,
   backofficeConsumer,
   normalizeSearch,
 } from "../consumers/backoffice";
 
 export function Billing() {
-  const { invoices } = useBackoffice();
+  const { invoices, platformSettings } = useBackoffice();
+  const metrics = useBackofficeSelector(selectBillingMetrics);
   const [params] = useSearchParams(),
     [q, setQ] = useState(params.get("organization") || ""),
     [tab, setTab] = useState("Fallidos"),
@@ -33,7 +36,7 @@ export function Billing() {
     return invoices.filter(
       (f) =>
         (!needle || normalizeSearch(f.org).includes(needle)) &&
-        (tab === "Fallidos" || tab === "Todas"),
+        (tab === "Todas" || (tab === "Fallidos" && (f.status === "Fallida" || f.status === "Reintentando")) || (tab === "Pendientes" && f.status === "Pendiente") || (tab === "Pagadas" && f.status === "Pagada")),
     );
   }, [invoices, debouncedQ, tab]);
 
@@ -54,22 +57,7 @@ export function Billing() {
         />
       </PageHeader>
       <div className="kpi-grid">
-        <Kpi
-          label="Cobros fallidos"
-          value="6"
-          note="4 se reintentan esta semana"
-          warning
-        />
-        <Kpi
-          label="Pendiente de cobro"
-          value="1.202,74 €"
-          note="En esas 6 facturas, IVA incluido"
-        />
-        <Kpi
-          label="Recuperado en octubre"
-          value="1.321,32 €"
-          note="8 cobros al reintentar"
-        />
+        {metrics.map((metric) => <Kpi key={metric.label} {...metric} />)}
       </div>
       {message && (
         <p className="alert mb-5" role="status">
@@ -97,7 +85,7 @@ export function Billing() {
           />
         </div>
         <p className="px-5 pb-4 muted text-sm">
-          El cobro se reintenta a los 7, 14 y 21 días de emitir la factura.
+          El cobro se reintenta a los {platformSettings.retryDays} días de emitir la factura.
         </p>
         <div className="table-scroll">
           <table>
@@ -143,11 +131,11 @@ export function Billing() {
                     })}
                   </td>
                   <td>{f.reason}</td>
-                  <td>{f.attempts} de 4</td>
+                  <td>{f.attempts} de {platformSettings.maxInvoiceAttempts}</td>
                   <td>{f.next || "Sin más intentos"}</td>
                   <td>
                     <Badge tone={f.next ? "warning" : "danger"}>
-                      {f.next ? "Reintentando" : "Fallida"}
+                      {f.status}
                     </Badge>
                   </td>
                   <td>
@@ -177,8 +165,7 @@ export function Billing() {
           <Empty title="Sin facturas de ejemplo en esta vista" />
         )}
         <p className="table-footer">
-          Importes con IVA. Los dos cobros sin más intentos requieren una
-          transferencia o una tarjeta nueva.
+          Importes con IVA. Los cobros sin más intentos requieren revisión.
         </p>
       </section>
     </>
@@ -187,9 +174,9 @@ export function Billing() {
 
 export function Audit() {
   const brand = useBrand();
-  const { events } = useBackoffice();
+  const { events, auditPeriods, platformSettings } = useBackoffice();
   const [q, setQ] = useState(""),
-    [period, setPeriod] = useState(7),
+    [period, setPeriod] = useState(platformSettings.defaultAuditPeriod),
     [who, setWho] = useState("all"),
     [type, setType] = useState("all");
   const debouncedQ = useDebouncedValue(q, 150);
@@ -224,11 +211,7 @@ export function Audit() {
       <section className="panel">
         <div className="toolbar">
           <div className="flex gap-2">
-            {[
-              [1, "Hoy"],
-              [7, "7 días"],
-              [30, "30 días"],
-            ].map(([n, label]) => (
+            {auditPeriods.map(({ days: n, label }) => (
               <Button
                 key={n}
                 variant={period === n ? "primary" : "default"}
@@ -295,9 +278,9 @@ export function Audit() {
 }
 
 export function People() {
-  const { people } = useBackoffice();
-  const [q, setQ] = useState("jorg"),
-    [sel, setSel] = useState(people[0]),
+  const { people, organizations, personAccess } = useBackoffice();
+  const [q, setQ] = useState(""),
+    [selectedId, setSelectedId] = useState(people[0]?.id ?? ""),
     [modal, setModal] = useState(false),
     [reason, setReason] = useState(""),
     [message, setMessage] = useState("");
@@ -309,11 +292,14 @@ export function People() {
     );
   }, [people, debouncedQ]);
 
+  const sel = rows.find((person) => person.id === selectedId) ?? rows[0];
+  const access = sel ? personAccess[sel.id] : undefined;
+
   return (
     <>
       <PageHeader
         title="Personas"
-        subtitle="2.140 personas en 151 organizaciones · muestra de 6 personas"
+        subtitle={`${people.length} personas en ${organizations.length} organizaciones`}
       />
       <div className="detail-layout">
         <section className="panel">
@@ -336,10 +322,10 @@ export function People() {
               <tbody>
                 {rows.map((p) => (
                   <tr
-                    className={`cursor-pointer ${p.id === sel.id ? "selected-row" : ""}`}
+                    className={`cursor-pointer ${p.id === sel?.id ? "selected-row" : ""}`}
                     key={p.id}
                     onClick={() => {
-                      setSel(p);
+                      setSelectedId(p.id);
                       setMessage("");
                     }}
                   >
@@ -349,7 +335,7 @@ export function People() {
                         className="flex gap-2 items-center text-left"
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSel(p);
+                          setSelectedId(p.id);
                           setMessage("");
                         }}
                       >
@@ -384,16 +370,11 @@ export function People() {
           </div>
           {!rows.length && <Empty />}
         </section>
-        <Panel title={sel.name}>
+        {sel && <Panel title={sel.name}>
           <div className="p-5">
             <p className="muted">{sel.email}</p>
             <Badge>{sel.status}</Badge>
-            {sel.id === "jr" && (
-              <p className="alert mt-5">
-                6 intentos fallidos del código hoy. Dice que ha cambiado de
-                móvil (SOP-2290).
-              </p>
-            )}
+            {access?.alert && <p className="alert mt-5">{access.alert}</p>}
             <h3 className="mt-6 mb-4">Acceso</h3>
             <dl className="space-y-4">
               <div>
@@ -405,9 +386,7 @@ export function People() {
               <div>
                 <dt className="detail-label">Sesiones abiertas</dt>
                 <dd>
-                  {sel.id === "jr"
-                    ? "2, en Chrome y en la app de Android"
-                    : "Ninguna en esta muestra"}
+                  {access?.sessions.length ? `${access.sessions.length}: ${access.sessions.join(", ")}` : "Sin sesiones registradas"}
                 </dd>
               </div>
             </dl>
@@ -427,9 +406,9 @@ export function People() {
               Restablecer la verificación
             </Button>
           </div>
-        </Panel>
+        </Panel>}
       </div>
-      {modal && (
+      {modal && sel && (
         <Modal
           title="Restablecer la verificación en dos pasos"
           onClose={() => setModal(false)}
@@ -493,16 +472,17 @@ export function People() {
 
 export function SupportSetup() {
   const brand = useBrand();
-  const { organizations } = useBackoffice();
+  const { organizations, supportPeopleByOrg, orgNotesById, platformSettings } = useBackoffice();
   const { id } = useParams(),
     org = organizations.find((o) => o.id === id),
-    [duration, setDuration] = useState(30),
-    [reason, setReason] = useState(
-      "SOP-2291: no le aparece el traspaso TR-0418 en MAD-01",
-    ),
-    [person, setPerson] = useState("Lucía Martín, Administradora"),
+    [duration, setDuration] = useState(Number(platformSettings.defaultSupportDuration)),
+    [reason, setReason] = useState(""),
+    [person, setPerson] = useState(""),
     [message, setMessage] = useState("");
   if (!org) return <Empty title="Organización no incluida en la demo" />;
+  const candidates = supportPeopleByOrg[org.id] ?? [];
+  const selectedPerson = candidates.find((candidate) => candidate.id === person) ?? candidates[0];
+  const pinnedNotes = (orgNotesById[org.id] ?? []).filter((note) => note.pinned);
   return (
     <>
       <PageHeader title="Entrar como soporte" subtitle={org.name} />
@@ -520,29 +500,15 @@ export function SupportSetup() {
                 <p className="subtle font-mono text-xs">{org.id}</p>
               </div>
             </div>
-            {id === "ORG-0412" && (
-              <p className="alert mb-6">
-                Nota fijada de Sara Llorente: Lucía prefiere que la avisemos por
-                correo antes de entrar en su cuenta, salvo urgencias.
-              </p>
-            )}
+            {pinnedNotes.map((note, index) => <p key={index} className="alert mb-6">Nota fijada de {note.author}: {note.text}</p>)}
             <label className="form-field">
               Ver la aplicación como
               <select
-                value={person}
+                value={selectedPerson?.id ?? ""}
                 onChange={(e) => setPerson(e.target.value)}
-                disabled={id !== "ORG-0412"}
+                disabled={!candidates.length}
               >
-                {[
-                  "Lucía Martín, Administradora",
-                  "Jorge Ruiz, Responsable",
-                  "Marta Castro, Responsable",
-                  "Ana Soler, Operaria",
-                  "Pablo Gil, Operario",
-                  "Diego Vidal, Solo consulta",
-                ].map((p) => (
-                  <option key={p}>{p}</option>
-                ))}
+                {candidates.map((person) => <option key={person.id} value={person.id}>{person.name}, {person.role}</option>)}
               </select>
             </label>
             <label className="form-field">
@@ -560,13 +526,13 @@ export function SupportSetup() {
             <fieldset>
               <legend className="font-semibold mb-3">Duración</legend>
               <div className="flex gap-2">
-                {[15, 30, 60].map((n) => (
+                {platformSettings.supportDurations.map((n) => (
                   <Button
                     key={n}
                     variant={n === duration ? "primary" : "default"}
                     onClick={() => setDuration(n)}
                   >
-                    {n === 60 ? "1 h" : `${n} min`}
+                    {n} min
                   </Button>
                 ))}
               </div>
@@ -575,8 +541,7 @@ export function SupportSetup() {
               Permitir cambios durante la sesión
             </p>
             <p className="muted text-sm mt-2">
-              Necesitas el permiso Soporte avanzado o que te lo autorice alguien
-              que lo tenga.
+              {platformSettings.supportEditPolicy}
             </p>
             <Button
               className="mt-3"
@@ -599,10 +564,10 @@ export function SupportSetup() {
               </Link>
               <Button
                 variant="primary"
-                disabled={!reason.trim()}
+                disabled={!reason.trim() || !selectedPerson}
                 onClick={() =>
                   setMessage(
-                    `No se ha iniciado ninguna sesión. La vista como ${person} durante ${duration} minutos requiere autorización, caducidad y auditoría en el servidor.`,
+                    `No se ha iniciado ninguna sesión. La vista como ${selectedPerson?.name} durante ${duration} minutos requiere autorización, caducidad y auditoría en el servidor.`,
                   )
                 }
               >
@@ -620,60 +585,25 @@ export function SupportSetup() {
 }
 
 export function SupportPreview() {
+  const { supportSessions } = useBackoffice();
+  const session = supportSessions[0];
+  if (!session) return <Empty title="Sin sesión de soporte disponible" />;
   return (
     <>
       <div className="support-banner">
         <Icon name="audit" />
-        <span>
-          Sesión de soporte de ejemplo en <strong>Norvia Distribución</strong>:
-          vista de Lucía Martín
-        </span>
-        <Badge>Solo lectura</Badge>
-        <span>Quedan 18 min (ejemplo)</span>
-        <Link className="btn" to="/organizations/ORG-0412">
-          Terminar vista previa
-        </Link>
+        <span>Sesión de soporte de ejemplo en <strong>{session.organizationName}</strong>: vista de {session.person}</span>
+        <Badge>{session.mode}</Badge>
+        <span>Quedan {session.remainingMinutes} min (ejemplo)</span>
+        <Link className="btn" to={`/organizations/${session.organizationId}`}>Terminar vista previa</Link>
       </div>
-      <PageHeader
-        title="Panel"
-        subtitle="Vista consolidada de los 4 almacenes · No hay una sesión de soporte real"
-      />
-      <div className="kpi-grid">
-        <Kpi
-          label="Valor del inventario"
-          value="2,48 M€"
-          note="+3,2 % frente a la semana pasada"
-        />
-        <Kpi
-          label="Ocupación media"
-          value="79 %"
-          note="2 almacenes por encima del 85 %"
-        />
-        <Kpi label="Expediciones de hoy" value="412" note="23 con retraso" />
-        <Kpi label="Artículos bajo mínimo" value="37" note="12 sin stock" />
-      </div>
+      <PageHeader title="Panel" subtitle={`Vista consolidada de ${session.warehouseCount} almacenes · No hay una sesión de soporte real`} />
+      <div className="kpi-grid">{session.metrics.map((metric) => <Kpi key={metric.label} {...metric} />)}</div>
       <Panel title="Requiere atención">
-        <div className="attention-row">
-          <Icon name="danger" className="danger" />
-          <div>
-            <h3>10 artículos sin stock en SVQ-04</h3>
-            <p>
-              31 pedidos de hoy no se pueden preparar. BCN-02 tiene stock de 8
-              de esos artículos.
-            </p>
-            <Button disabled>Proponer traspasos</Button>
-            <small className="block muted mt-2">
-              Solo lectura durante la sesión de soporte
-            </small>
-          </div>
-        </div>
-        <div className="attention-row">
-          <Icon name="warning" className="warning" />
-          <div>
-            <h3>23 expediciones con retraso</h3>
-            <p>Han pasado la hora de corte de las 13:00.</p>
-          </div>
-        </div>
+        {session.alerts.map((alert) => <div className="attention-row" key={alert.title}>
+          <Icon name={alert.tone} className={alert.tone} />
+          <div><h3>{alert.title}</h3><p>{alert.detail}</p></div>
+        </div>)}
       </Panel>
     </>
   );

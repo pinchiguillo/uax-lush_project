@@ -1,11 +1,14 @@
 import {
   useWarehouse,
+  useWarehouseSelector,
   warehouseConsumer,
   runConsumerAction,
   normalizeSearch,
-  defaultFloorConfig,
+  selectMapFocus,
+  selectFloorPlan,
+  selectRackElevation,
 } from "../consumers/warehouse";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Badge,
@@ -15,34 +18,39 @@ import {
   PageHeader,
   Panel,
   SearchInput,
+  Select,
   useDebouncedValue,
 } from "@estiba/ui";
 import type { InventoryItem } from "../types";
 
 export function WarehouseMap() {
   const {
+    warehouses,
     items,
     blockedLocations,
     movements,
-    floorConfigByWarehouse,
     abcClassBySku,
   } = useWarehouse();
-  const [params] = useSearchParams();
-  const [selected, setSelected] = useState<string | null>(
-    params.get("location") || null,
-  );
+  const [params, setParams] = useSearchParams();
+  const selected = params.get("location");
+  const setSelected = useCallback((location: string | null) => {
+    const next = new URLSearchParams(params);
+    if (location) next.set("location", location); else next.delete("location");
+    setParams(next);
+  }, [params, setParams]);
+  const mapRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLDivElement>(null);
   const [mode, setMode] = useState("occupancy");
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(selected ? 1.2 : 1);
   const [message, setMessage] = useState("");
 
-  const warehouse =
-    params.get("warehouse") === "all"
-      ? "MAD-01"
-      : params.get("warehouse") || "MAD-01";
+  const warehouse = warehouses.find((warehouse) => warehouse.active !== false && warehouse.code === params.get("warehouse"))?.code ?? "";
+  const floorConfig = useWarehouseSelector((state) => selectFloorPlan(state, warehouse));
+  const elevation = useWarehouseSelector((state) => selectRackElevation(state, warehouse, selected));
 
-  const floorConfig = floorConfigByWarehouse[warehouse] || defaultFloorConfig;
+  const selectedCell = useWarehouseSelector((state) => selectMapFocus(state, warehouse, selected));
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -50,7 +58,18 @@ export function WarehouseMap() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [setSelected]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const frame = requestAnimationFrame(() => {
+      const cell = Array.from(mapRef.current?.querySelectorAll<HTMLButtonElement>("[data-location]") ?? [])
+        .find((element) => element.dataset.location === selectedCell);
+      cell?.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      if (window.matchMedia("(max-width: 900px)").matches) detailRef.current?.scrollIntoView({ block: "start", behavior: "instant" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [selected, selectedCell, warehouse]);
 
   const stockByLocation = useMemo(() => {
     const map = new Map<string, (InventoryItem & { warehouse: string })[]>();
@@ -88,10 +107,10 @@ export function WarehouseMap() {
   }, [movements, warehouse, selected]);
 
   const toggleSelect = (code: string) => {
-    setSelected((prev) => (prev === code ? null : code));
+    setSelected(selected === code ? null : code);
   };
 
-  const colorForLocation = (loc: string, a: number, b: number) => {
+  const colorForLocation = (loc: string) => {
     if (blockedSet.has(`${warehouse}:${loc}`)) return "var(--occ-blocked)";
     const at = stockByLocation.get(loc) || [];
     if (mode === "abc") {
@@ -100,9 +119,7 @@ export function WarehouseMap() {
       if (cls === "A") return "var(--success-soft)";
       if (cls === "B") return "var(--primary-soft)";
       if (cls === "C") return "var(--warning-soft)";
-      return ["var(--success-soft)", "var(--primary-soft)", "var(--warning-soft)"][
-        (a + b) % 3
-      ];
+      return "var(--occ-empty)";
     }
     if (!at.length) return "var(--occ-empty)";
     if (mode === "alerts")
@@ -111,6 +128,12 @@ export function WarehouseMap() {
         : "var(--bg-muted)";
     return at.some((i) => i.disp > 0) ? "var(--occ-mid)" : "var(--occ-empty)";
   };
+
+  if (!warehouse || !floorConfig) return <>
+    <PageHeader title="Mapa del almacén" />
+    <Panel title="Selecciona un almacén"><Empty title={warehouse ? "Sin plano disponible" : "Elige un almacén para ver su mapa"}
+      detail="Selecciona un almacén en la barra superior para consultar su distribución y ubicaciones." /></Panel>
+  </>;
 
   return (
     <>
@@ -152,19 +175,13 @@ export function WarehouseMap() {
             <SearchInput
               value={q}
               onChange={setQ}
-              placeholder="Buscar ubicación, p. ej. 03-12-C"
+              placeholder="Buscar ubicación"
             />
-            <select
-              aria-label="Colorear por"
-              value={mode}
-              onChange={(e) => setMode(e.target.value)}
-            >
-              <option value="occupancy">Ocupación</option>
-              <option value="abc">Rotación ABC</option>
-              <option value="alerts">Alertas</option>
-            </select>
+            <Select label="Colorear por" value={mode} onChange={setMode}
+              options={[{ value: "occupancy", label: "Ocupación" }, { value: "abc", label: "Rotación ABC" }, { value: "alerts", label: "Alertas" }]} />
           </div>
           <div
+            ref={mapRef}
             className="floor-scroll"
             onClick={(e) => {
               if ((e.target as HTMLElement).closest("button")) return;
@@ -191,31 +208,32 @@ export function WarehouseMap() {
                   <h3>
                     Almacenaje{" "}
                     <small className="muted">
-                      pasillos 01–{String(floorConfig.aislesCount).padStart(2, "0")},{" "}
+                      pasillos {floorConfig.aisles[0]?.code}–{floorConfig.aisles.at(-1)?.code},{" "}
                       {floorConfig.zones.storagePct} %
                     </small>
                   </h3>
                   <div className="aisles">
-                    {Array.from({ length: floorConfig.aislesCount }, (_, a) => (
-                      <div key={a}>
+                    {floorConfig.aisles.map((aisle) => (
+                      <div key={aisle.code}>
                         <span className="aisle-label">
-                          {String(a + 1).padStart(2, "0")}
+                          {aisle.code}
                         </span>
                         <div className="rack">
                           {Array.from(
                             { length: floorConfig.racksPerAisle },
                             (_, b) => {
-                              const code = `${String(a + 1).padStart(2, "0")}-${String(b + 1).padStart(2, "0")}-C`;
+                              const code = `${aisle.code}-${String(b + 1).padStart(2, "0")}-C`;
                               return (
                                 <button
-                                  key={b}
+                                  key={code}
                                   type="button"
                                   title={code}
+                                  data-location={code}
                                   aria-label={`Ubicación ${code}`}
-                                  aria-pressed={selected === code}
-                                  className={`${selected === code ? "selected" : ""} ${debouncedQ && !normalizeSearch(code).includes(normalizeSearch(debouncedQ)) ? "opacity-25" : ""}`}
+                                  aria-pressed={selectedCell === code}
+                                  className={`${selectedCell === code ? "selected" : ""} ${debouncedQ && !normalizeSearch(code).includes(normalizeSearch(debouncedQ)) ? "opacity-25" : ""}`}
                                   style={{
-                                    background: colorForLocation(code, a, b),
+                                    background: colorForLocation(code),
                                   }}
                                   onClick={() => toggleSelect(code)}
                                 />
@@ -237,20 +255,20 @@ export function WarehouseMap() {
                 <h3>
                   Picking <small>{floorConfig.zones.pickingPct} %</small>
                 </h3>
-                {Array.from({ length: floorConfig.pickingRows }, (_, n) => (
-                  <div key={n} className="picking-row">
-                    <span>PK-0{n + 1}</span>
-                    {Array.from({ length: floorConfig.pickingCols }, (_, b) => {
-                      const code = `PK-0${n + 1}-${String(b + 1).padStart(2, "0")}`;
+                {floorConfig.picking.map((row) => (
+                  <div key={row.code} className="picking-row">
+                    <span>{row.code}</span>
+                    {row.locations.map((code) => {
                       return (
                         <button
-                          key={b}
+                          key={code}
                           type="button"
-                          title={`PK-0${n + 1}-${b + 1}`}
-                          aria-label={`Picking ${n + 1}, posición ${b + 1}`}
-                          aria-pressed={selected === code}
-                          className={selected === code ? "selected" : ""}
-                          style={{ background: colorForLocation(code, n, b) }}
+                          title={code}
+                                  data-location={code}
+                          aria-label={`Picking ${code}`}
+                          aria-pressed={selectedCell === code}
+                          className={selectedCell === code ? "selected" : ""}
+                          style={{ background: colorForLocation(code) }}
                           onClick={() => toggleSelect(code)}
                         />
                       );
@@ -270,10 +288,10 @@ export function WarehouseMap() {
           </div>
           <div className="map-legend">
             {(mode === "occupancy"
-              ? ["Vacía", "1–49 %", "50–84 %", "85–99 %", "Llena", "Bloqueada"]
+              ? ["Sin existencias", "Con existencias", "Bloqueada"]
               : mode === "abc"
                 ? ["A, alta rotación", "B, rotación media", "C, baja rotación"]
-                : ["Sin alertas", "Caduca en 30 días"]
+                : ["Sin alertas", "Stock bajo mínimo"]
             ).map((s, i) => (
               <span key={s}>
                 <i
@@ -282,10 +300,7 @@ export function WarehouseMap() {
                       mode === "occupancy"
                         ? [
                             "var(--occ-empty)",
-                            "var(--occ-low)",
                             "var(--occ-mid)",
-                            "var(--occ-high)",
-                            "var(--occ-full)",
                             "var(--occ-blocked)",
                           ][i]
                         : mode === "abc"
@@ -302,7 +317,7 @@ export function WarehouseMap() {
             ))}
           </div>
         </Panel>
-        <div>
+        <div className="map-detail" ref={detailRef}>
           {selected ? (
             <Panel
               title={selected}
@@ -323,18 +338,17 @@ export function WarehouseMap() {
                 </Badge>
                 <h3 className="mt-6 mb-3">Alzado de la estantería</h3>
                 <div className="rack-elevation">
-                  {floorConfig.elevationLevels.map((level, i) => (
-                    <div key={level}>
+                  {elevation.map(({ level, modules }) => (
+                    <div key={level} style={{ gridTemplateColumns: `20px repeat(${modules.length}, 1fr)` }}>
                       <span>{level}</span>
-                      {floorConfig.elevationModules.map((n) => {
-                        const code = `03-${n}-${level}`;
+                      {modules.map(({ module: n, code }) => {
                         return (
                           <button
                             key={n}
                             type="button"
                             aria-label={`Nivel ${level}, módulo ${n}`}
                             aria-pressed={selected === code}
-                            style={{ background: colorForLocation(code, i, n) }}
+                            style={{ background: colorForLocation(code) }}
                             onClick={() => toggleSelect(code)}
                           >
                             {n}

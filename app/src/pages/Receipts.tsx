@@ -22,19 +22,11 @@ import {
   paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
-import type { BadgeTone, ReceiptStatus } from "../types";
-
-const receiptTone: Record<ReceiptStatus, BadgeTone> = {
-  Confirmada: "success",
-  "En descarga": "primary",
-  "Control de calidad": "warning",
-  Programada: "neutral",
-  Incidencia: "danger",
-};
+import type { ReceiptStatus } from "../types";
 
 export function Receipts() {
-  const { receipts, warehouses } = useWarehouse();
-  const [params] = useSearchParams();
+  const { receiptTone, receipts, warehouses } = useWarehouse();
+  const [params, setParams] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
     ? requestedScope!
@@ -44,7 +36,12 @@ export function Receipts() {
   const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | ReceiptStatus>("all");
   const [page, setPage] = useState(1);
-  const [selectedCode, setSelectedCode] = useState(receipts[0]?.code || "");
+  const selectedCode = params.get("receipt");
+  const setSelectedCode = (code: string) => {
+    const next = new URLSearchParams(params);
+    if (code === selectedCode) next.delete("receipt"); else next.set("receipt", code);
+    setParams(next);
+  };
   const [notice, setNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,7 +63,7 @@ export function Receipts() {
   }, [scopedReceipts, tab, debouncedQ]);
 
   const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
-  const selected = rows.find((r) => r.code === selectedCode) || rows[0];
+  const selected = rows.find((r) => r.code === selectedCode) ?? null;
 
   return (
     <>
@@ -230,7 +227,7 @@ export function Receipts() {
                       </small>
                     </td>
                     <td>
-                      <WarehouseBadge code={r.warehouse} />{" "}
+                      <WarehouseBadge code={r.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === r.warehouse)?.n} />{" "}
                       <span className="font-mono">{r.dock}</span>
                     </td>
                     <td>
@@ -273,7 +270,7 @@ export function Receipts() {
           />
         </section>
 
-        {selected && (
+        {selected ? (
           <aside
             className="panel detail-pane"
             aria-label="Detalle de recepción"
@@ -299,7 +296,7 @@ export function Receipts() {
                 <h3>Asignación de muelle</h3>
                 <div className="flex justify-between items-center mt-2">
                   <span>
-                    <WarehouseBadge code={selected.warehouse} /> Muelle{" "}
+                    <WarehouseBadge code={selected.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === selected.warehouse)?.n} /> Muelle{" "}
                     <strong className="font-mono">{selected.dock}</strong>
                   </span>
                   <span className="text-xs muted">
@@ -374,11 +371,14 @@ export function Receipts() {
               </div>
             </div>
           </aside>
+        ) : (
+          <aside className="panel detail-pane"><Empty title="Ninguna recepción seleccionada" detail="Selecciona una fila para consultar su detalle." /></aside>
         )}
       </div>
 
       {creating && (
         <OperationForm
+          key={scope}
           kind="receipt"
           scope={scope}
           onClose={() => setCreating(false)}

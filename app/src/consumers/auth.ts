@@ -1,52 +1,8 @@
 import { useSyncExternalStore } from "react";
-import type { ShellOrganization, ShellUser } from "@estiba/ui";
 
-export interface AuthState {
-  authenticated: boolean;
-  user: ShellUser & { firstName: string };
-  activeOrgId: string;
-  organizations: ShellOrganization[];
-}
-
+import type { AuthState } from "../types";
+import { initialAuthState } from "./fixtures/auth";
 const AUTH_STORAGE_KEY = "estiba-auth-v2";
-
-const initialAuthState = (): AuthState => ({
-  authenticated: true,
-  user: {
-    firstName: "Lucía",
-    name: "Lucía Martín",
-    email: "lucia.martin@example.com",
-    role: "Responsable de almacén",
-    shortRole: "Almacén",
-  },
-  activeOrgId: "norvia",
-  organizations: [
-    {
-      id: "norvia",
-      initials: "ND",
-      name: "Norvia Distribución",
-      role: "Administradora, 4 almacenes",
-      warehouses: ["MAD-01", "BCN-02", "VLC-03", "SVQ-04"],
-      available: true,
-    },
-    {
-      id: "agroval",
-      initials: "AC",
-      name: "Agroval Cooperativa",
-      role: "Responsable de almacén, 2 almacenes",
-      warehouses: ["LOG-01", "HSC-02"],
-      available: false,
-    },
-    {
-      id: "ferran",
-      initials: "TF",
-      name: "Transportes Ferrán",
-      role: "Solo consulta, 1 almacén",
-      warehouses: ["ZAZ-01"],
-      available: false,
-    },
-  ],
-});
 
 let authSnapshot: AuthState = initialAuthState();
 try {
@@ -59,6 +15,7 @@ try {
       authSnapshot = {
         ...authSnapshot,
         ...parsed,
+        user: { ...parsed.user, firstName: parsed.user.firstName ?? parsed.user.name?.split(" ")[0] ?? "", lastName: parsed.user.lastName ?? parsed.user.name?.split(" ").slice(1).join(" ") ?? "" },
       };
     }
   }

@@ -1,32 +1,17 @@
 import { Link } from "react-router-dom";
 import { Avatar, Badge, Icon, Kpi, PageHeader, Panel } from "@estiba/ui";
-import { useBackoffice } from "../consumers/backoffice";
+import { useBackoffice, useBackofficeSelector, selectDashboardMetrics } from "../consumers/backoffice";
 
 export function Dashboard() {
-  const { events, dashboardAttention, dashboardTrials } = useBackoffice();
+  const { events, dashboardAttention, dashboardTrials, onboardingSteps, updatedAt } = useBackoffice();
+  const metrics = useBackofficeSelector(selectDashboardMetrics);
   return (
     <>
-      <PageHeader title="Inicio" subtitle="Lunes 26 de octubre">
-        <span className="subtle text-xs">Actualizado hace 1 min</span>
+      <PageHeader title="Inicio" subtitle={new Date(updatedAt).toLocaleDateString("es-ES")}>
+        <span className="subtle text-xs">Actualizado: {new Date(updatedAt).toLocaleTimeString("es-ES")}</span>
       </PageHeader>
       <div className="kpi-grid">
-        <Kpi
-          label="Organizaciones activas"
-          value="120"
-          note="4 más que hace un mes"
-        />
-        <Kpi label="En prueba" value="14" note="1 termina esta semana" />
-        <Kpi
-          label="Cobros fallidos"
-          value="6"
-          note="2 llevan más de 15 días"
-          warning
-        />
-        <Kpi
-          label="Cerca del límite del plan"
-          value="9"
-          note="Usan el 90 % o más de sus almacenes o personas"
-        />
+        {metrics.map((metric) => <Kpi key={metric.label} {...metric} />)}
       </div>
       <div className="split-layout">
         <Panel
@@ -52,7 +37,7 @@ export function Dashboard() {
             title="Pruebas en curso"
             action={
               <Link className="text-link" to="/organizations?status=En+prueba">
-                Ver las 14
+                Ver todas
               </Link>
             }
           >
@@ -75,7 +60,7 @@ export function Dashboard() {
                       <td>{trial.ends}</td>
                       <td>
                         <div className="flex gap-1">
-                          {[0, 1, 2, 3].map((i) => (
+                          {onboardingSteps.map((_, i) => (
                             <span
                               key={i}
                               className="w-5 h-1.5 rounded"
@@ -88,7 +73,7 @@ export function Dashboard() {
                             />
                           ))}
                         </div>
-                        <small>{trial.steps} de 4</small>
+                        <small>{trial.steps} de {onboardingSteps.length}</small>
                       </td>
                     </tr>
                   ))}
@@ -96,8 +81,7 @@ export function Dashboard() {
               </table>
             </div>
             <p className="p-4 subtle text-xs">
-              Pasos: almacén creado, artículos importados, equipo invitado y
-              primer movimiento.
+              Pasos: {onboardingSteps.join(", ")}.
             </p>
           </Panel>
           <Panel title="Últimas acciones del equipo">

@@ -61,9 +61,9 @@ export function Badge({
 }) {
   return <span className={`badge badge-${tone}`}>{children}</span>;
 }
-export function WarehouseBadge({ code }: { code: string }) {
-  const n = ["MAD", "BCN", "VLC", "SVQ"].indexOf(code.slice(0, 3)) + 1;
-  return <span className={`warehouse wh-${n || 1}`}>{code}</span>;
+export function WarehouseBadge({ code, colorIndex }: { code: string; colorIndex?: number }) {
+  const n = colorIndex ? 1 + ((colorIndex - 1) % 4) : 0;
+  return <span className={`warehouse ${n ? `wh-${n}` : ""}`}>{code}</span>;
 }
 export function Avatar({ name }: { name: string }) {
   return (
@@ -135,15 +135,19 @@ export function SearchInput({
   value,
   onChange,
   placeholder = "Buscar…",
+  autoFocus = false,
 }: {
   value: string;
   onChange: (s: string) => void;
   placeholder?: string;
+  autoFocus?: boolean;
 }) {
   return (
     <label className="search-field">
       <Icon name="search" />
       <input
+        autoFocus={autoFocus}
+        data-initial-focus={autoFocus || undefined}
         aria-label={placeholder}
         placeholder={placeholder}
         value={value}
@@ -165,6 +169,7 @@ export function Modal({
   useEffect(() => {
     const element = ref.current;
     element?.showModal();
+    element?.querySelector<HTMLElement>('[data-initial-focus="true"]')?.focus();
     return () => element?.close();
   }, []);
   return (
@@ -187,7 +192,7 @@ export function Modal({
 }
 export function downloadCsv(name: string, rows: string[][]) {
   const safe = (s: string) =>
-    '"' + (/^[=+@-]/.test(s) ? "'" + s : s).replaceAll('"', '""') + '"';
+    '"' + (/^[=+@\-\t\r]/.test(s) ? "'" + s : s).replaceAll('"', '""') + '"';
   const url = URL.createObjectURL(
     new Blob(["\uFEFF" + rows.map((r) => r.map(safe).join(";")).join("\n")], {
       type: "text/csv;charset=utf-8",

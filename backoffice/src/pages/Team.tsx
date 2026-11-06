@@ -15,26 +15,22 @@ import {
 } from "@estiba/ui";
 import {
   useBackoffice,
+  useBackofficeSelector,
+  selectTeamMetrics,
   backofficeConsumer,
   normalizeSearch,
 } from "../consumers/backoffice";
 import { ActionModal, StatusTabs } from "../components";
-import type { BadgeTone, StaffRole } from "../types";
-
-const roleTone: Record<StaffRole, BadgeTone> = {
-  Administración: "primary",
-  "Soporte avanzado": "warning",
-  Soporte: "neutral",
-  "Gestión de cuentas": "success",
-};
+import type { StaffRole } from "../types";
 
 export function Team() {
   const brand = useBrand();
-  const { staffMembers, events } = useBackoffice();
+  const { staffMembers, events, staffRoles, roleTone, platformSettings } = useBackoffice();
+  const metrics = useBackofficeSelector(selectTeamMetrics);
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | StaffRole>("all");
-  const [selectedId, setSelectedId] = useState(staffMembers[0].id);
+  const [selectedId, setSelectedId] = useState(staffMembers[0]?.id ?? "");
   const [inviteModal, setInviteModal] = useState(false);
   const [notice, setNotice] = useState("");
 
@@ -52,7 +48,7 @@ export function Team() {
 
   const selected =
     rows.find((m) => m.id === selectedId) || rows[0] || staffMembers[0];
-  const memberEvents = events.filter((e) => e.name === selected.name);
+  const memberEvents = events.filter((e) => e.name === selected?.name);
 
   return (
     <>
@@ -86,27 +82,7 @@ export function Team() {
       </PageHeader>
 
       <div className="kpi-grid">
-        <Kpi
-          label="Personas en el equipo"
-          value={String(staffMembers.length)}
-          note="100 % con verificación en dos pasos activa"
-        />
-        <Kpi
-          label="Con soporte avanzado"
-          value="2"
-          note="Pueden autorizar sesiones con edición"
-        />
-        <Kpi
-          label="Sesiones de soporte activas"
-          value="1"
-          note="Irene Campos en Norvia Distribución"
-          warning
-        />
-        <Kpi
-          label="Llave física FIDO2 / WebAuthn"
-          value="4 de 5"
-          note="Obligatoria para Soporte y Administración"
-        />
+        {metrics.map((metric) => <Kpi key={metric.label} {...metric} />)}
       </div>
 
       <div className="detail-layout">
@@ -249,7 +225,7 @@ export function Team() {
                     <dt className="muted">Llave de seguridad</dt>
                     <dd>
                       {selected.hardwareKey
-                        ? "YubiKey registrada"
+                        ? "Llave registrada"
                         : "Pendiente de registrar"}
                     </dd>
                   </div>
@@ -273,7 +249,7 @@ export function Team() {
                 <h3>Acciones recientes en Auditoría</h3>
                 {memberEvents.length === 0 ? (
                   <p className="muted text-sm mt-2">
-                    Sin acciones auditadas en las últimas 72 horas.
+                    Sin acciones en el registro disponible.
                   </p>
                 ) : (
                   <div className="space-y-3 mt-2">
@@ -299,7 +275,7 @@ export function Team() {
                 <Button
                   onClick={() =>
                     setNotice(
-                      `El cambio de rol interno para ${selected.name} exige firma de dos personas de Administración en el backend.`,
+                      platformSettings.roleChangePolicy,
                     )
                   }
                 >
@@ -335,7 +311,7 @@ export function Team() {
                 .inviteStaffMember({
                   name: String(form.get("name") || ""),
                   email: String(form.get("email") || ""),
-                  role: (form.get("role") as StaffRole) || "Soporte",
+                  role: form.get("role") as StaffRole,
                 })
                 .catch((err) => {
                   setNotice(
@@ -356,16 +332,13 @@ export function Team() {
                 name="email"
                 required
                 type="email"
-                placeholder={`nombre@${brand.name.toLowerCase()}.internal`}
+                placeholder="Correo corporativo"
               />
             </label>
             <label className="form-field">
               Rol en el backoffice
-              <select name="role" defaultValue="Soporte">
-                <option value="Soporte">Soporte (solo lectura)</option>
-                <option value="Soporte avanzado">Soporte avanzado</option>
-                <option value="Gestión de cuentas">Gestión de cuentas</option>
-                <option value="Administración">Administración</option>
+              <select name="role" defaultValue={staffRoles[0] ?? ""}>
+                {staffRoles.map((role) => <option key={role}>{role}</option>)}
               </select>
             </label>
             <div className="flex justify-end gap-2">

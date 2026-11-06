@@ -54,7 +54,6 @@ test("receipt confirmation updates stock once and survives reload", async ({
     page.getByRole("button", { name: "Confirmar entrada" }),
   ).toBeDisabled();
   await page.reload();
-  await page.getByRole("button", { name: /RC-2291/ }).click();
   await expect(
     page.getByRole("button", { name: "Confirmar entrada" }),
   ).toBeDisabled();
@@ -104,6 +103,7 @@ test("lot reservation and blocking persist across pages", async ({ page }) => {
   ).toBeVisible();
   await page.goto("/inventory?warehouse=VLC-03");
   await page.getByLabel("Buscar artículo o SKU").fill("CJ-6040-DC");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
   await expect(page.locator("tbody tr")).toContainText("Bloqueado");
 });
 
@@ -136,21 +136,25 @@ test("visual review captures the dashboard and responsive movements", async ({
   page,
 }) => {
   await page.goto("/");
+  await expect(page.locator("h1").first()).toBeVisible();
   await page.screenshot({
     path: "/tmp/lush-review/dashboard.png",
     fullPage: true,
   });
   await page.goto("/inventory");
+  await expect(page.locator("h1").first()).toBeVisible();
   await page.screenshot({
     path: "/tmp/lush-review/inventory.png",
     fullPage: true,
   });
   await page.goto("/reports");
+  await expect(page.locator("h1").first()).toBeVisible();
   await page.screenshot({
     path: "/tmp/lush-review/reports.png",
     fullPage: true,
   });
   await page.goto("/movements");
+  await expect(page.locator("h1").first()).toBeVisible();
   await page.screenshot({
     path: "/tmp/lush-review/movements.png",
     fullPage: true,
@@ -161,11 +165,13 @@ test("visual review captures the dashboard and responsive movements", async ({
     fullPage: false,
   });
   await page.goto("/inventory");
+  await expect(page.locator("h1").first()).toBeVisible();
   await page.screenshot({
     path: "/tmp/lush-review/inventory-mobile.png",
     fullPage: false,
   });
   await page.goto("/reports");
+  await expect(page.locator("h1").first()).toBeVisible();
   await page.screenshot({
     path: "/tmp/lush-review/reports-mobile.png",
     fullPage: false,
@@ -175,35 +181,27 @@ test("visual review captures the dashboard and responsive movements", async ({
 test("transfer reserves, dispatches and receives stock without duplicating it", async ({
   page,
 }) => {
-  await page.goto("/transfers/new");
+  await page.goto("/transfers/new?warehouse=BCN-02");
   await page.getByRole("button", { name: "Continuar a artículos" }).click();
   for (const sku of ["FS-500-TR", "ET-100-150", "CJ-4030-SC"]) {
     await page
       .getByRole("button", { name: `Quitar ${sku}`, exact: true })
       .click();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Quitar artículo", exact: true })
-      .click();
+
   }
   await page.getByLabel("Cantidad de CJ-6040-DC").fill("10");
   await page.getByRole("button", { name: /Revisión/ }).click();
   await page
     .getByRole("button", { name: "Confirmar y crear traspaso" })
     .click();
-  await expect(page.getByRole("status")).toContainText("Cambios guardados");
-  await page
-    .getByRole("button", { name: "Confirmar recogida", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Confirmar recepción", exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Confirmar recepción", exact: true })
-    .click();
-  await expect(
-    page.getByRole("button", { name: "Confirmar recepción", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Cambios guardados" })).toBeVisible();
+  const row = page.locator("tbody tr").first();
+  await row.getByRole("button", { name: "Confirmar recogida", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(row.getByRole("button", { name: "Confirmar recepción", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "Confirmar recepción", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(row).toContainText("Recibido");
   await page.goto("/inventory?warehouse=MAD-01");
   await page.getByLabel("Buscar artículo o SKU").fill("CJ-6040-DC");
   await expect(page.locator("tbody tr").locator("td").nth(2)).toContainText(

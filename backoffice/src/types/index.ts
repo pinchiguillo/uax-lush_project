@@ -66,6 +66,7 @@ export interface StaffMember {
   mfaEnabled: boolean;
   hardwareKey: boolean;
   activeSession: string;
+  supportSessionId?: string;
   lastActive: string;
   status: "Activo" | "De guardia" | "Ausente";
   capabilities: string[];
@@ -79,4 +80,30 @@ export interface PlatformPlanConfig {
   trialDays: number;
   supportSla: string;
   activeOrgs: number;
+}
+
+
+export interface OrganizationNote { text: string; author: string; pinned: boolean }
+export interface OrganizationProfile { legalName: string; address: string; contact: { name: string; email: string } }
+export interface PersonAccess { alert?: string; sessions: string[] }
+export interface Metric { label: string; value: string; note: string; warning?: boolean }
+export interface SupportSession {
+  organizationId: string; organizationName: string; person: string; staffName: string;
+  remainingMinutes: number; mode: string; warehouseCount: number;
+  metrics: Metric[];
+  alerts: { title: string; detail: string; tone: "danger" | "warning" }[];
+}
+export interface ServiceStatus { name: string; description: string; status: string; tone: BadgeTone }
+export interface BackofficeContext {
+  brand: import("@estiba/ui").BrandConfig;
+  session: { user: import("@estiba/ui").ShellUser; organizations: import("@estiba/ui").ShellOrganization[]; organizationName: string; warehouseCodes: string[] };
+  organizationProfiles: Record<string, OrganizationProfile>;
+  personAccess: Record<string, PersonAccess>;
+  supportPeopleByOrg: Record<string, { id: string; name: string; role: string }[]>;
+  supportSessions: SupportSession[];
+  onboardingSteps: string[];
+  staffRoles: StaffRole[];
+  advancedSupportRoles: StaffRole[];
+  services: ServiceStatus[];
+  auditPeriods: { days: number; label: string }[];
 }

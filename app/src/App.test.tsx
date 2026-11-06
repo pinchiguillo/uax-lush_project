@@ -184,8 +184,8 @@ describe("Estiba routes", () => {
         <App />
       </MemoryRouter>,
     );
-    expect(html).toContain("Cerrar sesión / Acceso");
-    expect(html).toContain('href="/login"');
+    expect(html).not.toContain("Cerrar sesión / Acceso");
+    expect(html).toContain("Menú de usuario");
     expect(html).toContain('href="/organizations"');
     expect(html).toContain("Lucía Martín");
   });

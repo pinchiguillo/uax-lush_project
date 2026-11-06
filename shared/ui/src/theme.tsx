@@ -1,3 +1,4 @@
+import { Select } from "./select";
 import { createContext, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { BrandContext } from "./branding";
@@ -78,18 +79,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 }
 export function ThemeSelect() {
   const { theme, setTheme } = useContext(ThemeContext);
-  return (
-    <label className="theme-select">
-      <span>Tema</span>
-      <select
-        aria-label="Tema de la aplicación"
-        value={theme}
-        onChange={(e) => setTheme(e.target.value as Theme)}
-      >
-        <option value="system">Sistema</option>
-        <option value="light">Claro</option>
-        <option value="dark">Oscuro</option>
-      </select>
-    </label>
-  );
+  return <Select<Theme> label="Tema de la aplicación" value={theme} onChange={setTheme}
+    options={[{ value: "system", label: "Sistema" }, { value: "light", label: "Claro" }, { value: "dark", label: "Oscuro" }]} />;
 }

@@ -23,18 +23,11 @@ import {
   paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
-import type { BadgeTone, CountStatus } from "../types";
-
-const countTone: Record<CountStatus, BadgeTone> = {
-  "Pendiente de aprobar": "warning",
-  "En curso": "primary",
-  Programado: "neutral",
-  Aprobado: "success",
-};
+import type { CountStatus } from "../types";
 
 export function Counts() {
-  const { cycleCounts, warehouses } = useWarehouse();
-  const [params] = useSearchParams();
+  const { countTone, cycleCounts, warehouses } = useWarehouse();
+  const [params, setParams] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
     ? requestedScope!
@@ -44,7 +37,12 @@ export function Counts() {
   const debouncedQ = useDebouncedValue(q, 150);
   const [tab, setTab] = useState<"all" | CountStatus>("all");
   const [page, setPage] = useState(1);
-  const [selectedCode, setSelectedCode] = useState(cycleCounts[0]?.code || "");
+  const selectedCode = params.get("count");
+  const setSelectedCode = (code: string) => {
+    const next = new URLSearchParams(params);
+    if (code === selectedCode) next.delete("count"); else next.set("count", code);
+    setParams(next);
+  };
   const [notice, setNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [counting, setCounting] = useState(false);
@@ -67,7 +65,7 @@ export function Counts() {
   }, [scopedCounts, tab, debouncedQ]);
 
   const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
-  const selected = rows.find((c) => c.code === selectedCode) || rows[0];
+  const selected = rows.find((c) => c.code === selectedCode) ?? null;
 
   return (
     <>
@@ -218,7 +216,7 @@ export function Counts() {
                       </button>
                     </td>
                     <td>
-                      <WarehouseBadge code={c.warehouse} />{" "}
+                      <WarehouseBadge code={c.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === c.warehouse)?.n} />{" "}
                       <strong>{c.zone}</strong>
                       <small>{c.scope}</small>
                     </td>
@@ -271,7 +269,7 @@ export function Counts() {
           />
         </section>
 
-        {selected && (
+        {selected ? (
           <aside className="panel detail-pane" aria-label="Detalle de recuento">
             <div className="panel-heading">
               <div>
@@ -386,11 +384,14 @@ export function Counts() {
               </div>
             </div>
           </aside>
+        ) : (
+          <aside className="panel detail-pane"><Empty title="Ningún recuento seleccionado" detail="Selecciona una fila para consultar su detalle." /></aside>
         )}
       </div>
 
       {creating && (
         <OperationForm
+          key={scope}
           kind="count"
           scope={scope}
           onClose={() => setCreating(false)}

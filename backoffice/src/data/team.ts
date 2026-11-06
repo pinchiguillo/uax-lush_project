@@ -10,6 +10,7 @@ export const staffMembers: StaffMember[] = [
     accountsManaged: 0,
     mfaEnabled: true,
     hardwareKey: true,
+    supportSessionId: "support-example",
     activeSession: "Sesión en Norvia Distribución (quedan 18 min)",
     lastActive: "Ahora",
     status: "De guardia",

@@ -1,5 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
-import * as seed from "../data";
+import { initialState } from "../data/state";
 import type { StaffRole } from "../types";
 
 export { statusTone } from "../data";
@@ -11,107 +11,6 @@ export const normalizeSearch = (value: string) =>
     .toLowerCase();
 
 const STORAGE_KEY = "estiba-backoffice-v2";
-
-const initialState = () => ({
-  organizations: seed.organizations.map((o) => ({ ...o })),
-  invoices: seed.invoices.map((i) => ({ ...i })),
-  events: seed.events.map((e) => ({ ...e })),
-  people: seed.people.map((p) => ({ ...p })),
-  staffMembers: seed.staffMembers.map((s) => ({
-    ...s,
-    capabilities: [...s.capabilities],
-  })),
-  platformPlans: seed.platformPlans.map((p) => ({ ...p })),
-  orgNotesById: {
-    "ORG-0412": [
-      "Lucía prefiere que la avisemos por correo antes de entrar en su cuenta, salvo urgencias.",
-      "Preguntan por la integración con su ERP. Aún no hay fecha: no prometer nada.",
-    ],
-  } as Record<string, string[]>,
-  orgWarehousesById: {
-    "ORG-0412": [
-      { code: "MAD-01", name: "Coslada", locs: "4.200", occ: 86, people: 8 },
-      {
-        code: "BCN-02",
-        name: "Zona Franca",
-        locs: "3.600",
-        occ: 71,
-        people: 6,
-      },
-      { code: "VLC-03", name: "Riba-roja", locs: "2.400", occ: 64, people: 4 },
-      {
-        code: "SVQ-04",
-        name: "Dos Hermanas",
-        locs: "1.800",
-        occ: 96,
-        people: 3,
-      },
-    ],
-  } as Record<
-    string,
-    { code: string; name: string; locs: string; occ: number; people: number }[]
-  >,
-  platformSettings: {
-    defaultSupportDuration: "30",
-    requireTicket: true,
-    requireDualAuth: true,
-    maxInvoiceAttempts: 4,
-    retryDays: "7, 14, 21",
-    invoiceSeries: "FAC-2026-",
-    defaultVat: "21 %",
-  },
-  dashboardTrials: [
-    { name: "Mercado Hostelero del Sur", plan: "Profesional", ends: "30 oct", steps: 4 },
-    { name: "Conservas Arnela", plan: "Profesional", ends: "3 nov", steps: 2 },
-    { name: "Logística Duero", plan: "Profesional", ends: "5 nov", steps: 3 },
-    { name: "Talleres Iruña", plan: "Profesional", ends: "6 nov", steps: 1 },
-    { name: "Hortícola del Segura", plan: "Profesional", ends: "9 nov", steps: 0 },
-  ],
-  dashboardAttention: [
-    {
-      tone: "danger" as const,
-      title: "Cobro fallido de Transportes Ferrán",
-      detail:
-        "La tarjeta ha caducado y van 2 intentos de 4. El siguiente es el miércoles 28 oct.",
-      cta: "Ver cobro",
-      to: "/billing",
-    },
-    {
-      tone: "danger" as const,
-      title: "Frío Levante lleva 3 días suspendida",
-      detail:
-        "No ha pagado la factura de septiembre tras 4 intentos. Si no se resuelve, pasa a baja el 22 nov.",
-      cta: "Ver cobro",
-      to: "/billing",
-    },
-    {
-      tone: "warning" as const,
-      title: "La prueba de Mercado Hostelero del Sur termina el viernes",
-      detail:
-        "Usan 3 de 3 almacenes y ya han importado 1.840 artículos. Lleva la cuenta Óscar Pita.",
-      cta: "Ver organización",
-      to: "/organizations/ORG-0518",
-    },
-    {
-      tone: "warning" as const,
-      title: "Agroval Cooperativa pide más personas",
-      detail:
-        "Tienen 9 de 10 en el plan Profesional. Lo pidió Jorgina Sala, su administradora, el viernes por correo.",
-      cta: "Ver organización",
-      to: "/organizations/ORG-0398",
-    },
-    {
-      tone: "warning" as const,
-      title: "Tienes una sesión de soporte abierta en Norvia Distribución",
-      detail: "En solo lectura, como Lucía Martín. Quedan 18 min.",
-      cta: "Ver vista previa de soporte",
-      to: "/support-preview",
-    },
-  ],
-  loading: false,
-  error: null as string | null,
-  updatedAt: new Date().toISOString(),
-});
 
 export type BackofficeState = ReturnType<typeof initialState>;
 
@@ -125,6 +24,14 @@ try {
       snapshot = {
         ...snapshot,
         ...parsed,
+        invoices: (parsed.invoices ?? snapshot.invoices).map((invoice: import("../types").InvoiceRecord) => ({
+          ...invoice,
+          status: invoice.status ?? (invoice.next ? "Reintentando" : "Fallida"),
+        })),
+        platformSettings: { ...snapshot.platformSettings, ...parsed.platformSettings },
+        orgNotesById: Object.fromEntries(Object.entries(parsed.orgNotesById ?? snapshot.orgNotesById).map(([id, notes]) => [id,
+          (notes as (string | import("../types").OrganizationNote)[]).map((note) => typeof note === "string" ? { text: note, author: "", pinned: false } : note),
+        ])),
       };
     }
   }
@@ -154,12 +61,14 @@ export const backofficeConsumer = {
     listeners.forEach((l) => l());
   },
 
+  async logout() { await this.mutate((draft) => { draft.authenticated = false; }); },
+  async login() { await this.mutate((draft) => { draft.authenticated = true; }); },
   async addOrganizationNote(orgId: string, note: string) {
     const clean = note.trim();
     if (!clean) throw Error("Escribe el contenido de la nota.");
     await this.mutate((d) => {
       const current = d.orgNotesById[orgId] || [];
-      d.orgNotesById[orgId] = [...current, clean];
+      d.orgNotesById[orgId] = [...current, { text: clean, author: d.session.user.name, pinned: false }];
     });
   },
 
@@ -218,4 +127,32 @@ export function useBackofficeSelector<T>(
 ): T {
   const state = useBackoffice();
   return useMemo(() => selector(state), [state, selector]);
+}
+
+
+export function selectDashboardMetrics(state: BackofficeState): import("../types").Metric[] {
+  return [
+    { label: "Organizaciones activas", value: String(state.organizations.filter((org) => org.status === "Activa").length), note: "En el directorio disponible" },
+    { label: "En prueba", value: String(state.organizations.filter((org) => org.status === "En prueba").length), note: "En el directorio disponible" },
+    { label: "Cobros fallidos", value: String(state.invoices.filter((invoice) => invoice.status === "Fallida" || invoice.status === "Reintentando").length), note: "En el registro disponible", warning: true },
+    { label: "Cerca del límite del plan", value: String(state.organizations.filter((org) => org.warehouses / org.maxWh >= state.platformSettings.nearLimitRatio || org.people / org.maxPeople >= state.platformSettings.nearLimitRatio).length), note: `Usan el ${state.platformSettings.nearLimitRatio * 100} % o más de sus almacenes o personas` },
+  ];
+}
+
+export function selectBillingMetrics(state: BackofficeState): import("../types").Metric[] {
+  const failed = state.invoices.filter((invoice) => invoice.status === "Fallida" || invoice.status === "Reintentando");
+  return [
+    { label: "Cobros fallidos", value: String(failed.length), note: `${failed.filter((invoice) => invoice.next).length} con reintento programado`, warning: true },
+    { label: "Pendiente de cobro", value: failed.reduce((sum, invoice) => sum + invoice.amount, 0).toLocaleString("es-ES", { style: "currency", currency: "EUR" }), note: `En ${failed.length} facturas, IVA incluido` },
+    { label: "Recuperado en reintentos", value: state.invoices.filter((invoice) => invoice.status === "Pagada" && invoice.attempts > 1).reduce((sum, invoice) => sum + invoice.amount, 0).toLocaleString("es-ES", { style: "currency", currency: "EUR" }), note: `${state.invoices.filter((invoice) => invoice.status === "Pagada" && invoice.attempts > 1).length} cobros recuperados` },
+  ];
+}
+
+export function selectTeamMetrics(state: BackofficeState): import("../types").Metric[] {
+  return [
+    { label: "Personas en el equipo", value: String(state.staffMembers.length), note: `${state.staffMembers.filter((member) => member.mfaEnabled).length} con verificación en dos pasos activa` },
+    { label: "Con soporte avanzado", value: String(state.staffMembers.filter((member) => state.advancedSupportRoles.includes(member.role)).length), note: "Pueden autorizar sesiones con edición" },
+    { label: "Sesiones de soporte activas", value: String(state.staffMembers.filter((member) => member.supportSessionId).length), note: state.staffMembers.filter((member) => member.supportSessionId).map((member) => `${member.name}: ${member.activeSession}`).join(" · "), warning: true },
+    { label: "Llave física FIDO2 / WebAuthn", value: `${state.staffMembers.filter((member) => member.hardwareKey).length} de ${state.staffMembers.length}`, note: state.platformSettings.hardwareKeyPolicy },
+  ];
 }

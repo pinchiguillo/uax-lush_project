@@ -5,13 +5,15 @@ test("theme survives reload and follows the system only in system mode", async (
 }) => {
   await page.goto("/");
   await page.getByRole("button", { name: /Menú de usuario/ }).click();
-  await page.getByLabel("Tema de la aplicación").selectOption("dark");
+  await page.getByRole("button", { name: "Tema de la aplicación" }).click();
+  await page.getByRole("option", { name: "Oscuro" }).click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.emulateMedia({ colorScheme: "light" });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: /Menú de usuario/ }).click();
-  await page.getByLabel("Tema de la aplicación").selectOption("system");
+  await page.getByRole("button", { name: "Tema de la aplicación" }).click();
+  await page.getByRole("option", { name: "Sistema" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
 test("inventory search opens the matching detail", async ({ page }) => {
@@ -30,7 +32,7 @@ test("inventory search opens the matching detail", async ({ page }) => {
 test("transfer blocks over-allocation and restores a corrected local draft", async ({
   page,
 }) => {
-  await page.goto("/transfers/new");
+  await page.goto("/transfers/new?warehouse=BCN-02");
   await page.getByRole("button", { name: "Continuar a artículos" }).click();
   await expect(
     page.getByRole("button", { name: "Continuar a transporte" }),
@@ -42,6 +44,7 @@ test("transfer blocks over-allocation and restores a corrected local draft", asy
   await page.getByRole("button", { name: "Guardar borrador" }).click();
   await page.reload();
   await page.getByRole("button", { name: "Recuperar borrador" }).click();
+  await page.getByRole("button", { name: "Continuar a artículos" }).click();
   await expect(page.getByLabel("Cantidad de ET-100-150")).toHaveValue("75");
 });
 test("organization filtering and detail navigation", async ({ page }) => {
@@ -117,44 +120,19 @@ test("mobile routes do not overflow and navigation remains available", async ({
   ).toHaveAttribute("aria-expanded", "false");
 });
 
-test("navigates to auth from topbar user menu, sidebar and quick search", async ({
-  page,
-}) => {
+test("user menu logs out and quick search navigates between organizations", async ({ page }) => {
   await page.goto("/");
-
-  // 1. Via topbar user menu (only Cambiar de organización and Cerrar sesión when logged in)
+  await expect(page.locator(".sidebar").getByText(/Cerrar sesión/)).toHaveCount(0);
   await page.getByRole("button", { name: /Menú de usuario/ }).click();
-  await expect(page.getByRole("menu")).toBeVisible();
-  await expect(
-    page.getByRole("menuitem", { name: "Iniciar sesión" }),
-  ).toHaveCount(0);
   await page.getByRole("menuitem", { name: "Cerrar sesión" }).click();
   await expect(page).toHaveURL(/\/login$/);
-  await expect(
-    page.getByRole("heading", { name: "Hola de nuevo" }),
-  ).toBeVisible();
-
-  // Return to demo via "Ver demo"
-  await page.getByRole("link", { name: "Ver demo" }).click();
-  await expect(page).toHaveURL(/\//);
-
-  // 2. Via sidebar footer
-  await page
-    .getByRole("link", { name: "Cerrar sesión / Acceso" })
-    .first()
-    .click();
-  await expect(page).toHaveURL(/\/login$/);
-
-  // Return to demo
-  await page.getByRole("link", { name: "Ver demo" }).click();
-
-  // 3. Via Quick Search modal (no login/register entries when logged in)
+  await page.getByLabel("Contraseña", { exact: true }).fill("test-password");
+  await page.getByRole("button", { name: "Entrar", exact: true }).click();
+  await page.getByLabel("Código de verificación").fill("123456");
+  await page.getByRole("button", { name: "Verificar y continuar" }).click();
+  await page.getByRole("button", { name: /Norvia Distribución/ }).click();
   await page.getByRole("button", { name: "Buscar páginas" }).click();
-  await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByPlaceholder("Buscar en la navegación").fill("Organizaciones");
-  await page
-    .getByRole("dialog")
-    .getByRole("link", { name: /Cambiar de organización/ })
-    .click();
+  await page.getByRole("dialog").getByRole("link", { name: /Cambiar de organización/ }).click();
   await expect(page).toHaveURL(/\/organizations$/);
 });

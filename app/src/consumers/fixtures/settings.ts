@@ -136,3 +136,13 @@ export function validateLegalFiscalData(input: {
     return "La dirección fiscal debe incluir vía, municipio y código postal de 5 dígitos (#46).";
   return null;
 }
+
+export const roleLevels = [
+  "Sin acceso",
+  "Solo consulta",
+  "Operario",
+  "Responsable",
+  "Administración",
+];
+
+export const rolePolicy = { noAccess: "Sin acceso", administrator: "Administración", manager: "Responsable" };

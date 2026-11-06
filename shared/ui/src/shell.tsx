@@ -1,3 +1,4 @@
+import { Select } from "./select";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink, Link, useLocation, useNavigate } from "react-router-dom";
@@ -67,66 +68,30 @@ export const officeNavigation: NavigationItem[] = [
     section: "Cobros",
   },
   { label: "Auditoría", to: "/audit", icon: "audit", section: "Control" },
-  { label: "Equipo de Estiba", to: "/team", icon: "people" },
+  { label: "Equipo", to: "/team", icon: "people" },
   { label: "Ajustes de la plataforma", to: "/settings", icon: "settings" },
 ];
-const defaultOrganizations: ShellOrganization[] = [
-  {
-    id: "ORG-0412",
-    name: "Norvia Distribución",
-    role: "Administradora, 4 almacenes",
-    warehouses: ["MAD-01", "BCN-02", "VLC-03", "SVQ-04"],
-    demoAvailable: true,
-  },
-  {
-    id: "ORG-0389",
-    name: "Agroval Cooperativa",
-    role: "Responsable de almacén, 2 almacenes",
-    warehouses: ["LOG-01", "HSC-02"],
-    demoAvailable: false,
-  },
-  {
-    id: "ORG-0351",
-    name: "Transportes Ferrán",
-    role: "Solo consulta, 1 almacén",
-    warehouses: ["ZAZ-01"],
-    demoAvailable: false,
-  },
-];
-
 export function Shell({
   children,
   backoffice = false,
-  organizationName = "Norvia Distribución",
-  warehouseCodes = ["MAD-01", "BCN-02", "VLC-03", "SVQ-04"],
+  organizationName,
+  warehouseCodes,
   user,
-  organizations = defaultOrganizations,
+  organizations,
   onSelectOrganization,
   onLogout,
 }: {
   children: ReactNode;
   backoffice?: boolean;
-  organizationName?: string;
-  warehouseCodes?: string[];
-  user?: ShellUser;
-  organizations?: ShellOrganization[];
+  organizationName: string;
+  warehouseCodes: string[];
+  user: ShellUser;
+  organizations: ShellOrganization[];
   onSelectOrganization?: (org: ShellOrganization) => void;
-  onLogout?: () => void;
+  onLogout: () => void;
 }) {
   const brand = useBrand();
-  const activeUser: ShellUser = user ?? (backoffice
-    ? {
-        name: "Irene Campos",
-        email: "soporte@estiba.internal",
-        role: "Soporte Estiba",
-        shortRole: "Soporte",
-      }
-    : {
-        name: "Lucía Martín",
-        email: "lucia.martin@example.com",
-        role: "Responsable de almacén",
-        shortRole: "Almacén",
-      });
+  const activeUser = user;
   const [menu, setMenu] = useState(false),
     [search, setSearch] = useState(false),
     [orgModal, setOrgModal] = useState(false),
@@ -157,12 +122,7 @@ export function Shell({
           icon: "organization",
           keywords: "organizaciones empresas workspace cambiar",
         },
-        {
-          label: "Cerrar sesión",
-          to: "/login",
-          icon: "logout",
-          keywords: "cerrar sesion salir logout",
-        },
+
       ];
 
   const searchableItems = [
@@ -233,29 +193,14 @@ export function Shell({
               <Icon name="down" size={14} />
             </Link>
             <span className="muted">/</span>
-            <label>
-              <span className="sr-only">Almacén</span>
-              <select
-                value={
-                  new URLSearchParams(location.search).get("warehouse") || "all"
-                }
-                onChange={(e) => {
-                  const p = new URLSearchParams(location.search);
-                  p.set("warehouse", e.target.value);
-                  navigate({
-                    pathname: location.pathname,
-                    search: p.toString(),
-                  });
-                }}
-              >
-                <option value="all">Todos los almacenes</option>
-                {warehouseCodes.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <Select label="Almacén" value={new URLSearchParams(location.search).get("warehouse") || "all"}
+              options={[{ value: "all", label: "Todos los almacenes" }, ...warehouseCodes.map((code) => ({ value: code, label: code }))]}
+              onChange={(value) => {
+                const params = new URLSearchParams(location.search);
+                params.set("warehouse", value);
+                params.delete("location");
+                navigate({ pathname: location.pathname, search: params.toString() });
+              }} />
           </div>
         )}
         <div className="topbar-right">
@@ -292,10 +237,11 @@ export function Shell({
                   <span className="user-role-badge">{activeUser.role}</span>
                 </div>
                 <div className="user-dropdown-divider" />
-                <div className="user-dropdown-pref">
-                  <span className="muted text-xs">Apariencia</span>
+                <section className="user-dropdown-pref" aria-label="Preferencias">
+                  <h3 className="muted text-xs">Preferencias</h3>
+                  <span className="text-xs">Apariencia</span>
                   <ThemeSelect />
-                </div>
+                </section>
                 <div className="user-dropdown-divider" />
                 {!backoffice ? (
                   <>
@@ -313,18 +259,7 @@ export function Shell({
                       <span>Cambiar de organización</span>
                     </button>
                     <div className="user-dropdown-divider" />
-                    <Link
-                      to="/login"
-                      role="menuitem"
-                      className="user-dropdown-item danger"
-                      onClick={() => {
-                        setUserMenuOpen(false);
-                        onLogout?.();
-                      }}
-                    >
-                      <Icon name="logout" />
-                      <span>Cerrar sesión</span>
-                    </Link>
+
                   </>
                 ) : (
                   <Link
@@ -337,6 +272,10 @@ export function Shell({
                     <span>Ajustes de la plataforma</span>
                   </Link>
                 )}
+                <button type="button" role="menuitem" className="user-dropdown-item danger"
+                  onClick={() => { setUserMenuOpen(false); onLogout(); }}>
+                  <Icon name="logout" /><span>Cerrar sesión</span>
+                </button>
               </div>
             )}
           </div>
@@ -377,20 +316,7 @@ export function Shell({
             </div>
           ))}
         </nav>
-        {!backoffice && (
-          <div className="sidebar-footer">
-            <NavLink
-              to="/login"
-              className={({ isActive }) =>
-                `nav-item auth-nav-link ${isActive ? "active" : ""}`
-              }
-              onClick={() => setMenu(false)}
-            >
-              <Icon name="logout" />
-              <span>Cerrar sesión / Acceso</span>
-            </NavLink>
-          </div>
-        )}
+
       </aside>
       <main id="main" className="main-content" inert={menu || undefined}>
         {children}
@@ -398,6 +324,7 @@ export function Shell({
       {search && (
         <Modal title="Ir a una página" onClose={() => setSearch(false)}>
           <SearchInput
+            autoFocus
             value={query}
             onChange={setQuery}
             placeholder="Buscar en la navegación"
@@ -463,8 +390,8 @@ export function Shell({
                     <h3>{org.name}</h3>
                     <p className="muted text-sm mt-1">{org.role}</p>
                     <div className="flex flex-wrap gap-2 mt-3">
-                      {org.warehouses.map((c) => (
-                        <WarehouseBadge key={c} code={c} />
+                      {org.warehouses.map((c, index) => (
+                        <WarehouseBadge key={c} code={c} colorIndex={index + 1} />
                       ))}
                     </div>
                   </div>

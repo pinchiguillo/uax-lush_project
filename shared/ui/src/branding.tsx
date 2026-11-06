@@ -18,7 +18,7 @@ export interface BrandConfig {
   >;
   fontFamily?: string;
 }
-export const defaultBrand: BrandConfig = { name: "Estiba" };
+export const defaultBrand: BrandConfig = { name: "" };
 export const BrandContext = createContext<BrandConfig>(defaultBrand);
 export function useBrand() {
   return useContext(BrandContext);

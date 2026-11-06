@@ -19,26 +19,11 @@ import {
   stockStatus,
   warehouseConsumer,
   paginateRows,
+  resolveWarehouse,
 } from "../consumers/warehouse";
 
-const states: Record<
-  string,
-  { label: string; tone: "danger" | "warning" | "success" | "neutral" }
-> = {
-  out: { label: "Sin stock", tone: "danger" },
-  low: { label: "Bajo mínimo", tone: "warning" },
-  ok: { label: "En stock", tone: "success" },
-  blocked: { label: "Bloqueado", tone: "neutral" },
-};
-const labels = {
-  out: "Sin stock",
-  low: "Bajo mínimo",
-  ok: "En stock",
-  blocked: "Bloqueado",
-};
-
 export function Inventory() {
-  const { items, warehouses, loading, error: stateError } = useWarehouse();
+  const { states, items, warehouses, loading, error: stateError } = useWarehouse();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(""),
     [filter, setFilter] = useState("all"),
@@ -147,7 +132,7 @@ export function Inventory() {
                   setPage(1);
                 }}
               >
-                {key === "all" ? "Todos" : labels[key]}{" "}
+                {key === "all" ? "Todos" : states[key].label}{" "}
                 <span>{countsByStatus[key]}</span>
               </button>
             ))}
@@ -268,7 +253,7 @@ export function Inventory() {
                 {states[selected.st].label}
               </Badge>
               <p className="detail-label mt-3">
-                {selected.sku} · EAN {selected.ean || "8437021990014"}
+                {selected.sku} · EAN {selected.ean || "—"}
               </p>
               <section>
                 <h3>Stock en {selected.warehouse}</h3>
@@ -295,7 +280,7 @@ export function Inventory() {
                 </p>
               )}
               <section>
-                <h3>En otros almacenes de Norvia</h3>
+                <h3>En otros almacenes de la organización</h3>
                 {items
                   .filter(
                     (i) =>
@@ -307,7 +292,7 @@ export function Inventory() {
                       key={i.warehouse}
                       className="flex justify-between py-3 border-b border-line text-sm"
                     >
-                      <WarehouseBadge code={i.warehouse} />
+                      <WarehouseBadge code={i.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === i.warehouse)?.n} />
                       <span>{i.disp.toLocaleString("es-ES")} uds</span>
                     </div>
                   ))}
@@ -397,9 +382,7 @@ export function Inventory() {
                 <textarea
                   name="json"
                   required
-                  placeholder={
-                    '[{"sku":"NUEVO","name":"Artículo","cat":"Material","loc":"A-01","warehouse":"MAD-01","disp":10,"min":2}]'
-                  }
+                  placeholder="Pega la lista de artículos en formato JSON"
                 />
               </label>
             ) : action === "Ajustar stock" ? (
@@ -430,7 +413,7 @@ export function Inventory() {
                   Almacén
                   <select
                     name="warehouse"
-                    defaultValue={warehouse === "all" ? "MAD-01" : warehouse}
+                    defaultValue={resolveWarehouse(warehouses, warehouse)}
                   >
                     {warehouses.map((w) => (
                       <option key={w.code}>{w.code}</option>

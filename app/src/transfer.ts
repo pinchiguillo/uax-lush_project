@@ -1,1 +1,2 @@
-export { transferSeed, transferTotals } from "./consumers/warehouse";
+export { transferSeed } from "./consumers/fixtures";
+export { transferTotals } from "./consumers/warehouse";

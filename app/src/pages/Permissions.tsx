@@ -12,23 +12,23 @@ import {
 } from "@estiba/ui";
 import {
   useWarehouse,
+  useWarehouseSelector,
+  selectAllowedWarehouseRoles,
   warehouseConsumer,
   runConsumerAction,
   normalizeSearch,
-  legalRequirementsSpec,
-  roleDescriptions,
 } from "../consumers/warehouse";
-import { roleLevels, allowedWarehouseRoles } from "../permissions";
 import { StatusTabs } from "../components";
 
 export function Permissions() {
-  const { people, warehouses, settings, planSummary } = useWarehouse();
+  const { people, warehouses, settings, planSummary, legalRequirementsSpec, roleDescriptions, roleLevels, rolePolicy, pickingMethods } = useWarehouse();
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
   const [invite, setInvite] = useState(false);
   const [editingPerson, setEditingPerson] = useState<
     (typeof people)[number] | null
   >(null);
+  const allowedRoles = useWarehouseSelector((state) => selectAllowedWarehouseRoles(state, editingPerson?.role ?? ""));
   const [draftRoles, setDraftRoles] = useState<string[]>([]);
   const [warehouseModal, setWarehouseModal] = useState<{
     mode: "create" | "edit";
@@ -45,7 +45,7 @@ export function Permissions() {
   const openPersonModal = (person: (typeof people)[number]) => {
     setEditingPerson(person);
     setDraftRoles(
-      warehouses.map((_, idx) => person.wh[idx] || "Sin acceso"),
+      warehouses.map((_, idx) => person.wh[idx] || rolePolicy.noAccess),
     );
   };
 
@@ -112,7 +112,7 @@ export function Permissions() {
                     <th>Rol general</th>
                     {warehouses.map((w) => (
                       <th key={w.code}>
-                        <WarehouseBadge code={w.code} />
+                        <WarehouseBadge code={w.code} colorIndex={warehouses.find((warehouse) => warehouse.code === w.code)?.n} />
                       </th>
                     ))}
                     <th>Último acceso</th>
@@ -145,19 +145,19 @@ export function Permissions() {
                           <Badge>{p.role}</Badge>
                         </td>
                         {warehouses.map((w, i) => {
-                          const role = p.wh[i] || "Sin acceso";
+                          const role = p.wh[i] || rolePolicy.noAccess;
                           return (
                             <td key={w.code}>
-                              {p.role === "Administración" ? (
+                              {p.role === rolePolicy.administrator ? (
                                 <span className="muted text-xs">
-                                  Administración
+                                  {rolePolicy.administrator}
                                 </span>
                               ) : (
                                 <Badge
                                   tone={
-                                    role === "Sin acceso"
+                                    role === rolePolicy.noAccess
                                       ? "neutral"
-                                      : role === "Responsable"
+                                      : role === rolePolicy.manager
                                         ? "primary"
                                         : "success"
                                   }
@@ -170,7 +170,7 @@ export function Permissions() {
                         })}
                         <td>{p.last}</td>
                         <td onClick={(e) => e.stopPropagation()}>
-                          {p.role !== "Administración" && (
+                          {p.role !== rolePolicy.administrator && (
                             <Button
                               aria-label={`Editar permisos de ${p.name}`}
                               onClick={() => openPersonModal(p)}
@@ -219,6 +219,7 @@ export function Permissions() {
                     address: String(form.get("address")),
                     cutoff: String(form.get("cutoff")),
                     picking: String(form.get("picking")),
+                    fefo: pickingMethods.find((method) => method.value === form.get("picking"))?.fefo ?? settings.fefo,
                   }),
                 setMessage,
               );
@@ -244,9 +245,8 @@ export function Permissions() {
               </label>
               <label className="form-field">
                 Criterio de salida de lotes
-                <select name="picking" defaultValue={settings.picking}>
-                  <option value="FEFO">FEFO (primero en caducar)</option>
-                  <option value="FIFO">FIFO (primero en entrar)</option>
+                <select name="picking" defaultValue={pickingMethods.find((method) => method.fefo === settings.fefo)?.value}>
+                  {pickingMethods.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}
                 </select>
               </label>
             </div>
@@ -271,7 +271,7 @@ export function Permissions() {
                   code: "",
                   name: "",
                   city: "",
-                  locs: "2.000 ubicaciones",
+                  locs: "",
                 })
               }
             >
@@ -298,7 +298,7 @@ export function Permissions() {
                   return (
                     <tr key={w.code}>
                       <td>
-                        <WarehouseBadge code={w.code} />
+                        <WarehouseBadge code={w.code} colorIndex={warehouses.find((warehouse) => warehouse.code === w.code)?.n} />
                       </td>
                       <td>
                         <strong>{w.name}</strong>
@@ -402,9 +402,9 @@ export function Permissions() {
               Rol general en la organización:{" "}
               <strong>{editingPerson.role}</strong>
             </p>
-            {editingPerson.role === "Administración" ? (
+            {editingPerson.role === rolePolicy.administrator ? (
               <p className="alert mb-4">
-                Las personas con rol de Administración tienen acceso completo a
+                Las personas con rol de {rolePolicy.administrator} tienen acceso completo a
                 todos los almacenes de la organización.
               </p>
             ) : (
@@ -412,11 +412,11 @@ export function Permissions() {
                 {warehouses.map((w, idx) => (
                   <label className="form-field" key={w.code}>
                     <span>
-                      <WarehouseBadge code={w.code} /> {w.name} ({w.city})
+                      <WarehouseBadge code={w.code} colorIndex={warehouses.find((warehouse) => warehouse.code === w.code)?.n} /> {w.name} ({w.city})
                     </span>
                     <select
                       aria-label={`Permiso de ${editingPerson.name} en ${w.code}`}
-                      value={draftRoles[idx] || "Sin acceso"}
+                      value={draftRoles[idx] || rolePolicy.noAccess}
                       onChange={(e) =>
                         setDraftRoles(
                           draftRoles.map((r, j) =>
@@ -425,7 +425,7 @@ export function Permissions() {
                         )
                       }
                     >
-                      {allowedWarehouseRoles(editingPerson.role).map((r) => (
+                      {allowedRoles.map((r) => (
                         <option key={r} value={r}>
                           {r}
                         </option>
@@ -439,7 +439,7 @@ export function Permissions() {
               <Button type="button" onClick={() => setEditingPerson(null)}>
                 Cancelar
               </Button>
-              {editingPerson.role !== "Administración" && (
+              {editingPerson.role !== rolePolicy.administrator && (
                 <Button variant="primary" type="submit">
                   Guardar permisos
                 </Button>
@@ -489,7 +489,7 @@ export function Permissions() {
                 name="code"
                 required
                 disabled={warehouseModal.mode === "edit"}
-                placeholder="p. ej. BIO-05"
+                placeholder="Código del almacén"
                 defaultValue={warehouseModal.code}
               />
             </label>
@@ -498,7 +498,7 @@ export function Permissions() {
               <input
                 name="name"
                 required
-                placeholder="p. ej. Parque Logístico Zamudio"
+                placeholder="Nombre del centro"
                 defaultValue={warehouseModal.name}
               />
             </label>
@@ -507,7 +507,7 @@ export function Permissions() {
               <input
                 name="city"
                 required
-                placeholder="p. ej. Bilbao"
+                placeholder="Ciudad o provincia"
                 defaultValue={warehouseModal.city}
               />
             </label>
@@ -516,7 +516,7 @@ export function Permissions() {
               <input
                 name="locs"
                 required
-                placeholder="p. ej. 2.000 ubicaciones"
+                placeholder="Capacidad de ubicaciones"
                 defaultValue={warehouseModal.locs}
               />
             </label>

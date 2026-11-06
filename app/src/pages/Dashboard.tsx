@@ -25,6 +25,7 @@ export function Dashboard() {
     shipments,
     receipts,
     updatedAt,
+    operationalPolicy,
   } = useWarehouse();
   const navigate = useNavigate();
 
@@ -84,6 +85,7 @@ export function Dashboard() {
           m.operator,
           `${m.type}: ${m.qty} uds de ${m.itemName} en ${m.warehouse}`,
           `${m.date} ${m.time}`,
+          `/movements?warehouse=${encodeURIComponent(m.warehouse)}&movement=${encodeURIComponent(m.id)}`,
         ]),
     [movements, scope],
   );
@@ -94,7 +96,7 @@ export function Dashboard() {
     (l) =>
       (scope === "all" || l.warehouse === scope) &&
       l.daysLeft >= 0 &&
-      l.daysLeft <= 7,
+      l.daysLeft <= operationalPolicy.urgentExpiryDays,
   ).length;
   const query = scope === "all" ? "" : `?warehouse=${scope}`;
   if (out)
@@ -116,7 +118,7 @@ export function Dashboard() {
   if (expiring)
     dashboardAttention.push([
       "warning",
-      `${expiring} lotes caducan en los próximos 7 días`,
+      `${expiring} lotes caducan en los próximos ${operationalPolicy.urgentExpiryDays} días`,
       "Prioriza la salida de los lotes vigentes.",
       "Ver lotes",
       `/lots${query}`,
@@ -156,7 +158,7 @@ export function Dashboard() {
         <Kpi
           label="Ocupación media"
           value={`${Math.round(rows.reduce((n, w) => n + w.occ, 0) / (rows.length || 1))} %`}
-          note={`${rows.filter((w) => w.occ > 85).length} almacenes por encima del 85 %`}
+          note={`${rows.filter((w) => w.occ > operationalPolicy.occupancyWarningPct).length} almacenes por encima del ${operationalPolicy.occupancyWarningPct} %`}
           warning
         />
         <Kpi
@@ -181,7 +183,7 @@ export function Dashboard() {
             <p className="p-5 muted">No hay alertas pendientes.</p>
           )}
           {dashboardAttention.map(([tone, title, description, cta, to]) => (
-            <div className="attention-row" key={title}>
+            <Link className="attention-row" key={title} to={to}>
               <Icon
                 name={tone === "danger" ? "danger" : "warning"}
                 className={tone}
@@ -189,17 +191,17 @@ export function Dashboard() {
               <div>
                 <h3>{title}</h3>
                 <p>{description}</p>
-                <Link className="text-link" to={to}>
+                <span className="text-link">
                   {cta}
                   <Icon name="next" size={14} />
-                </Link>
+                </span>
               </div>
-            </div>
+            </Link>
           ))}
         </Panel>
         <Panel title="Actividad reciente">
-          {dashboardActivity.map(([name, action, time]) => (
-            <div className="activity-row" key={`${name}-${time}-${action}`}>
+          {dashboardActivity.map(([name, action, time, to]) => (
+            <Link className="activity-row" key={to} to={to}>
               <Avatar name={name} />
               <div>
                 <p>
@@ -207,7 +209,7 @@ export function Dashboard() {
                 </p>
                 <small>{time}</small>
               </div>
-            </div>
+            </Link>
           ))}
           <Link className="panel-footer" to="/movements">
             Ver todos los movimientos
@@ -261,7 +263,7 @@ export function Dashboard() {
                   onClick={() => navigate(`/inventory?warehouse=${w.code}`)}
                 >
                   <td>
-                    <WarehouseBadge code={w.code} /> <strong>{w.name}</strong>
+                    <WarehouseBadge code={w.code} colorIndex={warehouses.find((warehouse) => warehouse.code === w.code)?.n} /> <strong>{w.name}</strong>
                     <small>
                       {w.city}, {w.locs}
                     </small>
@@ -269,7 +271,7 @@ export function Dashboard() {
                   <td>
                     <span
                       className={
-                        w.occ >= 95 ? "danger" : w.occ >= 85 ? "warning" : ""
+                        w.occ >= operationalPolicy.occupancyCriticalPct ? "danger" : w.occ >= operationalPolicy.occupancyWarningPct ? "warning" : ""
                       }
                     >
                       {w.occ} %
@@ -279,9 +281,9 @@ export function Dashboard() {
                         style={{
                           width: `${w.occ}%`,
                           background:
-                            w.occ >= 95
+                            w.occ >= operationalPolicy.occupancyCriticalPct
                               ? "var(--danger)"
-                              : w.occ >= 85
+                              : w.occ >= operationalPolicy.occupancyWarningPct
                                 ? "var(--warning-solid)"
                                 : undefined,
                         }}

@@ -11,7 +11,7 @@ import { ActionModal, StatusTabs } from "../components";
 
 export function Settings() {
   const brand = useBrand();
-  const { platformPlans, platformSettings } = useBackoffice();
+  const { platformPlans, platformSettings, services } = useBackoffice();
   const [tab, setTab] = useState<
     "plans" | "billing" | "security" | "notifications"
   >("plans");
@@ -92,7 +92,7 @@ export function Settings() {
             <div className="table-footer">
               <span>
                 El aviso «Cerca del límite» se activa en el panel cuando una
-                organización alcanza el 90 % de sus almacenes o personas
+                organización alcanza el {platformSettings.nearLimitRatio * 100} % de sus almacenes o personas
               </span>
             </div>
           </Panel>
@@ -123,17 +123,15 @@ export function Settings() {
               <div className="grid grid-cols-2 gap-4">
                 <label className="form-field">
                   Paso a estado «Suspendida»
-                  <input defaultValue="Tras el 4.º intento fallido (día 21)" />
+                  <input defaultValue={platformSettings.suspensionRule} />
                 </label>
                 <label className="form-field">
                   Paso automático a «Baja»
-                  <input defaultValue="30 días después de la suspensión" />
+                  <input defaultValue={platformSettings.cancellationRule} />
                 </label>
               </div>
               <p className="alert">
-                Durante la suspensión la organización conserva acceso de solo
-                consulta a su inventario y facturas para facilitar la
-                regularización.
+                {platformSettings.suspendedAccess}
               </p>
             </div>
           </Panel>
@@ -152,7 +150,7 @@ export function Settings() {
               </label>
               <label className="form-field">
                 Pasarela de cobros (tarjetas y SEPA)
-                <input disabled value="Pendiente de conexión en backend" />
+                <input disabled value={platformSettings.paymentGatewayStatus} />
               </label>
             </div>
           </Panel>
@@ -173,9 +171,7 @@ export function Settings() {
                     })
                   }
                 >
-                  <option value="15">15 minutos</option>
-                  <option value="30">30 minutos (recomendado)</option>
-                  <option value="60">1 hora (máximo permitido)</option>
+                  {platformSettings.supportDurations.map((minutes) => <option key={minutes} value={minutes}>{minutes} minutos</option>)}
                 </select>
               </label>
               <label className="check-field">
@@ -189,8 +185,7 @@ export function Settings() {
                   }
                 />
                 <span>
-                  Exigir motivo y referencia de ticket (p. ej.{" "}
-                  <code className="font-mono">SOP-2291</code>) antes de abrir
+                  Exigir motivo y referencia de ticket antes de abrir
                   una sesión o restablecer 2FA.
                 </span>
               </label>
@@ -225,7 +220,7 @@ export function Settings() {
               <div className="pt-3 border-t border-line">
                 <p className="detail-label">Caducidad de enlaces de contraseña</p>
                 <p className="font-semibold mt-1">
-                  30 minutos (un solo uso, revoca sesiones activas al guardar)
+                  {platformSettings.passwordLinkPolicy}
                 </p>
               </div>
             </div>
@@ -236,35 +231,16 @@ export function Settings() {
       {tab === "notifications" && (
         <Panel title="Proveedores de identidad, correo y estado del sistema">
           <div className="p-5 space-y-4">
-            {[
-              [
-                "API Django + Postgres 17",
-                "Servicio principal de negocio y persistencia (/health y /version activos).",
-                "Operativo",
-                "success",
-              ],
-              [
-                "Correo transaccional (verificación y recuperación)",
-                "Envío de enlaces de alta, invitaciones y avisos de cobro fallido.",
-                "Simulado en demo",
-                "neutral",
-              ],
-              [
-                "Acceso federado OAuth (Google / Microsoft)",
-                "Inicio de sesión único para organizaciones cliente.",
-                "Pendiente de credenciales",
-                "warning",
-              ],
-            ].map(([name, desc, status, tone]) => (
+            {services.map(({name, description, status, tone}) => (
               <div
                 key={name}
                 className="flex flex-wrap justify-between items-center gap-4 pb-4 border-b border-line"
               >
                 <div>
                   <h3>{name}</h3>
-                  <p className="muted text-sm mt-1">{desc}</p>
+                  <p className="muted text-sm mt-1">{description}</p>
                 </div>
-                <Badge tone={tone as "success" | "neutral" | "warning"}>
+                <Badge tone={tone}>
                   {status}
                 </Badge>
               </div>

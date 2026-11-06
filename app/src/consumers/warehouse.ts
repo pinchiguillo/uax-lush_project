@@ -24,24 +24,6 @@ export const normalizeSearch = (value: string) =>
     .toLowerCase();
 
 export {
-  abcBreakdown,
-  abcClassBySku,
-  carriersList,
-  defaultFloorConfig,
-  defaultReportMetrics,
-  floorConfigByWarehouse,
-  legalRequirementsSpec,
-  reportRecommendations,
-  reportRotationByPeriod,
-  roleDescriptions,
-  shrinkageReasons,
-  transferSeed,
-  validateLegalFiscalData,
-  vehicleTypesList,
-  warehouseBenchmarks,
-} from "./fixtures";
-
-export {
   advanceTransfer,
   assignLot,
   blockOrWithdrawLot,
@@ -112,6 +94,7 @@ const initial = () => ({
   })),
   people: seed.initialPeople.map((p) => ({ ...p, wh: [...p.wh] })),
   settings: {
+    fefo: true,
     name: "Norvia Distribución",
     legalName: "Norvia Distribución, S.L.",
     taxId: "B86412530",
@@ -119,6 +102,28 @@ const initial = () => ({
     cutoff: "13:00",
     picking: "FEFO",
   },
+  states: structuredClone(seed.states),
+  movementTone: { ...seed.movementTone },
+  receiptTone: { ...seed.receiptTone },
+  shipmentTone: { ...seed.shipmentTone },
+  countTone: { ...seed.countTone },
+  statusMeta: structuredClone(seed.statusMeta),
+  operationalPolicy: { ...seed.operationalPolicy },
+  reportPeriods: structuredClone(seed.reportPeriods),
+  reportPolicy: { ...seed.reportPolicy },
+  abcBreakdown: structuredClone(seed.abcBreakdown),
+  shrinkageReasons: structuredClone(seed.shrinkageReasons),
+  defaultReportMetrics: { ...seed.defaultReportMetrics },
+  reportRotationByPeriod: { ...seed.reportRotationByPeriod } as Record<number, string>,
+  warehouseBenchmarks: structuredClone(seed.warehouseBenchmarks),
+  reportRecommendations: structuredClone(seed.reportRecommendations),
+  legalRequirementsSpec: { reference: seed.legalRequirementsSpec.reference, fields: structuredClone(seed.legalRequirementsSpec.fields) },
+  roleDescriptions: structuredClone(seed.roleDescriptions),
+  roleLevels: [...seed.roleLevels],
+  rolePolicy: { ...seed.rolePolicy },
+  movementTypes: [...seed.movementTypes],
+  pickingMethods: structuredClone(seed.pickingMethods),
+  vehicleCatalog: structuredClone(seed.vehicleCatalog),
   planSummary: { ...seed.initialPlanSummary },
   scheduledExports: seed.initialScheduledExports.map((e) => ({ ...e })),
   floorConfigByWarehouse: structuredClone(seed.floorConfigByWarehouse),
@@ -196,6 +201,7 @@ try {
       snapshot = {
         ...snapshot,
         ...parsed,
+        floorConfigByWarehouse: Object.fromEntries(Object.entries({ ...snapshot.floorConfigByWarehouse, ...parsed.floorConfigByWarehouse }).map(([code, config]) => [code, { ...seed.defaultFloorConfig, ...(config as import("../types").FloorConfig) }])),
         items: Array.isArray(parsed.items) ? parsed.items : snapshot.items,
         warehouses: Array.isArray(parsed.warehouses)
           ? parsed.warehouses
@@ -215,7 +221,7 @@ try {
           : snapshot.cycleCounts,
         people: Array.isArray(parsed.people) ? parsed.people : snapshot.people,
         settings: parsed.settings
-          ? { ...snapshot.settings, ...parsed.settings }
+          ? { ...snapshot.settings, ...parsed.settings, fefo: parsed.settings.fefo ?? (parsed.settings.picking === "FEFO") }
           : snapshot.settings,
         planSummary: parsed.planSummary
           ? { ...snapshot.planSummary, ...parsed.planSummary }
@@ -417,6 +423,7 @@ export const warehouseConsumer = {
     destination: string;
     note?: string;
   }) {
+    if (input.type === "Traspaso") throw Error("Crea el traspaso desde el formulario de origen y destino.");
     await this.mutate((d) => {
       const item = d.items.find(
         (i) => i.sku === input.sku && i.warehouse === input.warehouse,
@@ -768,6 +775,18 @@ export const warehouseConsumer = {
     });
   },
 
+  saveTransferDraft(lines: import("../types").TransferLine[]) {
+    localStorage.setItem("estiba-transfer-draft", JSON.stringify(lines.map(({ sku, qty }) => ({ sku, qty }))));
+  },
+  restoreTransferDraft() {
+    const saved = JSON.parse(localStorage.getItem("estiba-transfer-draft") || "null");
+    if (!Array.isArray(saved)) throw Error("No hay un borrador válido guardado.");
+    return saved.map((line: { sku: string; qty: number }) => {
+      const base = snapshot.transferSeed.find((item) => item.sku === line.sku);
+      if (!base || !Number.isInteger(line.qty) || line.qty < 0) throw Error("Borrador no válido.");
+      return { ...base, qty: line.qty };
+    });
+  },
   async updatePersonRoles(personName: string, warehouseRoles: string[]) {
     await this.mutate((d) => {
       d.people = d.people.map((x) =>
@@ -797,6 +816,7 @@ export const warehouseConsumer = {
       if (validationError) throw Error(validationError);
       d.settings = {
         ...nextSettings,
+        picking: nextSettings.fefo ? "FEFO" : "FIFO",
         taxId: nextSettings.taxId.trim().toUpperCase(),
       };
     });
@@ -928,4 +948,75 @@ export function paginateRows<T>(rows: T[], page: number, pageSize = 50) {
     totalPages,
     isEmpty: total === 0,
   };
+}
+
+
+/** Resolve a real active warehouse; never invent a warehouse for an empty catalog. */
+export function resolveWarehouse(warehouses: WarehouseState["warehouses"], requested?: string | null): string {
+  const active = warehouses.filter((w) => w.active !== false);
+  return active.find((w) => w.code === requested)?.code ?? active[0]?.code ?? "";
+}
+
+export function selectFloorPlan(state: WarehouseState, warehouse: string) {
+  const config = state.floorConfigByWarehouse[warehouse];
+  if (!config) return null;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return {
+    ...config,
+    aisles: Array.from({ length: config.aislesCount }, (_, a) => ({
+      code: pad(a + 1),
+      locations: Array.from({ length: config.racksPerAisle }, (_, b) => `${pad(a + 1)}-${pad(b + 1)}-${config.storageLevel}`),
+    })),
+    picking: Array.from({ length: config.pickingRows }, (_, a) => ({
+      code: `${config.pickingPrefix}-${pad(a + 1)}`,
+      locations: Array.from({ length: config.pickingCols }, (_, b) => `${config.pickingPrefix}-${pad(a + 1)}-${pad(b + 1)}`),
+    })),
+  };
+}
+
+export function selectRackElevation(state: WarehouseState, warehouse: string, location: string | null) {
+  const config = state.floorConfigByWarehouse[warehouse];
+  const aisle = location?.split("-")[0];
+  if (!config || !aisle || !/^\d+$/.test(aisle)) return [];
+  const selectedModule = Number(location?.split("-")[1]);
+  const modules = [...new Set([...config.elevationModules, ...(Number.isInteger(selectedModule) && selectedModule > 0 && selectedModule <= config.racksPerAisle ? [selectedModule] : [])])].sort((a, b) => a - b);
+  return config.elevationLevels.map((level) => ({ level, modules: modules.map((module) => ({
+    module, code: `${aisle}-${String(module).padStart(2, "0")}-${level}`,
+  })) }));
+}
+
+export function selectTransferLines(state: WarehouseState, lines: import("../types").TransferLine[], origin: string, destination: string) {
+  return lines.map((line) => {
+    const source = state.items.find((item) => item.warehouse === origin && item.sku === line.sku);
+    const target = state.items.find((item) => item.warehouse === destination && item.sku === line.sku);
+    return { ...line, name: source?.name ?? line.name, avail: source?.disp ?? 0, min: source?.min ?? 0,
+      dest: target?.loc ?? "", destStock: target?.disp ?? 0, destMin: target?.min ?? 0 };
+  });
+}
+
+export function selectAllowedWarehouseRoles(state: WarehouseState, role: string) {
+  return state.roleLevels.slice(0, state.roleLevels.indexOf(role) + 1);
+}
+
+export function selectShipmentContext(state: WarehouseState, scope: string, warehouse?: string) {
+  const counts = new Map<string, number>();
+  for (const shipment of state.shipments) {
+    if ((scope === "all" || shipment.warehouse === scope) && shipment.status === "Con retraso") {
+      counts.set(shipment.warehouse, (counts.get(shipment.warehouse) ?? 0) + 1);
+    }
+  }
+  return {
+    lateSummary: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([code, count]) => `${code}: ${count}`).join(" · "),
+    needsReplenishment: !!warehouse && state.items.some((item) => item.warehouse === warehouse && item.disp < item.min),
+  };
+}
+
+export function selectMapFocus(state: WarehouseState, warehouse: string, location: string | null) {
+  if (!location) return null;
+  const plan = selectFloorPlan(state, warehouse);
+  if (!plan) return null;
+  const picking = plan.picking.flatMap((row) => row.locations);
+  if (picking.includes(location)) return location;
+  const rack = location.slice(0, location.lastIndexOf("-"));
+  return plan.aisles.flatMap((aisle) => aisle.locations).find((code) => code.slice(0, code.lastIndexOf("-")) === rack) ?? null;
 }
