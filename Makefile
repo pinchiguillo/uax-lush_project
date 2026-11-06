@@ -162,7 +162,7 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 # Imágenes de producción de los tres proyectos, etiquetadas lush-<servicio>:RELEASE.
 build: ## Construye las imágenes de producción (etapa prod) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		docker build --platform $(PLATFORM) --target prod -t lush-$$n:$(RELEASE) $$d || exit 1; \
+		docker build --platform $(PLATFORM) --target prod --build-arg VITE_APP_URL=$(VITE_APP_URL) -t lush-$$n:$(RELEASE) $$d || exit 1; \
 	done
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
