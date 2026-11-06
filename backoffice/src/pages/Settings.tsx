@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   useBrand,
   Badge,
@@ -9,12 +10,29 @@ import {
 import { useBackoffice, backofficeConsumer } from "../consumers/backoffice";
 import { ActionModal, StatusTabs } from "../components";
 
+type PlatformSettingsTab = "plans" | "billing" | "security" | "notifications";
+
 export function Settings() {
   const brand = useBrand();
   const { platformPlans, platformSettings, services } = useBackoffice();
-  const [tab, setTab] = useState<
-    "plans" | "billing" | "security" | "notifications"
-  >("plans");
+  const [params, setParams] = useSearchParams();
+  const requestedTab = params.get("tab") as PlatformSettingsTab | null;
+  const [localTab, setLocalTab] = useState<PlatformSettingsTab>("plans");
+  const tab: PlatformSettingsTab =
+    requestedTab === "plans" ||
+    requestedTab === "billing" ||
+    requestedTab === "security" ||
+    requestedTab === "notifications"
+      ? requestedTab
+      : localTab;
+  const setTab = (next: PlatformSettingsTab) => {
+    setLocalTab(next);
+    if (params.has("tab")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("tab");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [notice, setNotice] = useState("");
 
   return (

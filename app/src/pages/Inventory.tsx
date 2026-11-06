@@ -25,14 +25,40 @@ import {
 export function Inventory() {
   const { states, items, warehouses, loading, error: stateError } = useWarehouse();
   const [params, setParams] = useSearchParams();
+  const requestedFilter = params.get("filter");
+  const requestedAction = params.get("action");
   const [q, setQ] = useState(""),
-    [filter, setFilter] = useState("all"),
+    [localFilter, setLocalFilter] = useState("all"),
     [category, setCategory] = useState("all"),
     [page, setPage] = useState(1);
+  const filter =
+    requestedFilter === "low" ||
+    requestedFilter === "out" ||
+    requestedFilter === "blocked" ||
+    requestedFilter === "all"
+      ? requestedFilter
+      : localFilter;
+  const setFilter = (next: string) => {
+    setLocalFilter(next);
+    if (params.has("filter")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("filter");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const debouncedQ = useDebouncedValue(q, 150);
-  const [action, setAction] = useState(""),
+  const [localAction, setLocalAction] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const action = localAction || (requestedAction === "create" ? "create" : "");
+  const setAction = (next: string) => {
+    setLocalAction(next);
+    if (!next && params.has("action")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("action");
+      setParams(nextParams, { replace: true });
+    }
+  };
 
   const warehouse = params.get("warehouse") || "all";
 

@@ -36,7 +36,20 @@ export function Movements() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const [typeFilter, setTypeFilter] = useState<"all" | MovementType>("all");
+  const requestedTab = params.get("tab") as "all" | MovementType | null;
+  const requestedAction = params.get("action");
+  const [localTypeFilter, setLocalTypeFilter] = useState<"all" | MovementType>(
+    "all",
+  );
+  const typeFilter: "all" | MovementType = requestedTab || localTypeFilter;
+  const setTypeFilter = (next: "all" | MovementType) => {
+    setLocalTypeFilter(next);
+    if (params.has("tab")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("tab");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [page, setPage] = useState(1);
   const selectedId = params.get("movement");
   const setSelectedId = (id: string | null) => {
@@ -45,7 +58,16 @@ export function Movements() {
     setParams(next);
   };
   const [notice, setNotice] = useState("");
-  const [adjustModal, setAdjustModal] = useState(false);
+  const [localAdjustModal, setLocalAdjustModal] = useState(false);
+  const adjustModal = localAdjustModal || requestedAction === "adjust";
+  const setAdjustModal = (next: boolean) => {
+    setLocalAdjustModal(next);
+    if (!next && params.has("action")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("action");
+      setParams(nextParams, { replace: true });
+    }
+  };
 
   const scopedMovements = useMemo(
     () => movements.filter((m) => scope === "all" || m.warehouse === scope),

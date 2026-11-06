@@ -37,7 +37,17 @@ export function Shipments() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const [tab, setTab] = useState<"all" | ShipmentStatus>("all");
+  const requestedTab = params.get("tab") as "all" | ShipmentStatus | null;
+  const [localTab, setLocalTab] = useState<"all" | ShipmentStatus>("all");
+  const tab: "all" | ShipmentStatus = requestedTab || localTab;
+  const setTab = (next: "all" | ShipmentStatus) => {
+    setLocalTab(next);
+    if (params.has("tab")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("tab");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [page, setPage] = useState(1);
   const selectedCode = params.get("shipment");
   const setSelectedCode = (code: string) => {

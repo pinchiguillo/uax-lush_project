@@ -33,16 +33,31 @@ export function Reports() {
     reportRecommendations,
     reportPeriods, reportPolicy, operationalPolicy,
   } = useWarehouse();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
     ? requestedScope!
     : "all";
 
   const [period, setPeriod] = useState(reportPolicy.defaultPeriodDays);
-  const [tab, setTab] = useState<"operations" | "abc" | "shrinkage">(
+  const requestedTab = params.get("tab");
+  const [localTab, setLocalTab] = useState<"operations" | "abc" | "shrinkage">(
     "operations",
   );
+  const tab: "operations" | "abc" | "shrinkage" =
+    requestedTab === "abc" ||
+    requestedTab === "shrinkage" ||
+    requestedTab === "operations"
+      ? requestedTab
+      : localTab;
+  const setTab = (next: "operations" | "abc" | "shrinkage") => {
+    setLocalTab(next);
+    if (params.has("tab")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("tab");
+      setParams(nextParams, { replace: true });
+    }
+  };
 
   const [now] = useState(() => new Date());
 

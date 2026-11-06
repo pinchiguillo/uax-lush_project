@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Avatar,
   Badge,
@@ -22,9 +23,21 @@ import { StatusTabs } from "../components";
 
 export function Permissions() {
   const { people, warehouses, settings, planSummary, legalRequirementsSpec, roleDescriptions, roleLevels, rolePolicy, pickingMethods } = useWarehouse();
+  const [params, setParams] = useSearchParams();
+  const requestedTab = params.get("tab");
+  const requestedAction = params.get("action");
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const [invite, setInvite] = useState(false);
+  const [localInvite, setLocalInvite] = useState(false);
+  const invite = localInvite || requestedAction === "invite";
+  const setInvite = (next: boolean) => {
+    setLocalInvite(next);
+    if (!next && params.has("action")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("action");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [editingPerson, setEditingPerson] = useState<
     (typeof people)[number] | null
   >(null);
@@ -38,9 +51,24 @@ export function Permissions() {
     locs?: string;
   } | null>(null);
   const [message, setMessage] = useState("");
-  const [tab, setTab] = useState<
+  const [localTab, setLocalTab] = useState<
     "people" | "general" | "warehouses" | "billing"
   >("people");
+  const tab: "people" | "general" | "warehouses" | "billing" =
+    requestedTab === "general" ||
+    requestedTab === "warehouses" ||
+    requestedTab === "billing" ||
+    requestedTab === "people"
+      ? requestedTab
+      : localTab;
+  const setTab = (next: "people" | "general" | "warehouses" | "billing") => {
+    setLocalTab(next);
+    if (params.has("tab")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("tab");
+      setParams(nextParams, { replace: true });
+    }
+  };
 
   const openPersonModal = (person: (typeof people)[number]) => {
     setEditingPerson(person);

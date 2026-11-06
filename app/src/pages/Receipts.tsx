@@ -34,7 +34,18 @@ export function Receipts() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const [tab, setTab] = useState<"all" | ReceiptStatus>("all");
+  const requestedTab = params.get("tab") as "all" | ReceiptStatus | null;
+  const requestedAction = params.get("action");
+  const [localTab, setLocalTab] = useState<"all" | ReceiptStatus>("all");
+  const tab: "all" | ReceiptStatus = requestedTab || localTab;
+  const setTab = (next: "all" | ReceiptStatus) => {
+    setLocalTab(next);
+    if (params.has("tab")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("tab");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [page, setPage] = useState(1);
   const selectedCode = params.get("receipt");
   const setSelectedCode = (code: string) => {
@@ -43,7 +54,16 @@ export function Receipts() {
     setParams(next);
   };
   const [notice, setNotice] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [localCreating, setLocalCreating] = useState(false);
+  const creating = localCreating || requestedAction === "create";
+  const setCreating = (next: boolean) => {
+    setLocalCreating(next);
+    if (!next && params.has("action")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("action");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [busy, setBusy] = useState(false);
 
   const scopedReceipts = useMemo(

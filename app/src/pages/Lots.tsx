@@ -24,7 +24,7 @@ import { ActionModal, StatusTabs } from "../components";
 
 export function Lots() {
   const { statusMeta, lots, warehouses, operationalPolicy, settings } = useWarehouse();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
     ? requestedScope!
@@ -32,9 +32,25 @@ export function Lots() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const [tab, setTab] = useState<"all" | "expiring" | "cold" | "blocked">(
-    "all",
-  );
+  const requestedTab = params.get("tab");
+  const [localTab, setLocalTab] = useState<
+    "all" | "expiring" | "cold" | "blocked"
+  >("all");
+  const tab: "all" | "expiring" | "cold" | "blocked" =
+    requestedTab === "expiring" ||
+    requestedTab === "cold" ||
+    requestedTab === "blocked" ||
+    requestedTab === "all"
+      ? requestedTab
+      : localTab;
+  const setTab = (next: "all" | "expiring" | "cold" | "blocked") => {
+    setLocalTab(next);
+    if (params.has("tab")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("tab");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [page, setPage] = useState(1);
   const [selectedLot, setSelectedLot] = useState<string | null>(null);
   const [notice, setNotice] = useState("");

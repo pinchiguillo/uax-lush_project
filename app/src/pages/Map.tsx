@@ -40,7 +40,22 @@ export function WarehouseMap() {
   }, [params, setParams]);
   const mapRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
-  const [mode, setMode] = useState("occupancy");
+  const requestedMode = params.get("mode");
+  const [localMode, setLocalMode] = useState("occupancy");
+  const mode =
+    requestedMode === "occupancy" ||
+    requestedMode === "abc" ||
+    requestedMode === "alerts"
+      ? requestedMode
+      : localMode;
+  const setMode = (next: string) => {
+    setLocalMode(next);
+    if (params.has("mode")) {
+      const nextParams = new URLSearchParams(params);
+      nextParams.delete("mode");
+      setParams(nextParams, { replace: true });
+    }
+  };
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
   const [zoom, setZoom] = useState(selected ? 1.2 : 1);

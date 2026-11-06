@@ -42,6 +42,8 @@ import {
   Minus,
   ZoomIn,
   ZoomOut,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 export const defaultIcons = {
@@ -87,6 +89,8 @@ export const defaultIcons = {
   minus: Minus,
   zoomIn: ZoomIn,
   zoomOut: ZoomOut,
+  sidebarClose: PanelLeftClose,
+  sidebarOpen: PanelLeftOpen,
 };
 export type IconName = keyof typeof defaultIcons;
 export type IconRegistry = Record<IconName, LucideIcon>;
