@@ -1,0 +1,30 @@
+.page-organizations {
+  .bo-use {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .bo-use--warn {
+    color: var(--warning);
+    font-weight: 600;
+  }
+  .es-table tbody tr {
+    position: relative;
+    cursor: pointer;
+  }
+  .es-table tbody tr:has(a:focus-visible) {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
+  }
+  .es-table__actions a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+  .es-table__actions a:focus-visible {
+    outline: 0;
+  }
+}
