@@ -34,11 +34,13 @@ COMPOSE := docker compose -f $(COMPOSE_FILE)
 COMPOSE_NOSECRET = POSTGRES_PASSWORD=$${POSTGRES_PASSWORD:-unused} $(COMPOSE)
 export API_PORT := $(BACKOFFICE_API_PORT)
 
-# Publicación. RELEASE es el tag de las imágenes; ECR no admite reescribir tags,
-# así que hay que subirlo en cada release. PUBLISH_REGISTRY vacío = no se sube nada.
+# Publicación. RELEASE es el tag de las imágenes y sale del fichero VERSION, que va
+# al repo: con := y después de incluir .env, ningún .env local lo tapa, y
+# `make publish RELEASE=x.y.z` sigue mandando. ECR no admite reescribir tags, así que
+# hay que subir VERSION en cada release. PUBLISH_REGISTRY vacío = no se sube nada.
 # PLATFORM es amd64 porque es lo que construye este equipo; para Graviton (arm64)
 # hace falta binfmt, y entonces hay que cambiar también cpu_architecture en Terraform.
-RELEASE ?= 0.1.0
+RELEASE := $(strip $(shell cat VERSION))
 PUBLISH_REGISTRY ?=
 PLATFORM ?= linux/amd64
 
@@ -135,8 +137,9 @@ update: ## Para el stack, actualiza repos o dependencias y lo vuelve a levantar 
 	if [ -n "$$was_up" ]; then $(MAKE) --no-print-directory up; \
 	else echo "El stack estaba parado y sigue parado (make up para levantarlo)."; fi
 
-# Cada proyecto construye su etapa `test` y la ejecuta en un contenedor: el host
-# no necesita Node ni Python. Los smoke tests llaman al stack local (SMOKE_URL).
+# Cada proyecto construye su etapa `test` y la ejecuta en un contenedor: los tests no
+# necesitan Node ni Python en el host, aunque el make up previo arranca Vite en él.
+# Los smoke tests llaman al stack local (SMOKE_URL).
 # Si no había nada levantado, se levanta antes y se apaga al terminar; si ya
 # había algo, se deja como estaba.
 tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acabar

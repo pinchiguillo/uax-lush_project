@@ -104,6 +104,8 @@ resource "aws_ecs_task_definition" "backend" {
       { name = "POSTGRES_PORT", value = tostring(aws_db_instance.postgres.port) },
       { name = "POSTGRES_DB", value = var.db_name },
       { name = "POSTGRES_USER", value = var.db_username },
+      # /version devuelve la release desplegada (VERSION, vía make deploy).
+      { name = "APP_VERSION", value = var.image_tag },
     ]
 
     secrets = [

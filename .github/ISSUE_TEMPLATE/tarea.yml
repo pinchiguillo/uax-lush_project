@@ -1,0 +1,28 @@
+name: Tarea
+description: Trabajo concreto con objetivo y criterios de aceptación verificables
+title: "[Tarea] "
+body:
+  - type: textarea
+    id: objetivo
+    attributes:
+      label: Objetivo
+      description: Qué se quiere conseguir y por qué.
+      placeholder: Obligar a que cada issue tenga criterios de aceptación.
+    validations:
+      required: true
+  - type: textarea
+    id: criterios
+    attributes:
+      label: Criterios de aceptación
+      description: Condiciones verificables para dar la tarea por terminada, una por línea.
+      placeholder: |
+        - [ ] Condición verificable
+    validations:
+      required: true
+  - type: textarea
+    id: notas
+    attributes:
+      label: Notas
+      description: Contexto, enlaces o dependencias con otros issues (opcional).
+    validations:
+      required: false
