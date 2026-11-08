@@ -1,7 +1,7 @@
-"""Checks that the database itself refuses the states that the code should never create.
+"""Comprueba que la propia base de datos rechaza los estados que el código nunca debería crear.
 
-Every test writes straight to the models and expects an IntegrityError, so the rules hold even
-if a later service, script or migration forgets to check them.
+Cada test escribe directamente en los modelos y espera un IntegrityError, así que las reglas
+se cumplen aunque un servicio, un script o una migración posteriores se olviden de comprobarlas.
 """
 from decimal import Decimal
 
@@ -10,9 +10,11 @@ from django.test import TestCase
 from django.utils import timezone
 
 from alerts.models import Alert
-from audit.models import AppendOnlyError, AuditLog
+from audit.models import AuditLog
+from catalog.models import Product
+from common.append_only import AppendOnlyError
 from common.testing import make_location, make_lot, make_product, make_user, make_warehouse
-from inventory.models import StockItem, StockMovement, StockPolicy
+from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
 from warehouses.models import Location
 
@@ -55,31 +57,73 @@ class DatabaseRuleTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             StockPolicy.objects.create(product=self.product, warehouse=self.wh, min_qty=D("5"), max_qty=D("2"))
 
-    def test_movement_shape_must_match_its_type(self):
-        with self.assertRaises(IntegrityError), transaction.atomic():
-            StockMovement.objects.create(
-                warehouse=self.wh, movement_type="EXIT", product=self.product, quantity=D("1"),
-                actor=self.user, from_location=self.loc, to_location=self.loc,
-            )
+    def _movement(self, movement_type, source=None, target=None):
+        return StockMovement.objects.create(
+            warehouse=self.wh, movement_type=movement_type, product=self.product, quantity=D("1"),
+            actor=self.user, from_location=source, to_location=target,
+        )
 
-    def test_movements_cannot_be_updated_on_postgresql(self):
+    def test_movement_shape_must_match_its_type(self):
+        other = make_location(self.wh, "WH1-A-02")
+        allowed = {
+            MovementType.ENTRY: (None, self.loc),
+            MovementType.TRANSFER_IN: (None, self.loc),
+            MovementType.EXIT: (self.loc, None),
+            MovementType.TRANSFER_OUT: (self.loc, None),
+            MovementType.RELOCATION: (self.loc, other),
+            MovementType.ADJUSTMENT: (None, self.loc),
+            MovementType.COUNT_CORRECTION: (self.loc, None),
+        }
+        for movement_type, (source, target) in allowed.items():
+            with self.subTest(allowed=movement_type):
+                self._movement(movement_type, source, target)
+
+    def test_movement_with_a_wrong_shape_is_refused(self):
+        other = make_location(self.wh, "WH1-A-02")
+        wrong = [
+            (MovementType.ENTRY, self.loc, None),
+            (MovementType.EXIT, None, self.loc),
+            (MovementType.TRANSFER_IN, self.loc, None),
+            (MovementType.TRANSFER_OUT, None, self.loc),
+            (MovementType.RELOCATION, self.loc, self.loc),
+            (MovementType.RELOCATION, self.loc, None),
+            (MovementType.ADJUSTMENT, None, None),
+            (MovementType.ADJUSTMENT, self.loc, other),
+            (MovementType.COUNT_CORRECTION, None, None),
+            ("FOO", None, self.loc),
+        ]
+        for movement_type, source, target in wrong:
+            with self.subTest(refused=movement_type), self.assertRaises(IntegrityError), transaction.atomic():
+                self._movement(movement_type, source, target)
+
+    def test_movements_cannot_be_changed_with_sql_on_postgresql(self):
         if connection.vendor != "postgresql":
             self.skipTest("The append only trigger is created only on PostgreSQL")
-        movement = StockMovement.objects.create(
-            warehouse=self.wh, movement_type="ENTRY", product=self.product, quantity=D("1"),
-            actor=self.user, to_location=self.loc,
-        )
+        self._movement(MovementType.ENTRY, None, self.loc)
+        # SQL directo, para que no intervengan las comprobaciones de código del modelo.
         with self.assertRaisesMessage(Exception, "append only"), transaction.atomic():
-            StockMovement.objects.filter(pk=movement.pk).update(quantity=D("99"))
+            connection.cursor().execute("UPDATE inventory_stockmovement SET quantity = 99")
+        with self.assertRaisesMessage(Exception, "append only"), transaction.atomic():
+            connection.cursor().execute("DELETE FROM inventory_stockmovement")
+        # PostgreSQL rechaza TRUNCATE si hay comprobaciones de claves foráneas pendientes en la transacción.
+        connection.cursor().execute("SET CONSTRAINTS ALL IMMEDIATE")
+        with self.assertRaisesMessage(Exception, "append only"), transaction.atomic():
+            connection.cursor().execute("TRUNCATE inventory_stockmovement")
 
-    # Catalogue and layout
+    # Catálogo y estructura del almacén
     def test_ean_must_be_digits(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
             make_product("SKU-2", ean="ABC")
 
+    def test_a_sku_is_unique_ignoring_case(self):
+        make_product("ab-1")
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_product("AB-1")
+        self.assertTrue(Product.objects.get(sku="ab-1").matches_sku(" AB-1 "))
+
     def test_a_lot_code_is_unique_per_product(self):
         make_lot(self.product, "L1")
-        make_lot(make_product("SKU-2"), "L1")  # the same code for another product is allowed
+        make_lot(make_product("SKU-2"), "L1")  # el mismo código en otro producto sí se permite
         with self.assertRaises(IntegrityError), transaction.atomic():
             make_lot(self.product, "L1")
 
@@ -87,7 +131,7 @@ class DatabaseRuleTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             Location.objects.filter(pk=self.loc.pk).update(status="BLOCKED", block_reason="")
 
-    # Orders
+    # Pedidos
     def _order(self, code, **extra):
         return Order.objects.create(
             warehouse=self.wh, code=code, cutoff_at=timezone.now(), destination_address="Calle Mayor 1", **extra
@@ -107,14 +151,18 @@ class DatabaseRuleTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             OrderLine.objects.create(order=order, product=self.product, quantity=D("2"), picked_qty=D("3"))
 
-    # Alerts
+    # Alertas
+    def test_an_alert_needs_a_warehouse(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Alert.objects.create(warehouse=None, alert_type="BELOW_MIN", severity="WARNING", target_ref="SKU-1")
+
     def test_there_is_only_one_open_alert_per_target(self):
         data = dict(warehouse=self.wh, alert_type="BELOW_MIN", severity="WARNING", target_ref="SKU-1")
         first = Alert.objects.create(**data)
         with self.assertRaises(IntegrityError), transaction.atomic():
             Alert.objects.create(**data)
         first.resolve()
-        Alert.objects.create(**data)  # once resolved, a new alert for the same target is allowed
+        Alert.objects.create(**data)  # una vez resuelta, se permite una alerta nueva para el mismo objetivo
 
 
 class AuditLogTests(TestCase):
@@ -147,4 +195,22 @@ class AuditLogTests(TestCase):
                 connection.cursor().execute(sql)
         else:
             connection.cursor().execute(sql)
+            self.assertEqual(AuditLog.first_broken(), 1)
+
+    def test_removing_the_end_of_the_chain_is_detected_or_refused(self):
+        sql = "DELETE FROM audit_auditlog WHERE seq = 3"
+        if connection.vendor == "postgresql":
+            with self.assertRaisesMessage(Exception, "append only"), transaction.atomic():
+                connection.cursor().execute(sql)
+        else:
+            connection.cursor().execute(sql)
+            self.assertEqual(AuditLog.first_broken(), 3)
+
+    def test_emptying_the_table_is_detected_or_refused(self):
+        if connection.vendor == "postgresql":
+            connection.cursor().execute("SET CONSTRAINTS ALL IMMEDIATE")
+            with self.assertRaisesMessage(Exception, "append only"), transaction.atomic():
+                connection.cursor().execute("TRUNCATE audit_auditlog")
+        else:
+            connection.cursor().execute("DELETE FROM audit_auditlog")
             self.assertEqual(AuditLog.first_broken(), 1)

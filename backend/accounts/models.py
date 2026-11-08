@@ -5,10 +5,10 @@ from django.db import models
 
 
 class User(AbstractUser):
-    """Custom user from the first migration.
+    """Usuario propio desde la primera migración.
 
-    Changing the user model after the first migration is very costly in Django,
-    so it is defined now even though memberships and roles come later.
+    Cambiar el modelo de usuario después de la primera migración es muy costoso en Django,
+    así que se define ya, aunque las membresías y los roles lleguen más tarde.
     """
 
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)

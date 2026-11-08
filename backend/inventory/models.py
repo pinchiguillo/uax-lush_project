@@ -7,6 +7,7 @@ from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from catalog.models import Lot, Product
+from common.append_only import AppendOnlyModel
 from common.errors import DomainError
 from warehouses.models import Location, Warehouse
 
@@ -21,7 +22,7 @@ class StockStatus(models.TextChoices):
 
 class StockItemQuerySet(models.QuerySet):
     def sellable(self):
-        """Stock that can be promised to an order."""
+        """Stock que se puede prometer a un pedido."""
         return self.filter(status=StockStatus.AVAILABLE, location__status="AVAILABLE")
 
     def in_warehouse(self, warehouse_id):
@@ -33,7 +34,7 @@ class StockItemQuerySet(models.QuerySet):
 
 
 class StockItem(models.Model):
-    """Quantity of one product, and optionally one lot, in one location."""
+    """Cantidad de un producto, y opcionalmente de un lote, en una ubicación."""
 
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="stock_items")
@@ -50,7 +51,7 @@ class StockItem(models.Model):
             models.CheckConstraint(condition=Q(on_hand__gte=0), name="stockitem_on_hand_not_negative"),
             models.CheckConstraint(condition=Q(reserved__gte=0), name="stockitem_reserved_not_negative"),
             models.CheckConstraint(condition=Q(reserved__lte=F("on_hand")), name="stockitem_reserved_within_on_hand"),
-            # A NULL lot never equals another NULL, so each case needs its own index.
+            # Un lote NULL nunca es igual a otro NULL, así que cada caso necesita su propio índice.
             models.UniqueConstraint(
                 fields=["location", "product", "lot"],
                 condition=Q(lot__isnull=False),
@@ -70,24 +71,34 @@ class StockItem(models.Model):
             return ZERO
         return self.on_hand - self.reserved
 
-    # These methods change the object in memory. StockSvc saves it inside a transaction.
+    # Estos métodos cambian el objeto en memoria. StockSvc lo guarda dentro de una transacción.
     def increase(self, quantity: Decimal) -> None:
+        self._check_positive(quantity)
         self.on_hand += quantity
 
     def decrease(self, quantity: Decimal) -> None:
+        self._check_positive(quantity)
         if quantity > self.on_hand - self.reserved:
             raise DomainError("Cannot take more than the unreserved quantity")
         self.on_hand -= quantity
 
     def reserve(self, quantity: Decimal) -> None:
+        self._check_positive(quantity)
         if quantity > self.available:
             raise DomainError("Cannot reserve more than the available quantity")
         self.reserved += quantity
 
     def release(self, quantity: Decimal) -> None:
+        self._check_positive(quantity)
         if quantity > self.reserved:
             raise DomainError("Cannot release more than the reserved quantity")
         self.reserved -= quantity
+
+    @staticmethod
+    def _check_positive(quantity: Decimal) -> None:
+        # Una cantidad negativa convertiría un aumento en una disminución y se saltaría las comprobaciones.
+        if quantity <= 0:
+            raise DomainError("The quantity must be greater than zero")
 
 
 class StockPolicy(models.Model):
@@ -118,12 +129,17 @@ class MovementType(models.TextChoices):
     COUNT_CORRECTION = "COUNT_CORRECTION"
 
 
-class StockMovement(models.Model):
-    """One change of quantity. Rows are never updated or deleted."""
+_ONLY_TO = Q(from_location__isnull=True, to_location__isnull=False)
+_ONLY_FROM = Q(from_location__isnull=False, to_location__isnull=True)
+_FROM_AND_TO = Q(from_location__isnull=False, to_location__isnull=False) & ~Q(from_location=F("to_location"))
+
+
+class StockMovement(AppendOnlyModel):
+    """Un cambio de cantidad. Las filas nunca se actualizan ni se borran."""
 
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
-    # Repeated on purpose: the audit export filters movements by warehouse and date,
-    # and a history row must not change if the layout changes later.
+    # Repetido a propósito: la exportación de auditoría filtra los movimientos por almacén y fecha,
+    # y una fila del historial no debe cambiar si la estructura cambia más adelante.
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="movements")
     movement_type = models.CharField(max_length=20, choices=MovementType)
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="movements")
@@ -143,13 +159,15 @@ class StockMovement(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=Q(quantity__gt=0), name="movement_quantity_positive"),
-            # The shape of the locations depends on the type of movement.
+            # La cantidad siempre es positiva, así que el sentido sale de las ubicaciones. Cada uno de
+            # los siete tipos tiene una única forma permitida, y un tipo que no aparece no tiene ninguna.
             models.CheckConstraint(
                 condition=(
-                    Q(movement_type="ENTRY", from_location__isnull=True, to_location__isnull=False)
-                    | Q(movement_type="EXIT", from_location__isnull=False, to_location__isnull=True)
-                    | Q(movement_type="RELOCATION", from_location__isnull=False, to_location__isnull=False)
-                    | ~Q(movement_type__in=["ENTRY", "EXIT", "RELOCATION"])
+                    Q(movement_type__in=[MovementType.ENTRY, MovementType.TRANSFER_IN]) & _ONLY_TO
+                    | Q(movement_type__in=[MovementType.EXIT, MovementType.TRANSFER_OUT]) & _ONLY_FROM
+                    | Q(movement_type=MovementType.RELOCATION) & _FROM_AND_TO
+                    | Q(movement_type__in=[MovementType.ADJUSTMENT, MovementType.COUNT_CORRECTION])
+                    & (_ONLY_FROM | _ONLY_TO)
                 ),
                 name="movement_locations_match_type",
             ),

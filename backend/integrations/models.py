@@ -17,10 +17,10 @@ class ConnectionStatus(models.TextChoices):
 
 
 class ChannelConnection(models.Model):
-    """A configured link with an external platform.
+    """Vínculo configurado con una plataforma externa.
 
-    The database keeps no secrets. ``secret_ref`` names the environment variable
-    that holds them: ECS injects it from AWS Secrets Manager.
+    La base de datos no guarda secretos. ``secret_ref`` nombra la variable de entorno
+    que los contiene: ECS la inyecta desde AWS Secrets Manager.
     """
 
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
@@ -33,7 +33,7 @@ class ChannelConnection(models.Model):
 
 
 class OutboxEvent(models.Model):
-    """Message that must reach an external system. Written in the same transaction as the change."""
+    """Mensaje que debe llegar a un sistema externo. Se escribe en la misma transacción que el cambio."""
 
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     topic = models.CharField(max_length=60)
@@ -46,7 +46,7 @@ class OutboxEvent(models.Model):
 
     class Meta:
         indexes = [
-            # Only the pending rows are indexed, and they are always few.
+            # Solo se indexan las filas pendientes, que siempre son pocas.
             models.Index(
                 fields=["next_attempt_at"],
                 condition=Q(published_at__isnull=True),

@@ -1,6 +1,9 @@
-"""Small factories shared by the tests of every app."""
+"""Pequeñas fábricas compartidas por los tests de todas las apps."""
 from datetime import date
 from decimal import Decimal
+
+from django.db import connection
+from django.test import TransactionTestCase
 
 from accounts.models import User
 from catalog.models import Lot, Product
@@ -30,3 +33,21 @@ def make_product(sku: str = "SKU-1", **extra) -> Product:
 
 def make_lot(product: Product, code: str, expires: date | None = None) -> Lot:
     return Lot.objects.create(product=product, lot_code=code, expires_at=expires)
+
+
+class CommittingTestCase(TransactionTestCase):
+    """Para tests que necesitan commits reales, como los que usan hilos.
+
+    Después Django vacía las tablas con TRUNCATE, que las tablas de historial rechazan.
+    Esta clase base lo permite en la sesión solo mientras limpia.
+    """
+
+    def _fixture_teardown(self):
+        postgres = connection.vendor == "postgresql"
+        if postgres:
+            connection.cursor().execute("SET lush.allow_truncate = 'on'")
+        try:
+            super()._fixture_teardown()
+        finally:
+            if postgres:
+                connection.cursor().execute("RESET lush.allow_truncate")

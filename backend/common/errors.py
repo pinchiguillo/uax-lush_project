@@ -1,2 +1,2 @@
 class DomainError(Exception):
-    """A business rule was broken."""
+    """Se ha roto una regla de negocio."""

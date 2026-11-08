@@ -54,8 +54,6 @@ class Migration(migrations.Migration):
                 (
                     "warehouse",
                     models.ForeignKey(
-                        blank=True,
-                        null=True,
                         on_delete=django.db.models.deletion.CASCADE,
                         related_name="alerts",
                         to="warehouses.warehouse",

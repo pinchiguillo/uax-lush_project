@@ -45,7 +45,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'core',
-    # Domain modules. The order does not matter.
+    # Módulos de dominio. El orden no importa.
     'accounts',
     'catalog',
     'warehouses',
@@ -56,7 +56,7 @@ INSTALLED_APPS = [
     'audit',
 ]
 
-# Defined before the first migration: changing it later is very costly in Django.
+# Definido antes de la primera migración: cambiarlo después es muy costoso en Django.
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [

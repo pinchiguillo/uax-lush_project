@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Upper
 
 
 class Category(models.Model):
@@ -33,7 +34,7 @@ class AbcClass(models.TextChoices):
 class Product(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     sku = models.CharField(max_length=40, unique=True)
-    # GTIN-8, GTIN-12, GTIN-13 or GTIN-14. Text, because leading zeros are significant.
+    # GTIN-8, GTIN-12, GTIN-13 o GTIN-14. Texto, porque los ceros a la izquierda cuentan.
     ean = models.CharField(max_length=14, blank=True, db_index=True)
     name = models.CharField(max_length=200)
     category = models.ForeignKey(Category, null=True, blank=True, on_delete=models.PROTECT)
@@ -42,6 +43,9 @@ class Product(models.Model):
 
     class Meta:
         constraints = [
+            # El índice único exacto de arriba sirve para las búsquedas. Este hace que "ab-1" y "AB-1"
+            # sean el mismo SKU, como ya supone matches_sku.
+            models.UniqueConstraint(Upper("sku"), name="product_sku_unique_ignoring_case"),
             models.CheckConstraint(
                 condition=Q(ean="") | Q(ean__regex=r"^[0-9]{8,14}$"),
                 name="product_ean_is_digits",

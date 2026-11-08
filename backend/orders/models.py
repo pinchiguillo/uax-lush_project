@@ -26,7 +26,7 @@ class Order(models.Model):
     cutoff_at = models.DateTimeField()
     destination_address = models.TextField()
     tracking_reference = models.CharField(max_length=60, blank=True)
-    # Where the order came from and the identifier it had there. Empty for manual orders.
+    # De dónde vino el pedido y el identificador que tenía allí. Vacío en los pedidos manuales.
     channel = models.CharField(max_length=30, blank=True)
     external_id = models.CharField(max_length=80, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
@@ -34,7 +34,7 @@ class Order(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "code"], name="order_code_unique_per_warehouse"),
-            # A webhook delivered twice cannot create two orders.
+            # Un webhook entregado dos veces no puede crear dos pedidos.
             models.UniqueConstraint(
                 fields=["channel", "external_id"],
                 condition=~Q(external_id=""),
@@ -62,8 +62,8 @@ class OrderLine(models.Model):
     quantity = models.DecimalField(max_digits=14, decimal_places=3)
     weight_kg = models.DecimalField(max_digits=10, decimal_places=3, default=ZERO)
     picked_qty = models.DecimalField(max_digits=14, decimal_places=3, default=ZERO)
-    # The stock row reserved for this line. It identifies the location and the lot, so
-    # the source location is not stored a second time.
+    # La fila de stock reservada para esta línea. Identifica la ubicación y el lote, así que
+    # la ubicación de origen no se guarda una segunda vez.
     reserved_item = models.ForeignKey(
         "inventory.StockItem", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )

@@ -232,23 +232,37 @@ class Migration(migrations.Migration):
                     models.CheckConstraint(
                         condition=models.Q(
                             models.Q(
+                                ("movement_type__in", ["ENTRY", "TRANSFER_IN"]),
                                 ("from_location__isnull", True),
-                                ("movement_type", "ENTRY"),
                                 ("to_location__isnull", False),
                             ),
                             models.Q(
+                                ("movement_type__in", ["EXIT", "TRANSFER_OUT"]),
                                 ("from_location__isnull", False),
-                                ("movement_type", "EXIT"),
                                 ("to_location__isnull", True),
                             ),
                             models.Q(
-                                ("from_location__isnull", False),
                                 ("movement_type", "RELOCATION"),
+                                ("from_location__isnull", False),
                                 ("to_location__isnull", False),
+                                models.Q(
+                                    ("from_location", models.F("to_location")),
+                                    _negated=True,
+                                ),
                             ),
                             models.Q(
-                                ("movement_type__in", ["ENTRY", "EXIT", "RELOCATION"]),
-                                _negated=True,
+                                ("movement_type__in", ["ADJUSTMENT", "COUNT_CORRECTION"]),
+                                models.Q(
+                                    models.Q(
+                                        ("from_location__isnull", False),
+                                        ("to_location__isnull", True),
+                                    ),
+                                    models.Q(
+                                        ("from_location__isnull", True),
+                                        ("to_location__isnull", False),
+                                    ),
+                                    _connector="OR",
+                                ),
                             ),
                             _connector="OR",
                         ),
@@ -308,6 +322,6 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
-        # History cannot be changed: PostgreSQL refuses UPDATE and DELETE on the movements.
+        # El historial no se cambia: PostgreSQL rechaza UPDATE, DELETE y TRUNCATE sobre los movimientos.
         append_only("inventory_stockmovement"),
     ]

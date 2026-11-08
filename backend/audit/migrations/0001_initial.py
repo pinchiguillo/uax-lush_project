@@ -89,7 +89,7 @@ class Migration(migrations.Migration):
                 ),
             ],
         ),
-        # The single row that serialises the appends, and the same protection for the audit log.
+        # La fila única que serializa las escrituras, y la misma protección para el registro de auditoría.
         migrations.RunPython(create_head, migrations.RunPython.noop),
         append_only("audit_auditlog"),
     ]

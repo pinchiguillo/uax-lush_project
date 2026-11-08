@@ -19,7 +19,7 @@ class Severity(models.TextChoices):
 
 class Alert(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
-    warehouse = models.ForeignKey(Warehouse, null=True, blank=True, on_delete=models.CASCADE, related_name="alerts")
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="alerts")
     alert_type = models.CharField(max_length=30, choices=AlertType)
     severity = models.CharField(max_length=10, choices=Severity)
     target_ref = models.CharField(max_length=120)
@@ -28,7 +28,8 @@ class Alert(models.Model):
 
     class Meta:
         constraints = [
-            # Only one open alert of each type for each target.
+            # Solo una alerta abierta de cada tipo para cada objetivo. El almacén es obligatorio, porque
+            # un NULL nunca es igual a otro NULL y la restricción no detectaría los duplicados.
             models.UniqueConstraint(
                 fields=["warehouse", "alert_type", "target_ref"],
                 condition=Q(resolved_at__isnull=True),

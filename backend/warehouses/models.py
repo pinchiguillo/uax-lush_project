@@ -48,8 +48,8 @@ class LocationStatus(models.TextChoices):
 class Location(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     zone = models.ForeignKey(Zone, on_delete=models.CASCADE, related_name="locations")
-    # Unique inside the client. Labels carry the warehouse prefix, so the warehouse
-    # does not need to be repeated in this table.
+    # Único dentro del cliente. Las etiquetas llevan el prefijo del almacén, así que no
+    # hace falta repetir el almacén en esta tabla.
     code = models.CharField(max_length=30, unique=True)
     aisle = models.CharField(max_length=10, blank=True)
     module = models.CharField(max_length=10, blank=True)
@@ -64,7 +64,7 @@ class Location(models.Model):
 
     class Meta:
         constraints = [
-            # Business rule of UC-12: a block always has a reason.
+            # Regla de negocio del UC-12: un bloqueo siempre tiene un motivo.
             models.CheckConstraint(
                 condition=Q(status="AVAILABLE") | ~Q(block_reason=""),
                 name="location_block_needs_reason",

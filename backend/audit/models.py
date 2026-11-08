@@ -7,32 +7,21 @@ from django.conf import settings
 from django.db import models, transaction
 from django.utils import timezone
 
+from common.append_only import AppendOnlyModel
 from warehouses.models import Warehouse
 
 GENESIS = "0" * 64
 
 
-class AppendOnlyError(Exception):
-    pass
-
-
-class AuditLogQuerySet(models.QuerySet):
-    def update(self, **kwargs):
-        raise AppendOnlyError("The audit log is append only")
-
-    def delete(self):
-        raise AppendOnlyError("The audit log is append only")
-
-
 class AuditHead(models.Model):
-    """Single row with the last entry of the chain. Locking it serialises the appends."""
+    """Fila única con la última entrada de la cadena. Bloquearla serializa las escrituras."""
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1)
     last_seq = models.BigIntegerField(default=0)
     last_hash = models.CharField(max_length=64, default=GENESIS)
 
 
-class AuditLog(models.Model):
+class AuditLog(AppendOnlyModel):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     seq = models.BigIntegerField(unique=True)
     actor = models.ForeignKey(
@@ -44,16 +33,6 @@ class AuditLog(models.Model):
     occurred_at = models.DateTimeField(default=timezone.now)
     prev_hash = models.CharField(max_length=64)
     hash = models.CharField(max_length=64, unique=True)
-
-    objects = AuditLogQuerySet.as_manager()
-
-    def save(self, *args, **kwargs):
-        if not self._state.adding:
-            raise AppendOnlyError("The audit log is append only")
-        super().save(*args, **kwargs)
-
-    def delete(self, *args, **kwargs):
-        raise AppendOnlyError("The audit log is append only")
 
     def compute_hash(self) -> str:
         body = {
@@ -83,10 +62,18 @@ class AuditLog(models.Model):
 
     @classmethod
     def first_broken(cls) -> int | None:
-        """Sequence number of the first entry that does not match the chain, or None."""
-        expected_prev = GENESIS
+        """Número de secuencia de la primera entrada que no encaja en la cadena, o None.
+
+        Un cambio dentro de la cadena rompe un hash. Si se borran entradas del final la cadena
+        sigue siendo válida, así que la última entrada también se compara con la que guarda
+        AuditHead.
+        """
+        expected_prev, last_seq = GENESIS, 0
         for entry in cls.objects.order_by("seq").iterator():
             if entry.prev_hash != expected_prev or entry.hash != entry.compute_hash():
                 return entry.seq
-            expected_prev = entry.hash
+            expected_prev, last_seq = entry.hash, entry.seq
+        head = AuditHead.objects.filter(pk=1).first()
+        if head and (head.last_seq != last_seq or head.last_hash != expected_prev):
+            return last_seq + 1
         return None
