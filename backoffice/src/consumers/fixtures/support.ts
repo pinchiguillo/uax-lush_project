@@ -1,4 +1,5 @@
 import type { SupportDuration, SupportFixture } from "../../types/support";
+import { organizationIds } from "./ids";
 import { todayLong } from "./staff";
 
 const durations: SupportDuration[] = [
@@ -9,16 +10,16 @@ const durations: SupportDuration[] = [
 
 export const support: SupportFixture = {
   session: {
-    orgId: "ORG-0412",
+    orgId: organizationIds["ORG-0412"],
     person: "Lucía Martín",
     minutes: 18,
     startedAt: "12:08",
   },
   client: {
     orgs: [
-      { orgId: "ORG-0412", role: "Administradora" },
-      { orgId: "ORG-0377", role: "Responsable de almacén" },
-      { orgId: "ORG-0466", role: "Solo consulta" },
+      { orgId: organizationIds["ORG-0412"], role: "Administradora" },
+      { orgId: organizationIds["ORG-0377"], role: "Responsable de almacén" },
+      { orgId: organizationIds["ORG-0466"], role: "Solo consulta" },
     ],
     warehouseRoles: {
       "MAD-01": "Responsable",
@@ -125,7 +126,7 @@ export const support: SupportFixture = {
     ],
   },
   setup: {
-    "ORG-0412": {
+    [organizationIds["ORG-0412"]]: {
       reason: "SOP-2291: no le aparece el traspaso TR-0418 en MAD-01",
       minutes: 30,
       durations,

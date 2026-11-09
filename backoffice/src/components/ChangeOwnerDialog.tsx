@@ -97,7 +97,7 @@ export function ChangeOwnerDialog({
         <p id="co-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
           Ahora lleva la cuenta <strong>{org.owner}</strong>.
         </p>
-        <EsOrgContext name={org.name} id={org.id} />
+        <EsOrgContext name={org.name} code={org.code} />
 
         <div className="es-alert" role="note">
           <EsIcon name="mail" />

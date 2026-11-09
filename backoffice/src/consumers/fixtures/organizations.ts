@@ -1,3 +1,5 @@
+import { organizationIds } from "./ids";
+import type { OrganizationCode } from "./ids";
 import type {
   BillingDetails,
   OrganizationProfile,
@@ -22,7 +24,7 @@ const billing = (
 });
 
 const org = (
-  id: string,
+  code: OrganizationCode,
   name: string,
   cif: string,
   plan: OrganizationRecord["plan"],
@@ -35,7 +37,8 @@ const org = (
   province: string,
   billingDetails: BillingDetails,
 ): OrganizationRecord => ({
-  id,
+  id: organizationIds[code],
+  code,
   name,
   cif,
   plan,
@@ -80,7 +83,7 @@ export const organizationTotals: Record<"Todas" | OrganizationStatus, number> = 
 };
 
 export const organizationProfiles: Record<string, OrganizationProfile> = {
-  "ORG-0412": {
+  [organizationIds["ORG-0412"]]: {
     sector: "Distribución de material de embalaje",
     contact: {
       name: "Lucía Martín",

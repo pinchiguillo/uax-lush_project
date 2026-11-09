@@ -1,4 +1,5 @@
 import type { DashboardFixture } from "../../types";
+import { organizationIds } from "./ids";
 import { todayLong } from "./staff";
 
 export const dashboard: DashboardFixture = {
@@ -12,11 +13,11 @@ export const dashboard: DashboardFixture = {
     nearLimit: "Usan el 90 % o más de sus almacenes o personas",
   },
   trials: [
-    { orgId: "ORG-0738", ends: "30 oct", steps: 4 },
-    { orgId: "ORG-0742", ends: "3 nov", steps: 2 },
-    { orgId: "ORG-0726", ends: "5 nov", steps: 3 },
-    { orgId: "ORG-0731", ends: "6 nov", steps: 1 },
-    { orgId: "ORG-0749", ends: "9 nov", steps: 0 },
+    { orgId: organizationIds["ORG-0738"], ends: "30 oct", steps: 4 },
+    { orgId: organizationIds["ORG-0742"], ends: "3 nov", steps: 2 },
+    { orgId: organizationIds["ORG-0726"], ends: "5 nov", steps: 3 },
+    { orgId: organizationIds["ORG-0731"], ends: "6 nov", steps: 1 },
+    { orgId: organizationIds["ORG-0749"], ends: "9 nov", steps: 0 },
   ],
   attention: [
     {
@@ -44,7 +45,7 @@ export const dashboard: DashboardFixture = {
       detail:
         "Usan 3 de 3 almacenes y ya han importado 1.840 artículos. Lleva la cuenta Óscar Pita.",
       cta: "Ver organización",
-      to: "/organizations/ORG-0738",
+      to: `/organizations/${organizationIds["ORG-0738"]}`,
     },
     {
       icon: "people",
@@ -53,7 +54,7 @@ export const dashboard: DashboardFixture = {
       detail:
         "Tienen 9 de 10 en el plan Profesional. Lo pidió Jorgina Sala, su administradora, el viernes por correo.",
       cta: "Ver organización",
-      to: "/organizations/ORG-0377",
+      to: `/organizations/${organizationIds["ORG-0377"]}`,
     },
   ],
 };

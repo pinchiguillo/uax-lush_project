@@ -144,7 +144,7 @@ function MoreMenu({
 }
 
 export function Billing() {
-  const { invoices, billingTotals, billingPolicy } = useBackoffice();
+  const { invoices, organizations, billingTotals, billingPolicy } = useBackoffice();
   const [params, setParams] = useSearchParams();
   const [asc, setAsc] = useState(true);
   // Anuncio del orden: solo se rellena tras activar el botón de ordenar.
@@ -170,7 +170,10 @@ export function Billing() {
   const numberWords = ["ningún", "un", "dos", "tres", "cuatro", "cinco"];
   const retryDays = billingPolicy.retryDays;
   const days = `${retryDays.slice(0, -1).join(", ")} y ${retryDays[retryDays.length - 1]}`;
-  const orgName = invoices.find((i) => i.orgId === orgParam)?.org ?? orgParam;
+  const orgName =
+    organizations.find((o) => o.id === orgParam)?.name ??
+    invoices.find((i) => i.orgId === orgParam)?.org ??
+    orgParam;
 
   const rows = filterInvoices(invoices, tab, orgParam, asc);
 

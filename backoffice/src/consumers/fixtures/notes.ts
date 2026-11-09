@@ -1,7 +1,8 @@
 import type { OrganizationNote } from "../../types";
+import { organizationIds } from "./ids";
 
 export const organizationNotes: Record<string, OrganizationNote[]> = {
-  "ORG-0412": [
+  [organizationIds["ORG-0412"]]: [
     {
       author: "Sara Llorente",
       date: "2 oct",

@@ -37,7 +37,7 @@ export function InvoiceBillingDialog({
       }
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <EsOrgContext name={org?.name ?? invoice.org} id={invoice.orgId} />
+        <EsOrgContext name={org?.name ?? invoice.org} code={org?.code} />
         <p
           id="ib-desc"
           className="body-sm"

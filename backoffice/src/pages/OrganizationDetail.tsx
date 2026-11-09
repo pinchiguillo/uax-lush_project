@@ -853,7 +853,7 @@ export function OrganizationDetail() {
                 }}
               >
                 <h1 className="es-page-title">{org.name}</h1>
-                <span className="es-code">{org.id}</span>
+                <span className="es-code">{org.code}</span>
                 <span className={statusPill(org.status)}>{org.status}</span>
               </div>
               <p className="es-page-sub" style={{ color: "var(--ink-secondary)" }}>

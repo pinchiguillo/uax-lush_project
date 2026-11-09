@@ -1,4 +1,6 @@
 import type { AuditEvent, TeamAction } from "../../types";
+import { organizationIds } from "./ids";
+import type { OrganizationCode } from "./ids";
 import { todayLong } from "./staff";
 
 export const todayEventDay = `Hoy, ${todayLong.toLowerCase()}`;
@@ -14,7 +16,7 @@ const event = (
   name: string,
   action: string,
   org: string,
-  orgId: string,
+  orgCode: OrganizationCode,
   type: AuditEvent["type"],
   mode: AuditEvent["mode"],
   extra: string,
@@ -27,7 +29,7 @@ const event = (
   name,
   action,
   org,
-  orgId,
+  orgId: organizationIds[orgCode],
   type,
   mode,
   extra,

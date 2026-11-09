@@ -3,6 +3,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { STORAGE_KEY } from "./consumers/backoffice";
+import { LEGACY_STORAGE_KEY } from "./consumers/storageMigration";
+import { ORG } from "./consumers/testIds";
 
 const src = new URL("./", import.meta.url);
 const CONSUMER = "consumers/backoffice.ts";
@@ -92,7 +94,7 @@ describe("persistencia del consumer", () => {
     vi.resetModules();
     const { backofficeConsumer } = await import("./consumers/backoffice");
 
-    await backofficeConsumer.addOrganizationNote("ORG-0412", "Nota de prueba");
+    await backofficeConsumer.addOrganizationNote(ORG["ORG-0412"], "Nota de prueba");
 
     expect(stored.size).toBe(1);
     const saved = JSON.parse([...stored.values()][0]);
@@ -105,7 +107,7 @@ describe("persistencia del consumer", () => {
       "personChanges",
       "personLog",
     ]);
-    expect(saved.orgNotesById["ORG-0412"].at(-1).text).toBe("Nota de prueba");
+    expect(saved.orgNotesById[ORG["ORG-0412"]].at(-1).text).toBe("Nota de prueba");
   });
 
   it("recupera las preferencias guardadas al arrancar", async () => {
@@ -171,12 +173,15 @@ describe("persistencia del consumer", () => {
     const good = { author: "A", date: "1 oct", text: "Vale" };
     const consumer = await bootWith(
       JSON.stringify({
-        orgNotesById: { "ORG-0412": "x", "ORG-0466": [good, null, 7] },
+        orgNotesById: {
+          [ORG["ORG-0412"]]: "x",
+          [ORG["ORG-0466"]]: [good, null, 7],
+        },
       }),
     );
     const { orgNotesById } = consumer.getSnapshot();
-    expect(Array.isArray(orgNotesById["ORG-0412"])).toBe(true);
-    expect(orgNotesById["ORG-0466"]).toEqual([good]);
+    expect(Array.isArray(orgNotesById[ORG["ORG-0412"]])).toBe(true);
+    expect(orgNotesById[ORG["ORG-0466"]]).toEqual([good]);
   });
 
   it("sin poder guardar, la preferencia se aplica y la nota avisa", async () => {
@@ -192,7 +197,7 @@ describe("persistencia del consumer", () => {
     await backofficeConsumer.updatePreferences({ theme: "dark" });
     expect(backofficeConsumer.getSnapshot().preferences.theme).toBe("dark");
     await expect(
-      backofficeConsumer.addOrganizationNote("ORG-0412", "Nota"),
+      backofficeConsumer.addOrganizationNote(ORG["ORG-0412"], "Nota"),
     ).rejects.toThrow("cuota");
   });
 });
@@ -201,10 +206,13 @@ describe("tema antes del primer pintado", () => {
   const html = readFileSync(new URL("../index.html", src), "utf8");
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
 
-  const boot = (saved: string | null, systemDark = false) => {
+  const boot = (saved: string | null, systemDark = false, legacy: string | null = null) => {
     const root = { dataset: {} as Record<string, string> };
     new Function("localStorage", "matchMedia", "document", script)(
-      { getItem: (key: string) => (key === STORAGE_KEY ? saved : null) },
+      {
+        getItem: (key: string) =>
+          key === STORAGE_KEY ? saved : key === LEGACY_STORAGE_KEY ? legacy : null,
+      },
       () => ({ matches: systemDark }),
       { documentElement: root },
     );
@@ -220,6 +228,24 @@ describe("tema antes del primer pintado", () => {
 
   it("aplica el oscuro guardado", () => {
     expect(boot(saved("dark"))).toBe("dark");
+  });
+
+  it("la primera carga tras actualizar lee el tema de la v2", () => {
+    expect(boot(null, false, saved("dark"))).toBe("dark");
+    expect(boot(null, true, saved("system"))).toBe("dark");
+    expect(boot(null, true, saved("light"))).toBeUndefined();
+  });
+
+  it("con v3, la v2 ya no cuenta", () => {
+    expect(boot(saved("light"), true, saved("dark"))).toBeUndefined();
+    expect(boot(saved("dark"), false, saved("light"))).toBe("dark");
+  });
+
+  it("las claves del script son las del consumer", () => {
+    expect(script).toContain(`"${STORAGE_KEY}"`);
+    expect(script).toContain(`"${LEGACY_STORAGE_KEY}"`);
+    expect(STORAGE_KEY).toBe("estiba-backoffice-v3");
+    expect(LEGACY_STORAGE_KEY).toBe("estiba-backoffice-v2");
   });
 
   it("Sistema sigue al sistema operativo", () => {

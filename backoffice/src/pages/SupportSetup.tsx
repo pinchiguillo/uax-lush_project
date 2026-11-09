@@ -83,7 +83,7 @@ export function SupportSetup() {
           permisos. Al terminar vuelves a esta ficha.
         </p>
 
-        <EsOrgContext name={org.name} id={org.id} />
+        <EsOrgContext name={org.name} code={org.code} />
 
         {supportPeople.length === 0 ? (
           <EsEmpty

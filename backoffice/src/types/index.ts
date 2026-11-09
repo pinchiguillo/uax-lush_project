@@ -21,7 +21,10 @@ export interface BillingDetails {
 export type BillingField = keyof BillingDetails;
 
 export interface OrganizationRecord {
+  /* UUID v4: identifica, relaciona y enruta. */
   id: string;
+  /* Código visible («ORG-0412»): solo se muestra, se busca y se exporta. */
+  code: string;
   name: string;
   cif: string;
   plan: PlanName;

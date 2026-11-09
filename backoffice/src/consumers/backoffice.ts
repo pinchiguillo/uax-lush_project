@@ -25,6 +25,8 @@ import {
   ticketOf,
   validatePersonAction,
 } from "./personActions";
+import { LEGACY_STORAGE_KEY, migrateStorageV2 } from "./storageMigration";
+import { isUuid, newUuid } from "./uuid";
 import type { ChangeErrors } from "./organizationForm";
 import type {
   AccountManager,
@@ -47,7 +49,8 @@ import type {
   ThemePreference,
 } from "../types";
 
-export const STORAGE_KEY = "estiba-backoffice-v2";
+/* v3: los ids de organizaciones y personas son UUID; la v2 se migra al arrancar. */
+export const STORAGE_KEY = "estiba-backoffice-v3";
 
 const initialState = () =>
   structuredClone({
@@ -108,7 +111,8 @@ const isCreated = (value: unknown): value is CreatedOrganization => {
   const { organization: o, admin, event, teamAction } = value;
   return (
     isRecord(o) &&
-    [o.id, o.name, o.cif, o.planNote, o.joined, o.last, o.province].every(isString) &&
+    isUuid(o.id) &&
+    [o.code, o.name, o.cif, o.planNote, o.joined, o.last, o.province].every(isString) &&
     seed.accountManagers.some((m) => m.name === o.owner) &&
     seed.organizationCatalog.plans.some((p) => p.name === o.plan) &&
     (o.status === "Activa" || o.status === "En prueba") &&
@@ -371,6 +375,7 @@ const isTaken = (draft: BackofficeState, entry: CreatedOrganization) =>
   draft.organizations.some(
     (o) =>
       o.id === entry.organization.id ||
+      o.code === entry.organization.code ||
       normalizeCif(o.cif) === normalizeCif(entry.organization.cif),
   );
 
@@ -418,10 +423,12 @@ const buildCreated = (
   const plan = catalog.plans.find((p) => p.name === input.plan)!;
   const trial = input.start === "En prueba";
   const name = input.name.trim().replace(/\s+/g, " ");
-  const id = nextOrganizationCode(draft.organizations.map((o) => o.id));
+  const id = newUuid();
+  const code = nextOrganizationCode(draft.organizations.map((o) => o.code));
   const adminEmail = input.adminEmail.trim().toLowerCase();
   const organization: OrganizationRecord = {
     id,
+    code,
     name,
     cif,
     plan: plan.name,
@@ -479,11 +486,48 @@ const readNotes = (stored: unknown) =>
     ),
   );
 
+/* Solo se guarda lo que crea o escribe el equipo; lo demás sale de las semillas. */
+const persisted = (state: BackofficeState) => ({
+  orgNotesById: state.orgNotesById,
+  preferences: state.preferences,
+  createdOrganizations: state.createdOrganizations,
+  organizationChanges: state.organizationChanges,
+  changeLog: state.changeLog,
+  personChanges: state.personChanges,
+  personLog: state.personLog,
+});
+
+/* Sin v3 pero con v2, convierte los ids antiguos a UUID; migrated avisa de que hay que guardar. */
+const readStored = () => {
+  if (typeof localStorage === "undefined") return { stored: null, migrated: false };
+  const saved = localStorage.getItem(STORAGE_KEY);
+  if (saved) return { stored: JSON.parse(saved), migrated: false };
+  const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
+  if (!legacy) return { stored: null, migrated: false };
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(legacy);
+  } catch {
+    /* v2 ilegible: se descarta y se guarda v3 con las semillas. */
+  }
+  return {
+    stored:
+      parsed === null
+        ? null
+        : migrateStorageV2(parsed, {
+            organizations: seed.organizationIds,
+            people: seed.personIds,
+          }),
+    migrated: true,
+  };
+};
+
 let snapshot: BackofficeState = initialState();
+let migrated = false;
 try {
-  const saved =
-    typeof localStorage !== "undefined" && localStorage.getItem(STORAGE_KEY);
-  const stored = saved ? JSON.parse(saved) : null;
+  const read = readStored();
+  const stored = read.stored;
+  migrated = read.migrated;
   snapshot = {
     ...snapshot,
     orgNotesById: {
@@ -514,6 +558,14 @@ try {
 } catch {
   /* Unreadable cache falls back to initial seed. */
 }
+if (migrated) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted(snapshot)));
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  } catch {
+    /* Sin poder guardar, la v2 se queda y se vuelve a migrar en el próximo arranque. */
+  }
+}
 
 const listeners = new Set<() => void>();
 
@@ -534,19 +586,7 @@ export const backofficeConsumer = {
     change(draft);
     try {
       if (typeof localStorage !== "undefined") {
-        /* Solo se guarda lo que crea o escribe el equipo; lo demás sale de las semillas. */
-        localStorage.setItem(
-          STORAGE_KEY,
-          JSON.stringify({
-            orgNotesById: draft.orgNotesById,
-            preferences: draft.preferences,
-            createdOrganizations: draft.createdOrganizations,
-            organizationChanges: draft.organizationChanges,
-            changeLog: draft.changeLog,
-            personChanges: draft.personChanges,
-            personLog: draft.personLog,
-          }),
-        );
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted(draft)));
       }
     } catch (error) {
       if (mustPersist) throw error;

@@ -15,14 +15,35 @@ npm test        # vitest
   página, porque los CSS de las rutas cargadas se quedan en el documento.
 - `src/components`: marco común y componentes `es-*` compartidos.
 - `src/consumers/backoffice.ts`: estado y mutaciones. Es lo único que importa las
-  semillas y en `localStorage` solo guarda notas, preferencias y organizaciones creadas.
-- `src/consumers/fixtures`: semillas por dominio, serializables a JSON.
+  semillas y en `localStorage` solo guarda notas, preferencias, organizaciones creadas y
+  los cambios de organizaciones y personas.
+- `src/consumers/fixtures`: semillas por dominio, serializables a JSON. Los UUID fijos
+  de organizaciones y personas están en `fixtures/ids.ts`.
 - `src/consumers/filters.ts`: filtros de las listas, sin dependencias de React.
 - `src/consumers/organizationForm.ts`: validación del alta de organizaciones, sin React.
 - `src/consumers/status.ts`: clases de los estados y qué factura cuenta como fallida.
 - `src/types`: tipos compartidos.
 - `src/guards.test.ts`: comprueba estas fronteras leyendo los ficheros del disco.
 - `src/styles`: tokens y estilos del sistema de diseño.
+
+## Rutas e identificadores
+
+- Las organizaciones y las personas se identifican por UUID v4 (minúsculas, con
+  guiones). El UUID es el `id`: enruta y relaciona (`orgId`, `personId`, claves de notas,
+  perfiles y cambios). Las facturas se identifican por su `code`.
+- Las rutas usan el UUID: `/organizations/:id`, `/organizations/:id/support/new` y
+  `/billing?organization=<id>`. Un `:id` que no sea el UUID de una organización existente,
+  tampoco un código `ORG-####`, muestra «No encontramos esta organización»; no hay
+  redirecciones desde códigos.
+- El `code` de la organización («ORG-0412») es solo para mostrar, buscar y exportar.
+  Las altas reciben `id = crypto.randomUUID()` (con respaldo si no existe) y el siguiente
+  `code`.
+- Las semillas llevan UUID fijos escritos como literales, estables entre recargas y en
+  los tests.
+- La caché de `localStorage` usa la clave `estiba-backoffice-v3`. Si no hay v3 pero sí
+  `estiba-backoffice-v2`, al arrancar se convierte (ids de semillas por su UUID, creadas
+  con UUID nuevo y su código, ids de persona por su UUID), se guarda como v3 y se borra la
+  v2. El script de `index.html` lee el tema de v3 y, si no existe, de v2.
 
 ## Variables de entorno
 

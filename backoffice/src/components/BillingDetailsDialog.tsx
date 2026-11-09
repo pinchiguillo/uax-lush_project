@@ -156,7 +156,7 @@ export function BillingDetailsDialog({
       }
     >
       <form id="bd-form" className="ao-form" noValidate onSubmit={submit}>
-        <EsOrgContext name={org.name} id={org.id} />
+        <EsOrgContext name={org.name} code={org.code} />
         <p id="bd-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
           Todos los campos son obligatorios. El cambio queda en Auditoría.
         </p>

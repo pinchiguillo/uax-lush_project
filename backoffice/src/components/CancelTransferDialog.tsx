@@ -65,7 +65,7 @@ export function CancelTransferDialog({
           <strong>{org.owner}</strong>. La cancelación queda registrada en
           Auditoría.
         </p>
-        <EsOrgContext name={org.name} id={org.id} />
+        <EsOrgContext name={org.name} code={org.code} />
         {failure && (
           <div className="es-alert es-alert--danger" role="alert">
             <div className="es-alert__body">

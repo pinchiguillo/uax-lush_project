@@ -18,6 +18,7 @@ import {
   splitAlerts,
 } from "./consumers/filters";
 import { isFailing } from "./consumers/status";
+import { ORG, UNKNOWN_ID } from "./consumers/testIds";
 import { Audit } from "./pages/Audit";
 import { Billing } from "./pages/Billing";
 import { Dashboard } from "./pages/Dashboard";
@@ -76,11 +77,11 @@ const pages: [string, string][] = [
   ["/", "Requiere atención"],
   ["/organizations", "Mostrando 1–12 de 151"],
   ["/organizations?status=En+prueba", "Mostrando 1–5 de 5"],
-  ["/organizations/ORG-0412", "Norvia Distribución, S.L."],
-  ["/organizations/ORG-0219", "Sin contacto principal"],
-  ["/organizations/ORG-9999", "No encontramos esta organización"],
-  ["/organizations/ORG-0412/support/new", "Entrar en solo lectura"],
-  ["/organizations/ORG-0738/support/new", "Sin personas para ver"],
+  [`/organizations/${ORG["ORG-0412"]}`, "Norvia Distribución, S.L."],
+  [`/organizations/${ORG["ORG-0219"]}`, "Sin contacto principal"],
+  [`/organizations/${UNKNOWN_ID}`, "No encontramos esta organización"],
+  [`/organizations/${ORG["ORG-0412"]}/support/new`, "Entrar en solo lectura"],
+  [`/organizations/${ORG["ORG-0738"]}/support/new`, "Sin personas para ver"],
   ["/people", "Escribe un nombre o un correo para buscar"],
   ["/people?q=jorg", "6 personas coinciden"],
   ["/billing", "FAC-2026-1342"],
@@ -136,7 +137,7 @@ describe("rutas", () => {
 
   it("la ficha muestra los datos de facturación una sola vez", () => {
     {
-      const html = render("/organizations/ORG-0412");
+      const html = render(`/organizations/${ORG["ORG-0412"]}`);
       expect(html).toContain("Datos de facturación");
       expect(html).toContain("Av. de la Industria 14, 28823 Coslada (Madrid)");
       expect(html.split("Tarjeta acabada en 4242")).toHaveLength(2);
@@ -144,14 +145,41 @@ describe("rutas", () => {
     }
   });
 
+  it("las rutas de organización usan el UUID, no el código", () => {
+    for (const org of organizations) {
+      expect(org.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(org.code).toMatch(/^ORG-\d{4}$/);
+    }
+    const html = render("/organizations");
+    for (const org of organizations.slice(0, 12)) {
+      expect(html).toContain(`href="/organizations/${org.id}"`);
+      expect(html).not.toContain(`/organizations/${org.code}`);
+    }
+    const ficha = render(`/organizations/${ORG["ORG-0412"]}`);
+    expect(ficha).toContain(`/organizations/${ORG["ORG-0412"]}/support/new`);
+    expect(ficha).not.toContain("/organizations/ORG-");
+  });
+
+  it.each([
+    ["la ficha", "/organizations/ORG-0412"],
+    ["soporte", "/organizations/ORG-0412/support/new"],
+  ])("%s: un código ORG en la URL no resuelve", (_, url) => {
+    const html = render(url);
+    expect(html).not.toContain("Norvia Distribución");
+    expect(html).not.toContain("Entrar en solo lectura");
+    expect(html).toContain("No encontramos esta organización");
+  });
+
   it("la ficha enlaza a las facturas de esa organización", () => {
-    expect(render("/organizations/ORG-0466")).toContain(
-      'href="/billing?organization=ORG-0466&amp;tab=all"',
+    expect(render(`/organizations/${ORG["ORG-0466"]}`)).toContain(
+      `href="/billing?organization=${ORG["ORG-0466"]}&amp;tab=all"`,
     );
   });
 
   it("Cobros filtra por id de organización y lee la pestaña de la URL", () => {
-    const html = render("/billing?organization=ORG-0412&tab=all");
+    const html = render(`/billing?organization=${ORG["ORG-0412"]}&tab=all`);
     expect(html).toContain("FAC-2026-1331");
     expect(html).not.toContain("FAC-2026-1342");
     expect(html).toContain("Norvia Distribución");
@@ -202,7 +230,7 @@ describe("Tarjetas de información", () => {
       };
     });
 
-  it.each(["/", "/billing?organization=ORG-0377"])(
+  it.each(["/", `/billing?organization=${ORG["ORG-0377"]}`])(
     "%s: cada tarjeta es un único enlace con Ver más",
     (url) => {
       const found = cards(render(url));
@@ -216,13 +244,13 @@ describe("Tarjetas de información", () => {
   );
 
   it("Cobros: las tarjetas llevan a su pestaña y conservan la organización", () => {
-    const hrefs = cards(render("/billing?organization=ORG-0377")).map(
+    const hrefs = cards(render(`/billing?organization=${ORG["ORG-0377"]}`)).map(
       (c) => c.href,
     );
     expect(hrefs).toEqual([
-      "/billing?organization=ORG-0377",
-      "/billing?organization=ORG-0377&tab=pending",
-      "/billing?organization=ORG-0377&tab=paid",
+      `/billing?organization=${ORG["ORG-0377"]}`,
+      `/billing?organization=${ORG["ORG-0377"]}&tab=pending`,
+      `/billing?organization=${ORG["ORG-0377"]}&tab=paid`,
     ]);
   });
 });
@@ -257,7 +285,7 @@ describe("CSS de las páginas", () => {
   });
 
   it("la raíz de cada pantalla es de esa pantalla", () => {
-    const setup = render("/organizations/ORG-0412/support/new");
+    const setup = render(`/organizations/${ORG["ORG-0412"]}/support/new`);
     const session = render("/support-preview");
     expect(setup).toContain("page-support-setup");
     expect(setup).not.toMatch(/class="page-support"/);
@@ -378,7 +406,7 @@ describe("filtros", () => {
 
   it("Organizaciones: estado, plan, gestor y provincia se combinan", () => {
     const ids = (f: Parameters<typeof filterOrganizations>[1]) =>
-      filterOrganizations(organizations, f).map((o) => o.id);
+      filterOrganizations(organizations, f).map((o) => o.code);
     expect(ids({ status: "Baja" })).toEqual(["ORG-0184"]);
     expect(ids({ plan: "Básico", owner: "Óscar Pita" })).toEqual([
       "ORG-0466",
@@ -396,7 +424,7 @@ describe("filtros", () => {
 
   it("Organizaciones: la búsqueda ignora tildes y mira CIF y código", () => {
     const hit = (query: string) =>
-      filterOrganizations(organizations, { query }).map((o) => o.id);
+      filterOrganizations(organizations, { query }).map((o) => o.code);
     expect(hit("norvia")).toEqual(["ORG-0412"]);
     expect(hit(" FRIO ")).toEqual(["ORG-0219"]);
     expect(hit("b15392847")).toEqual(["ORG-0341"]);
@@ -409,7 +437,7 @@ describe("filtros", () => {
     expect(isNearLimit(8, 10)).toBe(false);
     expect(isNearLimit(1, 1)).toBe(false);
     expect(
-      filterOrganizations(organizations, { near: true }).map((o) => o.id),
+      filterOrganizations(organizations, { near: true }).map((o) => o.code),
     ).toEqual(["ORG-0341", "ORG-0377", "ORG-0738"]);
   });
 
@@ -417,8 +445,8 @@ describe("filtros", () => {
     const codes = (...args: [Parameters<typeof filterInvoices>[1], string]) =>
       filterInvoices(invoices, ...args, true).map((i) => i.code);
     expect(codes("paid", "")).toEqual(["FAC-2026-1331", "FAC-2026-1298"]);
-    expect(codes("pending", "ORG-0377")).toEqual(["FAC-2026-1412"]);
-    expect(codes("failed", "ORG-0412")).toEqual([]);
+    expect(codes("pending", ORG["ORG-0377"])).toEqual(["FAC-2026-1412"]);
+    expect(codes("failed", ORG["ORG-0412"])).toEqual([]);
     expect(codes("all", "")).toHaveLength(invoices.length);
   });
 
@@ -445,11 +473,11 @@ describe("filtros", () => {
 
   it("Personas: busca en nombre y correo sin tildes", () => {
     expect(filterPeople(people, "jorg")).toHaveLength(6);
-    expect(filterPeople(people, "JORGÉ VIDAL").map((p) => p.id)).toEqual([
-      "jv",
+    expect(filterPeople(people, "JORGÉ VIDAL").map((p) => p.email)).toEqual([
+      "jorge.vidal@example.com",
     ]);
-    expect(filterPeople(people, "jruizprieto").map((p) => p.id)).toEqual([
-      "jrp",
+    expect(filterPeople(people, "jruizprieto").map((p) => p.email)).toEqual([
+      "jruizprieto@example.com",
     ]);
     expect(filterPeople(people, "")).toHaveLength(people.length);
   });
@@ -469,10 +497,11 @@ describe("filtros", () => {
       globalSearch(query, { organizations, people, invoices }).map((r) => r.to);
     expect(search("")).toEqual([]);
     expect(search("FAC-2026-1331")).toEqual([
-      "/billing?organization=ORG-0412&tab=all",
+      `/billing?organization=${ORG["ORG-0412"]}&tab=all`,
     ]);
-    expect(search("B50234671")).toEqual(["/organizations/ORG-0466"]);
+    expect(search("B50234671")).toEqual([`/organizations/${ORG["ORG-0466"]}`]);
     expect(search("jorgina")).toEqual(["/people?q=jorgina.sala%40example.com"]);
+    expect(search("ORG-0412")).toEqual([`/organizations/${ORG["ORG-0412"]}`]);
     expect(render(search("FAC-2026-1331")[0])).toContain("FAC-2026-1331");
   });
 });
@@ -504,6 +533,16 @@ describe("buscador global: secciones", () => {
     expect(labels.indexOf("Norvia Distribución")).toBeLessThan(
       labels.indexOf("Farmadist Noroeste"),
     );
+  });
+
+  it("el código ORG se busca pero el resultado enlaza al UUID", () => {
+    const [hit] = search("org-0412");
+    expect(hit).toMatchObject({
+      key: ORG["ORG-0412"],
+      label: "Norvia Distribución",
+      to: `/organizations/${ORG["ORG-0412"]}`,
+    });
+    expect(hit.to).not.toContain("ORG-");
   });
 
   it("sin texto no devuelve resultados", () => {

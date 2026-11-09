@@ -77,7 +77,7 @@ export function globalSearch(
     ` ${normalizeSearch(text)}`.includes(` ${needle}`);
   const records = [
     ...(scope.organizations ? organizations : [])
-      .filter((o) => hit(`${o.name} ${o.id} ${o.cif}`))
+      .filter((o) => hit(`${o.name} ${o.code} ${o.cif}`))
       .map((o) => ({
         key: o.id,
         label: o.name,
@@ -139,7 +139,7 @@ export function filterOrganizations(
         isNearLimit(o.warehouses, o.maxWh) ||
         isNearLimit(o.people, o.maxPeople)) &&
       (!needle ||
-        normalizeSearch(`${o.name} ${o.cif} ${o.id}`).includes(needle)),
+        normalizeSearch(`${o.name} ${o.cif} ${o.code}`).includes(needle)),
   );
 }
 

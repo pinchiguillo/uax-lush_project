@@ -1,10 +1,12 @@
 import type { InvoiceRecord } from "../../types";
+import { organizationIds } from "./ids";
+import type { OrganizationCode } from "./ids";
 
 const invoice = (
   code: string,
   date: string,
   org: string,
-  orgId: string,
+  orgCode: OrganizationCode,
   orgNote: string,
   amount: number,
   status: InvoiceRecord["status"],
@@ -16,7 +18,7 @@ const invoice = (
   code,
   date,
   org,
-  orgId,
+  orgId: organizationIds[orgCode],
   orgNote,
   amount,
   status,

@@ -11,10 +11,11 @@
       }
     </style>
     <script>
-      /* Antes del primer pintado, para que el oscuro no destelle en claro. Misma clave que consumers/backoffice.ts. */
+      /* Antes del primer pintado, para que el oscuro no destelle en claro. Misma clave que consumers/backoffice.ts; la v2 solo se lee en la primera carga tras actualizar, antes de que se migre. */
       try {
         const { theme } = JSON.parse(
-          localStorage.getItem("estiba-backoffice-v2"),
+          localStorage.getItem("estiba-backoffice-v3") ??
+            localStorage.getItem("estiba-backoffice-v2"),
         ).preferences;
         if (
           theme === "dark" ||

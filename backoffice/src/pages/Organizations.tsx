@@ -94,7 +94,7 @@ export function Organizations() {
   const exportRows = () => [
     ["Código", "Nombre", "CIF", "Plan", "Estado", "Almacenes", "Personas", "Alta", "Última actividad", "Gestor de cuenta"],
     ...sorted.map((o) => [
-      o.id,
+      o.code,
       o.name,
       o.cif,
       o.plan,
@@ -276,7 +276,7 @@ export function Organizations() {
                             className="es-code es-code--plain"
                             style={{ fontSize: 12 }}
                           >
-                            {o.id}
+                            {o.code}
                           </span>
                           <span>CIF {o.cif}</span>
                         </span>

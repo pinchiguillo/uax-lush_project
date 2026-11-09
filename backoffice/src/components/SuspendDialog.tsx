@@ -95,7 +95,7 @@ export function SuspendDialog({
           Nadie de la organización podrá entrar en Estiba mientras siga
           suspendida.
         </p>
-        <EsOrgContext name={org.name} id={org.id} />
+        <EsOrgContext name={org.name} code={org.code} />
 
         {failure && (
           <div className="es-alert es-alert--danger" role="alert">

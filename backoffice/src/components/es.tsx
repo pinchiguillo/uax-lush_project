@@ -131,14 +131,14 @@ export function EsDialog({
   );
 }
 
-export function EsOrgContext({ name, id }: { name: string; id: string }) {
+export function EsOrgContext({ name, code }: { name: string; code?: string }) {
   return (
     <div className="es-dialog__context">
       <span className="es-avatar es-avatar--org es-avatar--sm" aria-hidden="true">
         {initials(name)}
       </span>
       <strong>{name}</strong>
-      <span className="es-code es-code--plain">{id}</span>
+      {code && <span className="es-code es-code--plain">{code}</span>}
     </div>
   );
 }

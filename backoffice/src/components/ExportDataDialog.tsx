@@ -71,7 +71,7 @@ export function ExportDataDialog({
         <p id="ex-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
           La exportación incluirá su ficha, sus almacenes y sus personas.
         </p>
-        <EsOrgContext name={org.name} id={org.id} />
+        <EsOrgContext name={org.name} code={org.code} />
 
         {failure && (
           <div className="es-alert es-alert--danger" role="alert">

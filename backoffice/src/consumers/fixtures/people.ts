@@ -1,4 +1,5 @@
 import type { DirectoryPerson } from "../../types";
+import { organizationIds, personIds } from "./ids";
 
 const mfaApp = "Activa, con app de autenticación";
 const passwordLink = {
@@ -8,7 +9,7 @@ const passwordLink = {
 
 export const people: DirectoryPerson[] = [
   {
-    id: "jr",
+    id: personIds.jr,
     name: "Jorge Ruiz",
     email: "jorge.ruiz@example.com",
     status: "Activa",
@@ -20,7 +21,7 @@ export const people: DirectoryPerson[] = [
     orgs: [
       {
         name: "Norvia Distribución",
-        orgId: "ORG-0412",
+        orgId: organizationIds["ORG-0412"],
         role: "Responsable",
         warehouses: [
           { code: "BCN-02", tone: 2, role: "Responsable" },
@@ -44,7 +45,7 @@ export const people: DirectoryPerson[] = [
     resetReason: "SOP-2290: ha cambiado de móvil",
   },
   {
-    id: "jm",
+    id: personIds.jm,
     name: "Jorge Martín",
     email: "jorge.martin@example.com",
     status: "Activa",
@@ -56,7 +57,7 @@ export const people: DirectoryPerson[] = [
     orgs: [
       {
         name: "Papelera del Turia",
-        orgId: "ORG-0326",
+        orgId: organizationIds["ORG-0326"],
         role: "Solo consulta",
         warehouses: [],
         note: "En los 6 almacenes",
@@ -65,7 +66,7 @@ export const people: DirectoryPerson[] = [
     action: passwordLink,
   },
   {
-    id: "js",
+    id: personIds.js,
     name: "Jorgina Sala",
     email: "jorgina.sala@example.com",
     status: "Activa",
@@ -77,14 +78,14 @@ export const people: DirectoryPerson[] = [
     orgs: [
       {
         name: "Agroval Cooperativa",
-        orgId: "ORG-0377",
+        orgId: organizationIds["ORG-0377"],
         role: "Administradora",
         warehouses: [],
         note: "En los 2 almacenes",
       },
       {
         name: "Bodegas Ribera Alta",
-        orgId: "ORG-0198",
+        orgId: organizationIds["ORG-0198"],
         role: "Solo consulta",
         warehouses: [],
         note: "En los 2 almacenes",
@@ -93,7 +94,7 @@ export const people: DirectoryPerson[] = [
     action: passwordLink,
   },
   {
-    id: "jrp",
+    id: personIds.jrp,
     name: "Jorge Ruiz Prieto",
     email: "jruizprieto@example.com",
     status: "Activa",
@@ -105,7 +106,7 @@ export const people: DirectoryPerson[] = [
     orgs: [
       {
         name: "Frío Levante",
-        orgId: "ORG-0219",
+        orgId: organizationIds["ORG-0219"],
         role: "Operario",
         warehouses: [],
         note: "En 1 de los 2 almacenes",
@@ -119,7 +120,7 @@ export const people: DirectoryPerson[] = [
     action: passwordLink,
   },
   {
-    id: "jp",
+    id: personIds.jp,
     name: "",
     email: "jorge.p@example.com",
     status: "Invitación pendiente",
@@ -131,7 +132,7 @@ export const people: DirectoryPerson[] = [
     orgs: [
       {
         name: "Mercado Hostelero del Sur",
-        orgId: "ORG-0738",
+        orgId: organizationIds["ORG-0738"],
         role: "Operario",
         warehouses: [],
         note: "Invitado por Elena Ortiz",
@@ -149,7 +150,7 @@ export const people: DirectoryPerson[] = [
     },
   },
   {
-    id: "jv",
+    id: personIds.jv,
     name: "Jorge Vidal",
     email: "jorge.vidal@example.com",
     status: "Bloqueada",
@@ -161,7 +162,7 @@ export const people: DirectoryPerson[] = [
     orgs: [
       {
         name: "Química Nervión",
-        orgId: "ORG-0484",
+        orgId: organizationIds["ORG-0484"],
         role: "Responsable",
         warehouses: [],
         note: "En el único almacén",

@@ -77,9 +77,9 @@ export function validateOrganization(
   return errors;
 }
 
-export const nextOrganizationCode = (ids: string[]) => {
-  const highest = ids.reduce((max, id) => {
-    const n = /^ORG-(\d+)$/.exec(id);
+export const nextOrganizationCode = (codes: string[]) => {
+  const highest = codes.reduce((max, code) => {
+    const n = /^ORG-(\d+)$/.exec(code);
     return n ? Math.max(max, Number(n[1])) : max;
   }, 0);
   return `ORG-${String(highest + 1).padStart(4, "0")}`;
