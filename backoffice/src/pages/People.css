@@ -59,6 +59,10 @@
   .es-row-link:focus-visible {
     outline: 0;
   }
+  .es-row-link:not(:focus-visible),
+  .es-row-link:not(:focus-visible):hover {
+    text-decoration: none;
+  }
   .pane-scrim {
     display: none;
     position: fixed;
