@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import { EsDialog, EsEmpty, EsNotice, EsTabs, EsToast } from "../components/es";
+import { useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { EsDialog, EsEmpty, EsNotice, EsTabPanel, EsTabs, EsToast } from "../components/es";
 import { BillingDetailsDialog } from "../components/BillingDetailsDialog";
 import { BillingDetailsList } from "../components/BillingDetailsList";
 import { ChangeOwnerDialog } from "../components/ChangeOwnerDialog";
@@ -109,8 +110,8 @@ function ActivityFeed({ items }: { items: OrganizationActivity[] }) {
 
 function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
   return (
-    <div style={{ overflowX: "auto" }}>
-      <table className="es-table" style={{ minWidth: 620 }}>
+    <div role="region" aria-label="Almacenes" tabIndex={0} className="ficha-scroll">
+      <table className="es-table ficha-table--wide" aria-labelledby="t-alm">
         <thead>
           <tr>
             <th scope="col">Almacén</th>
@@ -127,7 +128,7 @@ function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
         <tbody>
           {items.map((w) => (
             <tr key={w.code}>
-              <td style={{ height: 56 }}>
+              <th scope="row" className="ficha-row-head" style={{ height: 56 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
                   <span className={`es-wh es-wh--${w.tone}`}>{w.code}</span>
                   <div className="es-cell-title">
@@ -135,7 +136,7 @@ function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
                     <span className="es-cell-title__sub">{w.city}</span>
                   </div>
                 </div>
-              </td>
+              </th>
               <td className="es-num">{fmt(w.locations)}</td>
               <td style={{ width: 180 }}>
                 <div
@@ -144,6 +145,7 @@ function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
                   aria-valuenow={w.occupancy}
                   aria-valuemin={0}
                   aria-valuemax={100}
+                  aria-valuetext={`${w.occupancy} %${w.occupancy >= 95 ? ", crítica" : w.occupancy >= 85 ? ", alta" : ""}`}
                   aria-label={`Ocupación de ${w.code}`}
                 >
                   <div className="es-cap__track">
@@ -174,7 +176,7 @@ function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
 
 function NoteBlock({ note }: { note: OrganizationNote }) {
   return (
-    <div className="bo-note">
+    <li className="bo-note">
       {note.pinned ? (
         <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <span className="es-pill">Fijada</span>
@@ -190,28 +192,62 @@ function NoteBlock({ note }: { note: OrganizationNote }) {
       <p className="body-sm" style={{ margin: 0 }}>
         {note.text}
       </p>
-    </div>
+    </li>
   );
 }
 
 export function OrganizationDetail() {
   const { id = "" } = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const state = useBackoffice();
   const [tab, setTab] = useState<TabKey>("summary");
+  const tabsId = useId();
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [notice, setNotice] = useState("");
   const [manage, setManage] = useState<Manage | null>(null);
-  const [toast, setToast] = useState("");
+  const [toast, setToastText] = useState("");
+  // El contador fuerza un nuevo anuncio aunque el texto del aviso se repita.
+  const [toastN, setToastN] = useState(0);
+  const setToast = (text: string) => {
+    setToastText(text);
+    setToastN((n) => n + 1);
+  };
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [noteError, setNoteError] = useState("");
+  const noteRef = useRef<HTMLTextAreaElement>(null);
   const [saving, setSaving] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  // Al cancelar «Entrar como soporte» la ficha se remonta: devolvemos el foco
+  // al enlace disparador (tras el foco al h1 de FocusOnNavigate). El estado se
+  // limpia al consumirlo para que recargar o volver con atrás/adelante no repita
+  // el salto de foco.
+  const returnFocus = (location.state as { returnFocus?: boolean } | null)
+    ?.returnFocus;
+  useEffect(() => {
+    if (!returnFocus) return;
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => {
+        document.getElementById("entrar-soporte")?.focus();
+        navigate(location.pathname + location.search, {
+          replace: true,
+          state: null,
+        });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, [returnFocus, navigate, location.pathname, location.search]);
   const {
     open: menuOpen,
     setOpen: setMenuOpen,
     ref: menuRef,
-  } = usePopover();
-  const menuButton = useRef<HTMLButtonElement>(null);
+  } = usePopover({ triggerRef: menuButton });
+  const manageMenuId = useId();
   const restoreFocus = useRef(false);
 
   const dialogOpen = confirm !== null || notice !== "" || manage !== null;
@@ -231,12 +267,13 @@ export function OrganizationDetail() {
 
   if (!org) {
     return (
-      <main id="main" className="page-ficha" style={pageStyle}>
+      <main id="main" tabIndex={-1} className="page-ficha" style={pageStyle}>
         <section className="es-card">
           <EsEmpty
             icon="organization"
             title="No encontramos esta organización"
-            text={`No hay ninguna organización con el código ${id}.`}
+            as="h1"
+            text="No hay ninguna organización con este identificador."
           >
             <Link className="es-link" to="/organizations">
               Volver a Organizaciones
@@ -271,7 +308,6 @@ export function OrganizationDetail() {
     ...u,
     value: `${fmt(u.n)} de ${fmt(u.max)}`,
     pct: u.max ? Math.round((u.n / u.max) * 1000) / 10 : 0,
-    aria: `${u.label}: ${fmt(u.n)} de ${fmt(u.max)}`,
   }));
   const limits = uso
     .slice(0, 2)
@@ -307,8 +343,13 @@ export function OrganizationDetail() {
     try {
       await backofficeConsumer.addOrganizationNote(org.id, noteText);
       setNoteOpen(false);
+      setToast("Nota añadida y visible solo para el equipo de Estiba.");
     } catch (e) {
-      setNoteError(e instanceof Error ? e.message : "No se pudo guardar la nota.");
+      // flushSync: el DOM ya refleja aria-invalid y el error antes de enfocar el campo.
+      flushSync(() =>
+        setNoteError(e instanceof Error ? e.message : "No se pudo guardar la nota."),
+      );
+      noteRef.current?.focus();
     } finally {
       setSaving(false);
     }
@@ -343,7 +384,8 @@ export function OrganizationDetail() {
     >
       <div className="es-card__head">
         <h2 className="es-card__title" id="t-alm">
-          Almacenes<span className="es-count">{warehouseCount}</span>
+          Almacenes{" "}
+          <span className="es-count">{warehouseCount}</span>
         </h2>
       </div>
       {warehouses.length ? (
@@ -400,15 +442,16 @@ export function OrganizationDetail() {
     >
       <div className="es-card__head">
         <h2 className="es-card__title" id="t-per">
-          Personas<span className="es-count">{org.people}</span>
+          Personas{" "}
+          <span className="es-count">{org.people}</span>
         </h2>
         <Link className="es-link" to="/people" style={{ fontSize: 13 }}>
-          Ver todas las personas
+          Ir al directorio de personas
         </Link>
       </div>
       {people.length ? (
-        <div style={{ overflowX: "auto" }}>
-          <table className="es-table" style={{ minWidth: 560 }}>
+        <div role="region" aria-label="Personas" tabIndex={0} className="ficha-scroll">
+          <table className="es-table ficha-table--narrow" aria-labelledby="t-per">
             <thead>
               <tr>
                 <th scope="col">Persona</th>
@@ -422,7 +465,11 @@ export function OrganizationDetail() {
                 const link = p.orgs.find((o) => o.orgId === org.id);
                 return (
                   <tr key={p.id}>
-                    <td style={{ height: 56 }}>
+                    <th
+                      scope="row"
+                      className="ficha-row-head"
+                      style={{ height: 56 }}
+                    >
                       <div
                         style={{ display: "flex", alignItems: "center", gap: 12 }}
                       >
@@ -438,7 +485,7 @@ export function OrganizationDetail() {
                           </span>
                         </div>
                       </div>
-                    </td>
+                    </th>
                     <td>{link?.role}</td>
                     <td>
                       <span className={personPill[p.status]}>{p.status}</span>
@@ -485,8 +532,8 @@ export function OrganizationDetail() {
         </Link>
       </div>
       {invoices.length ? (
-        <div style={{ overflowX: "auto" }}>
-          <table className="es-table" style={{ minWidth: 560 }}>
+        <div role="region" aria-label="Facturas" tabIndex={0} className="ficha-scroll">
+          <table className="es-table ficha-table--narrow" aria-labelledby="t-fac">
             <thead>
               <tr>
                 <th scope="col">Factura</th>
@@ -500,9 +547,9 @@ export function OrganizationDetail() {
             <tbody>
               {invoices.map((inv) => (
                 <tr key={inv.code}>
-                  <td style={{ height: 56 }}>
+                  <th scope="row" className="ficha-row-head" style={{ height: 56 }}>
                     <span className="es-code es-code--plain">{inv.code}</span>
-                  </td>
+                  </th>
                   <td>{inv.date}</td>
                   <td className="es-num">
                     {eur(inv.amount)}
@@ -536,7 +583,7 @@ export function OrganizationDetail() {
           type="button"
           onClick={() => setManage("billing")}
         >
-          Editar
+          Editar<span className="es-sr-only"> datos de facturación</span>
         </button>
       </div>
       <BillingDetailsList details={org.billingDetails} className="bo-dl" />
@@ -544,7 +591,11 @@ export function OrganizationDetail() {
   );
 
   const notesBody = notes.length ? (
-    notes.map((n, i) => <NoteBlock key={i} note={n} />)
+    <ul role="list" className="bo-notes">
+      {notes.map((n, i) => (
+        <NoteBlock key={i} note={n} />
+      ))}
+    </ul>
   ) : (
     <EsEmpty
       icon="edit"
@@ -557,14 +608,15 @@ export function OrganizationDetail() {
     <section className="es-card" aria-labelledby="t-notas">
       <div className="es-card__head">
         <h2 className="es-card__title" id="t-notas">
-          Notas internas<span className="es-count">{notes.length}</span>
+          Notas internas{" "}
+          <span className="es-count">{notes.length}</span>
         </h2>
         <button
           className="es-btn es-btn--ghost es-btn--sm"
           type="button"
           onClick={openNote}
         >
-          Añadir
+          Añadir<span className="es-sr-only"> nota interna</span>
         </button>
       </div>
       <div
@@ -747,7 +799,8 @@ export function OrganizationDetail() {
                   aria-valuenow={u.n}
                   aria-valuemin={0}
                   aria-valuemax={u.max}
-                  aria-label={u.aria}
+                  aria-valuetext={u.value}
+                  aria-label={u.label}
                 >
                   <div className="es-cap__track">
                     <div className="es-cap__fill" style={{ width: `${u.pct}%` }} />
@@ -770,12 +823,18 @@ export function OrganizationDetail() {
   );
 
   return (
-    <main id="main" className="page-ficha" style={pageStyle}>
+    <main id="main" tabIndex={-1} className="page-ficha" style={pageStyle}>
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <nav className="es-crumbs" aria-label="Ruta">
-          <Link to="/organizations">Organizaciones</Link>
-          <EsIcon name="chevron-right" size="sm" />
-          <span aria-current="page">{org.name}</span>
+        <nav className="es-crumbs" aria-label="Migas de pan">
+          <ol>
+            <li>
+              <Link to="/organizations">Organizaciones</Link>
+              <EsIcon name="chevron-right" size="sm" />
+            </li>
+            <li>
+              <span aria-current="page">{org.name}</span>
+            </li>
+          </ol>
         </nav>
         <div className="es-page-head" style={{ alignItems: "center" }}>
           <div
@@ -809,35 +868,28 @@ export function OrganizationDetail() {
               onClick={openNote}
             >
               <EsIcon name="edit" />
-              Añadir nota
+              Añadir nota<span className="es-sr-only"> interna</span>
             </button>
-            <div style={{ position: "relative" }} ref={menuRef}>
+            <div className="bo-manage" ref={menuRef}>
               <button
                 ref={menuButton}
                 className="es-btn"
                 type="button"
-                aria-haspopup="menu"
                 aria-expanded={menuOpen}
+                aria-controls={menuOpen ? manageMenuId : undefined}
                 onClick={() => setMenuOpen(!menuOpen)}
               >
                 Gestionar organización
               </button>
               {menuOpen && (
                 <div
-                  className="es-menu"
-                  role="menu"
+                  id={manageMenuId}
+                  className="es-menu bo-manage-menu"
+                  role="group"
                   aria-label="Gestionar organización"
-                  style={{
-                    position: "absolute",
-                    right: 0,
-                    top: 44,
-                    width: 280,
-                    zIndex: 40,
-                  }}
                 >
                   <button
                     className="es-menu__item"
-                    role="menuitem"
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
@@ -849,7 +901,6 @@ export function OrganizationDetail() {
                   </button>
                   <button
                     className="es-menu__item"
-                    role="menuitem"
                     type="button"
                     aria-disabled={transfer ? true : undefined}
                     onClick={() => {
@@ -871,7 +922,6 @@ export function OrganizationDetail() {
                   {transfer && (
                     <button
                       className="es-menu__item"
-                      role="menuitem"
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
@@ -884,7 +934,6 @@ export function OrganizationDetail() {
                   )}
                   <button
                     className="es-menu__item"
-                    role="menuitem"
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
@@ -897,7 +946,6 @@ export function OrganizationDetail() {
                   <div className="es-menu__sep" />
                   <button
                     className="es-menu__item es-menu__item--danger"
-                    role="menuitem"
                     type="button"
                     aria-disabled={suspendBlocked ? true : undefined}
                     onClick={() => {
@@ -916,7 +964,6 @@ export function OrganizationDetail() {
                   </button>
                   <button
                     className="es-menu__item es-menu__item--danger"
-                    role="menuitem"
                     type="button"
                     onClick={() => {
                       setMenuOpen(false);
@@ -930,6 +977,7 @@ export function OrganizationDetail() {
               )}
             </div>
             <Link
+              id="entrar-soporte"
               className="es-btn es-btn--primary"
               to={`/organizations/${org.id}/support/new`}
             >
@@ -968,23 +1016,26 @@ export function OrganizationDetail() {
       )}
 
       <EsTabs
+        id={tabsId}
         label="Secciones de la organización"
         tabs={tabs}
         active={tab}
         onChange={setTab}
       />
 
-      {tab === "summary" && summary}
-      {tab === "warehouses" && warehousesCard}
-      {tab === "people" && peopleCard}
-      {tab === "billing" && (
-        <div className="col">
-          {billingCard}
-          {billingDetailsCard}
-        </div>
-      )}
-      {tab === "activity" && activityCard}
-      {tab === "notes" && notesCard}
+      <EsTabPanel id={tabsId} active={tab}>
+        {tab === "summary" && summary}
+        {tab === "warehouses" && warehousesCard}
+        {tab === "people" && peopleCard}
+        {tab === "billing" && (
+          <div className="col">
+            {billingCard}
+            {billingDetailsCard}
+          </div>
+        )}
+        {tab === "activity" && activityCard}
+        {tab === "notes" && notesCard}
+      </EsTabPanel>
 
       {noteOpen && (
         <EsDialog
@@ -1002,8 +1053,11 @@ export function OrganizationDetail() {
               <button
                 className="es-btn es-btn--primary"
                 type="button"
-                disabled={saving}
-                onClick={saveNote}
+                aria-disabled={saving ? true : undefined}
+                onClick={() => {
+                  // aria-disabled (no disabled): el botón conserva el foco mientras guarda.
+                  if (!saving) void saveNote();
+                }}
               >
                 Guardar nota
               </button>
@@ -1017,6 +1071,7 @@ export function OrganizationDetail() {
             <textarea
               className={`es-input${noteError ? " es-input--error" : ""}`}
               id="nota-texto"
+              ref={noteRef}
               rows={4}
               style={{ height: "auto", padding: "8px 12px", resize: "vertical" }}
               value={noteText}
@@ -1028,7 +1083,7 @@ export function OrganizationDetail() {
               }}
             />
             {noteError ? (
-              <span className="es-hint es-hint--error" id="nota-hint">
+              <span className="es-hint es-hint--error" id="nota-hint" role="alert">
                 <EsIcon name="alert" size="sm" />
                 {noteError}
               </span>
@@ -1044,6 +1099,7 @@ export function OrganizationDetail() {
       {confirm && (
         <EsDialog
           title="Dar de baja la organización"
+          describedBy="baja-desc"
           onClose={() => setConfirm(null)}
           footer={
             <>
@@ -1064,11 +1120,14 @@ export function OrganizationDetail() {
             </>
           }
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div
+            id="baja-desc"
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          >
             <p style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
               {`${org.name} pasará a baja y su equipo perderá el acceso a Estiba.`}
             </p>
-            <div className="es-alert" role="note">
+            <div className="es-alert">
               <EsIcon name="info" />
               <div className="es-alert__body">
                 <span className="es-alert__text">
@@ -1154,7 +1213,7 @@ export function OrganizationDetail() {
         />
       )}
 
-      <EsToast message={toast} icon="check" onClose={() => setToast("")} />
+      <EsToast message={toast} nonce={toastN} icon="check" onClose={() => setToast("")} />
       <EsNotice notice={notice} onClose={() => setNotice("")} />
     </main>
   );

@@ -14,7 +14,7 @@ import type {
   NewOrganizationStart,
   OrganizationRecord,
 } from "../types";
-import { EsDialog } from "./es";
+import { EsDialog, EsSegmented } from "./es";
 import { planTerms } from "./helpers";
 import { EsIcon } from "./icons";
 
@@ -63,7 +63,8 @@ export function AddOrganizationDialog({
     const target = document.getElementById(FIELD_IDS[first]);
     (target?.matches("button, input, select")
       ? target
-      : target?.querySelector<HTMLElement>("button")
+      : (target?.querySelector<HTMLElement>("input:checked") ??
+        target?.querySelector<HTMLElement>("input"))
     )?.focus();
   }, [errors]);
 
@@ -109,6 +110,7 @@ export function AddOrganizationDialog({
   const field = (key: NewOrganizationField, note?: string) => ({
     id: FIELD_IDS[key],
     "aria-invalid": Boolean(errors[key]),
+    "aria-required": true,
     "aria-describedby":
       [note, errors[key] && `${FIELD_IDS[key]}-error`]
         .filter(Boolean)
@@ -145,7 +147,7 @@ export function AddOrganizationDialog({
             className="es-btn es-btn--primary"
             type="submit"
             form="ao-form"
-            disabled={saving}
+            aria-disabled={saving || undefined}
           >
             <EsIcon name="plus" />
             Añadir organización
@@ -157,10 +159,16 @@ export function AddOrganizationDialog({
         id="ao-form"
         className="ao-form"
         noValidate
+        aria-busy={saving}
         onSubmit={submit}
       >
+        {/* Siempre montada para que el cambio de texto se anuncie. */}
+        <div className="es-sr-only" role="status">
+          {saving ? "Guardando…" : ""}
+        </div>
         <p id="ao-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
-          Da de alta a un cliente con su plan y su administrador.
+          Da de alta a un cliente con su plan y su administrador. Todos los campos son
+          obligatorios.
         </p>
 
         {failure && (
@@ -231,29 +239,22 @@ export function AddOrganizationDialog({
           <span className="es-label" id="ao-plan-label">
             Plan
           </span>
-          <div
-            className="es-seg"
+          <EsSegmented
+            name="ao-plan"
             id="ao-plan"
-            role="group"
-            aria-labelledby="ao-plan-label"
-            aria-describedby="ao-plan-hint"
+            labelledBy="ao-plan-label"
+            describedBy={`ao-plan-hint${errors.plan ? " ao-plan-error" : ""}`}
+            invalid={Boolean(errors.plan)}
             style={{ alignSelf: "flex-start" }}
-          >
-            {catalog.plans.map((p) => (
-              <button
-                key={p.name}
-                className={`es-seg__btn${values.plan === p.name ? " is-active" : ""}`}
-                type="button"
-                aria-pressed={values.plan === p.name}
-                onClick={() => set("plan", p.name)}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-          <span className="es-hint" id="ao-plan-hint">
+            options={catalog.plans.map((p) => ({ value: p.name, label: p.name }))}
+            value={values.plan}
+            onChange={(name) => set("plan", name)}
+          />
+          {/* Siempre montado y con aria-live para anunciar las condiciones al cambiar de plan. */}
+          <span className="es-hint" id="ao-plan-hint" aria-live="polite">
             {planTerms(plan)}
           </span>
+          {fieldError("plan")}
         </div>
 
         <div className="es-field">
@@ -268,28 +269,20 @@ export function AddOrganizationDialog({
               gap: "8px 12px",
             }}
           >
-            <div
-              className="es-seg"
+            <EsSegmented
+              name="ao-start"
               id="ao-start"
-              role="group"
-              aria-labelledby="ao-start-label"
-              aria-describedby="ao-start-hint"
-            >
-              {STARTS.map((s) => (
-                <button
-                  key={s}
-                  className={`es-seg__btn${values.start === s ? " is-active" : ""}`}
-                  type="button"
-                  aria-pressed={values.start === s}
-                  onClick={() => set("start", s)}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
+              labelledBy="ao-start-label"
+              describedBy={`ao-start-hint${errors.start ? " ao-start-error" : ""}`}
+              invalid={Boolean(errors.start)}
+              options={STARTS.map((s) => ({ value: s, label: s }))}
+              value={values.start}
+              onChange={(s) => set("start", s)}
+            />
             <span
               className="body-sm"
               id="ao-start-hint"
+              aria-live="polite"
               style={{ color: "var(--ink-tertiary)" }}
             >
               {values.start === "En prueba"
@@ -297,6 +290,7 @@ export function AddOrganizationDialog({
                 : "Sin periodo de prueba."}
             </span>
           </div>
+          {fieldError("start")}
         </div>
 
         <div className="es-field">
@@ -320,6 +314,7 @@ export function AddOrganizationDialog({
         <div
           role="group"
           aria-labelledby="ao-admin-title"
+          aria-describedby="ao-admin-hint"
           style={{
             display: "flex",
             flexDirection: "column",
@@ -367,7 +362,7 @@ export function AddOrganizationDialog({
                 value={values.adminEmail}
                 onChange={(e) => set("adminEmail", e.target.value)}
                 placeholder="nombre@empresa.es"
-                {...field("adminEmail", "ao-admin-hint")}
+                {...field("adminEmail")}
               />
               {fieldError("adminEmail")}
             </div>

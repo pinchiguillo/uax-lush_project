@@ -109,7 +109,7 @@ export function SuspendDialog({
 
         <div className="es-field">
           <label className="es-label" htmlFor="su-reason">
-            Motivo
+            Motivo <span className="es-label__opt">(obligatorio)</span>
           </label>
           <textarea
             className={`es-input${errors.reason ? " es-input--error" : ""}`}
@@ -117,6 +117,7 @@ export function SuspendDialog({
             rows={3}
             style={{ height: "auto", padding: "8px 12px", resize: "vertical" }}
             value={reason}
+            aria-required="true"
             aria-invalid={Boolean(errors.reason)}
             aria-describedby="su-reason-hint"
             onChange={(e) => {

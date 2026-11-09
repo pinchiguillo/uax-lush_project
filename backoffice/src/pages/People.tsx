@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { EsToast } from "../components/es";
 import { initials, usePopover } from "../components/helpers";
@@ -110,7 +110,12 @@ export function People() {
   const ownNavigation = useRef(false);
   const [dlg, setDlg] = useState<PersonActionKind | null>(null);
   const [toast, setToast] = useState("");
-  const { open: menuOpen, setOpen: setMenuOpen, ref: menuRef } = usePopover();
+  const adminRef = useRef<HTMLButtonElement>(null);
+  const {
+    open: menuOpen,
+    setOpen: setMenuOpen,
+    ref: menuRef,
+  } = usePopover({ triggerRef: adminRef });
 
   /* El buscador global y el menú lateral navegan con esta página ya montada. */
   useEffect(() => {
@@ -143,30 +148,116 @@ export function People() {
     }
   };
 
-  const pick = (id: string) => setSelId(id);
+  // El foco pasa al panel solo cuando la selección la origina el usuario,
+  // no cuando viene de la URL al cargar.
+  const paneTitleRef = useRef<HTMLHeadingElement>(null);
+  const focusPane = useRef(false);
+  const pick = (id: string) => {
+    if (id === selId) {
+      // Misma fila: setSelId no cambia y el efecto no corre; se enfoca directo.
+      paneTitleRef.current?.focus();
+      return;
+    }
+    focusPane.current = true;
+    setSelId(id);
+  };
+  useEffect(() => {
+    if (!selId) {
+      focusPane.current = false;
+      return;
+    }
+    if (!focusPane.current) return;
+    focusPane.current = false;
+    paneTitleRef.current?.focus();
+  }, [selId]);
 
+  // El foco vuelve a la fila tras el commit, cuando el fondo ya no es inerte:
+  // con un setTimeout podía llegar antes y caer en <body>.
+  const returnTo = useRef<string | null>(null);
   const closePane = () => {
-    const id = selId;
+    returnTo.current = selId;
+    focusPane.current = false;
     setSelId(null);
     setMenuOpen(false);
-    setTimeout(() => {
-      document
-        .querySelector<HTMLElement>(`tr[data-person="${id}"] button`)
-        ?.focus();
+  };
+  useEffect(() => {
+    if (selId || !returnTo.current) return;
+    const id = returnTo.current;
+    returnTo.current = null;
+    document
+      .querySelector<HTMLElement>(`tr[data-person="${id}"] button`)
+      ?.focus();
+  }, [selId]);
+
+  // En ≤1180 px (mismo punto de corte que People.css) el panel se superpone
+  // como un modal: el fondo queda inerte y Tab no sale del panel.
+  const [overlay, setOverlay] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1180px)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(max-width: 1180px)");
+    const onChange = () => setOverlay(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const modalPane = overlay && cur !== null;
+  // El marco del shell (skip link, barra superior, menú lateral) también queda
+  // inerte mientras el panel es modal; <main> ya lo es vía su atributo.
+  useEffect(() => {
+    if (!modalPane) return;
+    const marked: Element[] = [];
+    document.querySelectorAll(".shell > *").forEach((el) => {
+      if (el.classList.contains("shell-body") || el.hasAttribute("inert"))
+        return;
+      el.setAttribute("inert", "");
+      marked.push(el);
     });
+    return () => marked.forEach((el) => el.removeAttribute("inert"));
+  }, [modalPane]);
+  // Si el panel pasa a modal con el foco fuera (buscador global, menú lateral
+  // o cambio de anchura), ese foco queda inerte: se lleva al título del panel.
+  useEffect(() => {
+    if (!modalPane) return;
+    const title = paneTitleRef.current;
+    const pane = title?.closest("aside");
+    if (!title || (pane && pane.contains(document.activeElement))) return;
+    title.focus();
+  }, [modalPane]);
+  const trapTab = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (!modalPane || e.key !== "Tab" || e.defaultPrevented) return;
+    const items = Array.from(
+      e.currentTarget.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.getClientRects().length > 0);
+    if (items.length === 0) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === e.currentTarget || active === paneTitleRef.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && active === last) {
+      e.preventDefault();
+      first.focus();
+    }
   };
 
-  const escapable = cur !== null && dlg === null && !menuOpen;
-  useEffect(() => {
-    if (!escapable) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) closePane();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+  // Escape solo cierra el panel si el foco está dentro de él (no el buscador
+  // global, Preferencias, el menú de cuenta ni el campo de búsqueda).
+  const onPaneKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    trapTab(e);
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (dlg !== null || menuOpen) return;
+    e.preventDefault();
+    closePane();
+  };
 
-  const adminRef = useRef<HTMLButtonElement>(null);
   const closeDialog = () => {
     setDlg(null);
     setTimeout(() => {
@@ -199,6 +290,8 @@ export function People() {
     <div className={`work page-people${cur ? " has-pane" : ""}`}>
       <main
         id="main"
+        tabIndex={-1}
+        inert={modalPane || undefined}
         style={{
           display: "flex",
           flexDirection: "column",
@@ -220,15 +313,18 @@ export function People() {
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <label className="es-label" htmlFor="bo-people-search">
+            Nombre o correo
+          </label>
           <div className="es-input-group" style={{ maxWidth: 520 }}>
             <EsIcon name="search" />
             <input
+              id="bo-people-search"
               className="es-input es-input--lg"
               type="search"
               value={q}
               onChange={(e) => search(e.target.value)}
               placeholder="Nombre o correo"
-              aria-label="Buscar personas por nombre o correo"
               aria-describedby="bo-res"
             />
           </div>
@@ -245,6 +341,7 @@ export function People() {
         {match.length > 0 ? (
           <div className="es-table-wrap" style={{ overflowX: "auto" }}>
             <table className="es-table" style={{ minWidth: 640 }}>
+              <caption className="es-sr-only">Personas del directorio</caption>
               <thead>
                 <tr>
                   <th scope="col">Persona</th>
@@ -280,6 +377,7 @@ export function People() {
                             className="es-row-link es-cell-title__main"
                             type="button"
                             style={{ display: "block" }}
+                            aria-current={p.id === cur?.id ? "true" : undefined}
                             onClick={(e) => {
                               e.stopPropagation();
                               pick(p.id);
@@ -368,7 +466,11 @@ export function People() {
       {cur && (
         <aside
           className="es-drawer pane is-open"
-          aria-label="Detalle de la persona"
+          aria-label={modalPane ? undefined : "Detalle de la persona"}
+          aria-labelledby={modalPane ? "bo-person-pane-title" : undefined}
+          role={modalPane ? "dialog" : undefined}
+          aria-modal={modalPane || undefined}
+          onKeyDown={onPaneKeyDown}
         >
           <div className="es-drawer__head">
             <Avatar person={cur} large />
@@ -382,6 +484,9 @@ export function People() {
               }}
             >
               <h2
+                ref={paneTitleRef}
+                id="bo-person-pane-title"
+                tabIndex={-1}
                 className="title-section"
                 style={{ margin: 0, overflowWrap: "anywhere" }}
               >
@@ -411,7 +516,7 @@ export function People() {
           </div>
           <div className="es-drawer__body">
             {cur.alert && (
-              <div className={ALERT[cur.alert.tone]} role="status">
+              <div className={ALERT[cur.alert.tone]}>
                 <EsIcon
                   name={cur.alert.tone === "success" ? "check" : "alert"}
                 />
@@ -517,8 +622,8 @@ export function People() {
                 ref={adminRef}
                 className="es-btn"
                 type="button"
-                aria-haspopup="menu"
                 aria-expanded={menuOpen}
+                aria-controls={menuOpen ? "bo-admin-menu" : undefined}
                 onClick={() => {
                   setToast("");
                   setMenuOpen(!menuOpen);
@@ -529,7 +634,8 @@ export function People() {
               {menuOpen && (
                 <div
                   className="es-menu"
-                  role="menu"
+                  id="bo-admin-menu"
+                  role="group"
                   aria-label="Administrar"
                   style={{
                     position: "absolute",
@@ -539,7 +645,7 @@ export function People() {
                     zIndex: 40,
                   }}
                 >
-                  <div className="es-menu__label">
+                  <div className="es-menu__label" aria-hidden="true">
                     Acciones del equipo de Estiba
                   </div>
                   {MENU.filter((m) => m.shown(cur)).map((m) => {
@@ -547,11 +653,10 @@ export function People() {
                     return (
                       <div key={m.kind}>
                         {(m.kind === "block" || m.kind === "unblock") && (
-                          <div className="es-menu__sep" />
+                          <div className="es-menu__sep" aria-hidden="true" />
                         )}
                         <button
                           className={`es-menu__item${m.kind === "block" ? " es-menu__item--danger" : ""}`}
-                          role="menuitem"
                           type="button"
                           aria-disabled={why ? true : undefined}
                           aria-describedby={

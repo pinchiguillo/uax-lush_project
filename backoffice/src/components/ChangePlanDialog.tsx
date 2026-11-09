@@ -32,9 +32,23 @@ export function ChangePlanDialog({
   useEffect(() => {
     if (!focusPending.current) return;
     focusPending.current = false;
-    const target = errors.plan
-      ? document.querySelector<HTMLElement>('#cp-plan input[type="radio"]:checked')
-      : document.getElementById("cp-reason");
+    let target: HTMLElement | null;
+    if (errors.plan) {
+      // El radio marcado puede estar deshabilitado (plan actual que ya excede
+      // sus límites): focus() no haría nada, así que se cae al primer radio
+      // habilitado y, si no hay, al propio grupo.
+      const checked = document.querySelector<HTMLInputElement>(
+        '#cp-plan input[type="radio"]:checked',
+      );
+      target =
+        checked && !checked.disabled
+          ? checked
+          : (document.querySelector<HTMLInputElement>(
+              '#cp-plan input[type="radio"]:not(:disabled)',
+            ) ?? document.getElementById("cp-plan"));
+    } else {
+      target = document.getElementById("cp-reason");
+    }
     target?.focus();
   }, [errors]);
 
@@ -127,7 +141,9 @@ export function ChangePlanDialog({
             className="co-options"
             id="cp-plan"
             role="radiogroup"
+            tabIndex={-1}
             aria-labelledby="cp-plan-label"
+            aria-invalid={Boolean(errors.plan)}
             aria-describedby={errors.plan ? "cp-plan-error" : undefined}
           >
             {catalog.plans.map((p) => {
@@ -144,7 +160,7 @@ export function ChangePlanDialog({
                     value={p.name}
                     checked={plan === p.name}
                     disabled={Boolean(blocked)}
-                    aria-describedby={`cp-opt-${p.name}`}
+                    aria-describedby={`cp-opt-${p.name}${errors.plan ? " cp-plan-error" : ""}`}
                     onChange={() => {
                       setPlan(p.name);
                       clear("plan");
@@ -176,7 +192,7 @@ export function ChangePlanDialog({
 
         <div className="es-field">
           <label className="es-label" htmlFor="cp-reason">
-            Motivo
+            Motivo <span className="es-label__opt">(obligatorio)</span>
           </label>
           <textarea
             className={`es-input${errors.reason ? " es-input--error" : ""}`}
@@ -184,6 +200,7 @@ export function ChangePlanDialog({
             rows={3}
             style={{ height: "auto", padding: "8px 12px", resize: "vertical" }}
             value={reason}
+            aria-required="true"
             aria-invalid={Boolean(errors.reason)}
             aria-describedby={errors.reason ? "cp-reason-error" : "cp-reason-hint"}
             onChange={(e) => {

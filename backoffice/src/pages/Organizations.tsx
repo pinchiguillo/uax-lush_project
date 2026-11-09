@@ -8,7 +8,7 @@ import {
   FilterChip,
 } from "../components/es";
 import { AddOrganizationDialog } from "../components/AddOrganizationDialog";
-import { initials } from "../components/helpers";
+import { initials, useDebouncedAnnouncement } from "../components/helpers";
 import { useBackoffice } from "../consumers/backoffice";
 import { filterOrganizations, isNearLimit } from "../consumers/filters";
 import { statusPill } from "../consumers/status";
@@ -83,6 +83,14 @@ export function Organizations() {
   const from = rows.length ? start + 1 : 0;
   const to = start + rows.length;
 
+  // Recuento para lectores de pantalla: solo el resultado, con pequeño retardo
+  // para no anunciar cada pulsación del buscador.
+  const summary =
+    total === 0 || rows.length === 0
+      ? "Ninguna organización coincide"
+      : `${total} organizaciones, mostrando ${from}–${to}, página ${current + 1} de ${pages}, ordenadas por última actividad ${asc ? "de más antigua a más reciente" : "de más reciente a más antigua"}`;
+  const announced = useDebouncedAnnouncement(summary);
+
   const exportRows = () => [
     ["Código", "Nombre", "CIF", "Plan", "Estado", "Almacenes", "Personas", "Alta", "Última actividad", "Gestor de cuenta"],
     ...sorted.map((o) => [
@@ -102,6 +110,7 @@ export function Organizations() {
   return (
     <main
       id="main"
+      tabIndex={-1}
       className="page-organizations"
       style={{
         display: "flex",
@@ -148,6 +157,8 @@ export function Organizations() {
 
       <EsTabs
         label="Filtrar por estado"
+        variant="filter"
+        announce={false}
         tabs={TABS.map((t) => ({
           key: t.key,
           label: t.label,
@@ -163,7 +174,7 @@ export function Organizations() {
           <input
             className="es-input"
             placeholder="Nombre, CIF o código ORG"
-            aria-label="Buscar organizaciones"
+            aria-label="Buscar organizaciones por nombre, CIF o código ORG"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -216,6 +227,7 @@ export function Organizations() {
       {rows.length ? (
         <div className="es-table-wrap" style={{ overflowX: "auto" }}>
           <table className="es-table" style={{ minWidth: 1060 }}>
+            <caption className="es-sr-only">Listado de organizaciones</caption>
             <thead>
               <tr>
                 <th scope="col">Organización</th>
@@ -239,7 +251,7 @@ export function Organizations() {
                 </th>
                 <th scope="col">Gestor de cuenta</th>
                 <th scope="col" className="es-table__actions">
-                  <span className="es-sr-only">Abrir</span>
+                  <span className="es-sr-only">Indicador de ficha</span>
                 </th>
               </tr>
             </thead>
@@ -286,18 +298,18 @@ export function Organizations() {
                     <td>
                       <span
                         className={`bo-use${whWarn ? " bo-use--warn" : ""}`}
-                        title={whWarn ? "Cerca del límite de almacenes del plan" : ""}
                       >
                         {whWarn && <EsIcon name="warning" size="sm" />}
+                        {whWarn && <span className="es-sr-only">Cerca del límite del plan: </span>}
                         {o.warehouses} de {o.maxWh}
                       </span>
                     </td>
                     <td>
                       <span
                         className={`bo-use${pplWarn ? " bo-use--warn" : ""}`}
-                        title={pplWarn ? "Cerca del límite de personas del plan" : ""}
                       >
                         {pplWarn && <EsIcon name="warning" size="sm" />}
+                        {pplWarn && <span className="es-sr-only">Cerca del límite del plan: </span>}
                         {o.people} de {o.maxPeople}
                       </span>
                     </td>
@@ -334,13 +346,9 @@ export function Organizations() {
                       </span>
                     </td>
                     <td className="es-table__actions">
-                      <Link
-                        className="es-btn es-btn--ghost es-btn--sm es-btn--icon"
-                        to={to}
-                        aria-label={`Abrir la ficha de ${o.name}`}
-                      >
+                      <span aria-hidden="true">
                         <EsIcon name="chevron-right" />
-                      </Link>
+                      </span>
                     </td>
                   </tr>
                 );
@@ -373,24 +381,32 @@ export function Organizations() {
           {asc ? " (de más antigua a más reciente)" : ""}. Mostrando {from}–
           {to} de {total}.
         </span>
-        <div style={{ display: "flex", gap: 8 }}>
+        <p role="status" aria-atomic="true" className="es-sr-only">
+          {announced}
+        </p>
+        {/* aria-disabled en vez de disabled: el botón pulsado que llega al
+            límite conserva el foco. */}
+        <nav
+          aria-label="Paginación de organizaciones"
+          style={{ display: "flex", gap: 8 }}
+        >
           <button
             className="es-btn es-btn--sm"
             type="button"
-            disabled={current === 0}
-            onClick={() => setPage(current - 1)}
+            aria-disabled={current === 0}
+            onClick={() => current > 0 && setPage(current - 1)}
           >
             Anterior
           </button>
           <button
             className="es-btn es-btn--sm"
             type="button"
-            disabled={current >= pages - 1}
-            onClick={() => setPage(current + 1)}
+            aria-disabled={current >= pages - 1}
+            onClick={() => current < pages - 1 && setPage(current + 1)}
           >
             Siguiente
           </button>
-        </div>
+        </nav>
       </div>
 
       {adding && (

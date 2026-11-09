@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type { PlanOption, ThemePreference } from "../types";
 
 export const initials = (name: string) =>
@@ -59,6 +59,15 @@ export function useAppliedTheme(theme: ThemePreference) {
   }, [theme]);
 }
 
+const APP_TITLE = "Backoffice de Estiba";
+
+/** Título del documento por vista (WCAG 2.4.2): "Vista · Backoffice de Estiba". Sin título, solo el nombre de la app. */
+export function useDocumentTitle(title?: string) {
+  useEffect(() => {
+    document.title = title ? `${title} · ${APP_TITLE}` : APP_TITLE;
+  }, [title]);
+}
+
 export function useCtrlK(onPress: () => void) {
   const handler = useRef(onPress);
   useEffect(() => {
@@ -67,33 +76,69 @@ export function useCtrlK(onPress: () => void) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k") return;
+      // Con un diálogo modal abierto no se secuestra el atajo del navegador.
+      if (document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
-      if (!document.querySelector('[aria-modal="true"]')) handler.current();
+      handler.current();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 }
 
-export function usePopover<T extends HTMLElement = HTMLDivElement>() {
+/**
+ * Popover con cierre por clic fuera (pointerdown), Escape y al llevar el foco fuera
+ * del contenedor. Escape devuelve el foco a `triggerRef` cuando estaba dentro del
+ * contenedor, e ignora eventos ya gestionados (defaultPrevented). En el buscador
+ * global el contenedor engloba el input, así que escribir no cierra y Tab fuera sí.
+ */
+export function usePopover<T extends HTMLElement = HTMLDivElement>(
+  options: {
+    triggerRef?: RefObject<HTMLElement | null>;
+  } = {},
+) {
+  const { triggerRef } = options;
   const [open, setOpen] = useState(false);
   const ref = useRef<T>(null);
   useEffect(() => {
     if (!open) return;
-    const onPointer = (e: MouseEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    const container = ref.current;
+    const onPointer = (e: PointerEvent) => {
+      if (!container?.contains(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (container?.contains(document.activeElement)) triggerRef?.current?.focus();
+      setOpen(false);
     };
-    window.addEventListener("mousedown", onPointer);
+    // relatedTarget nulo = clic en zona no enfocable (incluido el propio panel): no cierra.
+    const onFocusOut = (e: FocusEvent) => {
+      const next = e.relatedTarget as Node | null;
+      if (next && !container?.contains(next)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer);
     window.addEventListener("keydown", onKey);
+    container?.addEventListener("focusout", onFocusOut);
     return () => {
-      window.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("keydown", onKey);
+      container?.removeEventListener("focusout", onFocusOut);
     };
-  }, [open]);
+  }, [open, triggerRef]);
   return { open, setOpen, ref };
+}
+
+/**
+ * Texto para una región live que se actualiza con un pequeño retardo, para no
+ * anunciar cada pulsación de tecla: solo el resultado cuando el usuario se detiene.
+ */
+export function useDebouncedAnnouncement(text: string, delay = 400) {
+  const [announced, setAnnounced] = useState(text);
+  useEffect(() => {
+    const t = setTimeout(() => setAnnounced(text), delay);
+    return () => clearTimeout(t);
+  }, [text, delay]);
+  return announced;
 }
 
 /** Publica la altura real de la barra superior como --shell-top-h en el marco. */
@@ -103,13 +148,22 @@ export function useShellTop() {
     const top = ref.current;
     const shell = top?.parentElement;
     if (!top || !shell) return;
-    const sync = () =>
-      shell.style.setProperty("--shell-top-h", `${top.offsetHeight}px`);
+    // También en <html>: el scroll-padding del documento no hereda de .shell.
+    const root = document.documentElement;
+    const sync = () => {
+      const h = `${top.offsetHeight}px`;
+      shell.style.setProperty("--shell-top-h", h);
+      root.style.setProperty("--shell-top-h", h);
+    };
     sync();
-    if (typeof ResizeObserver === "undefined") return;
+    const cleanup = () => root.style.removeProperty("--shell-top-h");
+    if (typeof ResizeObserver === "undefined") return cleanup;
     const ro = new ResizeObserver(sync);
     ro.observe(top);
-    return () => ro.disconnect();
+    return () => {
+      ro.disconnect();
+      cleanup();
+    };
   }, []);
   return ref;
 }

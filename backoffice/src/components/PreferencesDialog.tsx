@@ -2,7 +2,7 @@ import { useState } from "react";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { searchSummary } from "../consumers/filters";
 import type { SearchPreferences, ThemePreference } from "../types";
-import { EsDialog } from "./es";
+import { EsDialog, EsSegmented } from "./es";
 
 const themes: { key: ThemePreference; label: string }[] = [
   { key: "system", label: "Sistema" },
@@ -37,26 +37,14 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
         <span className="es-label" id="pref-theme">
           Apariencia
         </span>
-        <div
-          className="es-seg"
-          role="group"
-          aria-labelledby="pref-theme"
+        <EsSegmented
+          name="pref-theme"
+          labelledBy="pref-theme"
           style={{ alignSelf: "flex-start" }}
-        >
-          {themes.map((theme) => (
-            <button
-              key={theme.key}
-              className={`es-seg__btn ${preferences.theme === theme.key ? "is-active" : ""}`.trim()}
-              type="button"
-              aria-pressed={preferences.theme === theme.key}
-              onClick={() =>
-                backofficeConsumer.updatePreferences({ theme: theme.key })
-              }
-            >
-              {theme.label}
-            </button>
-          ))}
-        </div>
+          options={themes.map((theme) => ({ value: theme.key, label: theme.label }))}
+          value={preferences.theme}
+          onChange={(theme) => backofficeConsumer.updatePreferences({ theme })}
+        />
       </div>
       <div className="bo-pref-group">
         <div className="bo-pref-head">
@@ -67,19 +55,24 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
             className="es-btn es-btn--ghost es-btn--sm"
             type="button"
             aria-expanded={editing}
-            aria-controls="pref-search-options"
+            aria-controls={editing ? "pref-search-options" : undefined}
+            aria-describedby="pref-search"
             onClick={() => setEditing(!editing)}
           >
             {editing ? "Listo" : "Editar"}
           </button>
         </div>
-        <span className="es-hint">{searchSummary(preferences.search)}</span>
+        {/* Región de estado siempre montada: anuncia el alcance al marcar o desmarcar */}
+        <span className="es-hint" id="pref-search-hint" role="status">
+          {searchSummary(preferences.search)}
+        </span>
         {editing && (
           <div
             className="bo-pref-options"
             id="pref-search-options"
             role="group"
             aria-labelledby="pref-search"
+            aria-describedby="pref-search-hint"
           >
             {searchScopes.map((scope) => (
               <label key={scope.key} className="es-check">

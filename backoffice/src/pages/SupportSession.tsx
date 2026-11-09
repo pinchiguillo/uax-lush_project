@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { initials, useCtrlK, usePopover, useShellTop } from "../components/helpers";
@@ -15,7 +15,11 @@ import "./SupportSession.css";
 
 const READ_ONLY = "Solo lectura durante la sesión de soporte";
 
-const inert = (e: MouseEvent) => e.preventDefault();
+// Los enlaces de la vista previa no navegan: avisan de que es de solo lectura.
+const inert = (notify: (message: string) => void) => (e: MouseEvent) => {
+  e.preventDefault();
+  notify(READ_ONLY);
+};
 
 type SideItem = {
   key: string;
@@ -23,23 +27,31 @@ type SideItem = {
   label: string;
   count?: number;
   danger?: boolean;
-  title?: string;
+  srLabel?: string;
 };
 
-function SideLink({ item, active }: { item: SideItem; active: boolean }) {
+function SideLink({
+  item,
+  active,
+  onInert,
+}: {
+  item: SideItem;
+  active: boolean;
+  onInert: (e: MouseEvent) => void;
+}) {
   return (
     <a
       className={`es-nav__item ${active ? "is-active" : ""}`.trim()}
       href="#"
       aria-current={active ? "page" : undefined}
-      title={item.title}
-      onClick={inert}
+      onClick={onInert}
     >
       <EsIcon name={item.icon} />
       {item.label}
       {item.count !== undefined && (
         <span className={`es-count ${item.danger ? "es-count--danger" : ""}`.trim()}>
           {item.count}
+          {item.srLabel && <span className="es-sr-only"> {item.srLabel}</span>}
         </span>
       )}
     </a>
@@ -67,7 +79,11 @@ function ClientTopBar({
 }) {
   const searchInput = useRef<HTMLInputElement>(null);
   useCtrlK(() => searchInput.current?.focus());
-  const { open, setOpen, ref } = usePopover();
+  const trigger = useRef<HTMLElement | null>(null);
+  const { open, setOpen, ref } = usePopover({ triggerRef: trigger });
+  const panelId = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const whSearch = useRef<HTMLInputElement>(null);
   const [kind, setKind] = useState<"org" | "wh">("org");
   const menu = open ? kind : null;
   const [current, setCurrent] = useState("");
@@ -80,14 +96,26 @@ function ClientTopBar({
   const showAll = normalizeSearch("Todos los almacenes").includes(needle);
   const cur = warehouses.find((w) => w.code === current);
 
-  const toggle = (m: "org" | "wh") => {
+  // Al abrir, el foco entra en el panel: buscador de almacenes o primera opción.
+  useEffect(() => {
+    if (!menu) return;
+    if (menu === "wh") whSearch.current?.focus();
+    else panel.current?.querySelector<HTMLElement>("button")?.focus();
+  }, [menu]);
+
+  const toggle = (m: "org" | "wh", el: HTMLElement) => {
+    trigger.current = el;
     setQuery("");
     setKind(m);
     setOpen(menu !== m);
   };
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
   const pick = (code: string) => {
     setCurrent(code);
-    setOpen(false);
+    close();
   };
   const check = <EsIcon name="check" className="es-menu__check" />;
   const stack = <EsIcon name="layers" />;
@@ -108,7 +136,7 @@ function ClientTopBar({
           href="#"
           aria-label="Estiba, ir al panel"
           style={{ padding: 4, borderRadius: 8 }}
-          onClick={inert}
+          onClick={inert(setNotice)}
         >
           <EsBrandMark />
         </a>
@@ -116,11 +144,14 @@ function ClientTopBar({
           <button
             className="es-switcher"
             type="button"
-            aria-haspopup="menu"
             aria-expanded={menu === "org"}
-            onClick={() => toggle("org")}
+            aria-controls={menu === "org" ? panelId : undefined}
+            aria-label={`Organización: ${orgName}`}
+            onClick={(e) => toggle("org", e.currentTarget)}
           >
-            <span className="es-avatar es-avatar--org es-avatar--sm">{initials(orgName)}</span>
+            <span className="es-avatar es-avatar--org es-avatar--sm" aria-hidden="true">
+              {initials(orgName)}
+            </span>
             <span className="es-switcher__label tb-orgname">{orgName}</span>
             <EsIcon name="chevrons" className="es-switcher__chev" />
           </button>
@@ -128,9 +159,10 @@ function ClientTopBar({
           <button
             className="es-switcher"
             type="button"
-            aria-haspopup="menu"
             aria-expanded={menu === "wh"}
-            onClick={() => toggle("wh")}
+            aria-controls={menu === "wh" ? panelId : undefined}
+            aria-label={`Almacén: ${cur ? cur.name : "Todos los almacenes"}`}
+            onClick={(e) => toggle("wh", e.currentTarget)}
           >
             {cur ? (
               <>
@@ -153,7 +185,8 @@ function ClientTopBar({
             ref={searchInput}
             className="es-input es-input--sm"
             placeholder="Buscar artículo, ubicación o pedido"
-            aria-label="Buscar en Estiba"
+            aria-label="Buscar artículo, ubicación o pedido"
+            aria-keyshortcuts="Control+K Meta+K"
           />
           <span className="es-input-group__end">
             <span className="es-kbd">Ctrl K</span>
@@ -200,22 +233,24 @@ function ClientTopBar({
       </header>
       {menu === "org" && (
         <div
-          className="es-menu"
-          role="menu"
+          ref={panel}
+          id={panelId}
+          className="es-menu tb-menu tb-menu--org"
+          role="group"
           aria-label="Cambiar de organización"
-          style={{ position: "absolute", left: 56, top: 60, width: 320, zIndex: 40 }}
         >
           <div className="es-menu__label">Tus organizaciones</div>
           {orgs.map((o) => (
             <button
               key={o.id}
               className="es-menu__item"
-              role="menuitemradio"
-              aria-checked={o.id === orgId}
+              aria-pressed={o.id === orgId}
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={close}
             >
-              <span className="es-avatar es-avatar--org">{initials(o.name)}</span>
+              <span className="es-avatar es-avatar--org" aria-hidden="true">
+                {initials(o.name)}
+              </span>
               <span className="es-menu__main">
                 <span>{o.name}</span>
                 <span className="es-menu__sub">{`${o.role} · ${plural(o.warehouses)}`}</span>
@@ -224,23 +259,23 @@ function ClientTopBar({
             </button>
           ))}
           <div className="es-menu__sep" />
-          <a className="es-menu__item" role="menuitem" href="#" onClick={(e) => { inert(e); setOpen(false); }}>
+          <button className="es-menu__item" type="button" onClick={close}>
             <EsIcon name="organization" />
             <span className="es-menu__main">Ver todas las organizaciones</span>
-            <span className="es-kbd es-menu__kbd">Ctrl ⇧ O</span>
-          </a>
+          </button>
         </div>
       )}
       {menu === "wh" && (
         <div
-          className="es-menu"
-          role="menu"
+          id={panelId}
+          className="es-menu tb-menu tb-menu--wh"
+          role="group"
           aria-label="Cambiar de almacén"
-          style={{ position: "absolute", left: 276, top: 60, width: 380, zIndex: 40 }}
         >
           <div className="es-input-group es-menu__search">
             <EsIcon name="search" />
             <input
+              ref={whSearch}
               className="es-input es-input--sm"
               placeholder="Buscar almacén"
               aria-label="Buscar almacén"
@@ -248,12 +283,14 @@ function ClientTopBar({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          <div className="es-sr-only" role="status">
+            {`${shown.length + (showAll ? 1 : 0)} ${shown.length + (showAll ? 1 : 0) === 1 ? "resultado" : "resultados"}`}
+          </div>
           {showAll && (
             <>
             <button
               className="es-menu__item"
-              role="menuitemradio"
-              aria-checked={!cur}
+              aria-pressed={!cur}
               type="button"
               onClick={() => pick("")}
             >
@@ -272,8 +309,7 @@ function ClientTopBar({
             <button
               key={w.code}
               className="es-menu__item"
-              role="menuitemradio"
-              aria-checked={w.code === current}
+              aria-pressed={w.code === current}
               type="button"
               onClick={() => pick(w.code)}
             >
@@ -289,11 +325,10 @@ function ClientTopBar({
             <div className="es-menu__label">Ningún almacén coincide</div>
           )}
           <div className="es-menu__sep" />
-          <a className="es-menu__item" role="menuitem" href="#" onClick={(e) => { inert(e); setOpen(false); }}>
+          <button className="es-menu__item" type="button" onClick={close}>
             <EsIcon name="settings" />
             <span className="es-menu__main">Gestionar almacenes</span>
-            <span className="es-kbd es-menu__kbd">Ctrl ⇧ A</span>
-          </a>
+          </button>
         </div>
       )}
       <EsNotice notice={notice} title="Solo lectura" onClose={() => setNotice("")} />
@@ -301,7 +336,13 @@ function ClientTopBar({
   );
 }
 
-function ClientSidebar({ counts }: { counts: SupportCounts }) {
+function ClientSidebar({
+  counts,
+  onInert,
+}: {
+  counts: SupportCounts;
+  onInert: (e: MouseEvent) => void;
+}) {
   const n = counts;
   const main: (SideItem | string)[] = [
     { key: "panel", icon: "dashboard", label: "Panel" },
@@ -312,7 +353,7 @@ function ClientSidebar({ counts }: { counts: SupportCounts }) {
     { key: "mapa", icon: "map", label: "Mapa del almacén" },
     "Operaciones",
     { key: "recepciones", icon: "receipts", label: "Recepciones", count: n.recepciones },
-    { key: "expediciones", icon: "shipments", label: "Expediciones", count: n.retraso, danger: true, title: "Expediciones con retraso" },
+    { key: "expediciones", icon: "shipments", label: "Expediciones", count: n.retraso, danger: true, srLabel: "con retraso" },
     { key: "traspasos", icon: "transfer", label: "Traspasos", count: n.traspasos },
     { key: "recuentos", icon: "counts", label: "Recuentos", count: n.recuentos },
   ];
@@ -321,13 +362,13 @@ function ClientSidebar({ counts }: { counts: SupportCounts }) {
     { key: "ajustes", icon: "settings", label: "Configuración" },
   ];
   return (
-    <aside className="es-sidebar">
+    <aside className="es-sidebar" aria-label="Navegación de la aplicación">
       <nav className="es-nav" aria-label="Principal" style={{ paddingTop: 12 }}>
         {main.map((item) =>
           typeof item === "string" ? (
             <div key={item} className="es-nav__group">{item}</div>
           ) : (
-            <SideLink key={item.key} item={item} active={item.key === "panel"} />
+            <SideLink key={item.key} item={item} active={item.key === "panel"} onInert={onInert} />
           ),
         )}
       </nav>
@@ -338,7 +379,7 @@ function ClientSidebar({ counts }: { counts: SupportCounts }) {
         style={{ paddingTop: 8, paddingBottom: 12, borderTop: "1px solid var(--line)" }}
       >
         {secondary.map((item) => (
-          <SideLink key={item.key} item={item} active={false} />
+          <SideLink key={item.key} item={item} active={false} onInert={onInert} />
         ))}
       </nav>
     </aside>
@@ -424,10 +465,12 @@ export function SupportSession() {
         : k,
   );
   const [notice, setNotice] = useState("");
+  const roId = useId();
   const topRef = useShellTop();
 
   return (
     <div className="shell">
+      <a className="bo-skip" href="#main">Saltar al contenido</a>
       <div className="shell-top" ref={topRef}>
         <div className="es-staffbar" role="region" aria-label="Sesión de soporte">
           <EsIcon name="eye" />
@@ -452,10 +495,11 @@ export function SupportSession() {
         />
       </div>
       <div className="shell-side">
-        <ClientSidebar counts={client.counts} />
+        <ClientSidebar counts={client.counts} onInert={inert(setNotice)} />
       </div>
       <main
         id="main"
+        tabIndex={-1}
         className="page-support"
         style={{
           display: "flex",
@@ -507,11 +551,11 @@ export function SupportSession() {
           <section className="es-card" aria-labelledby="t-att">
             <div className="es-card__head">
               <h2 className="es-card__title" id="t-att">
-                Requiere atención<span className="es-count es-count--danger">{client.attention.length}</span>
+                Requiere atención{" "}<span className="es-count es-count--danger">{client.attention.length}</span>
               </h2>
             </div>
             <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-              {client.attention.map((a) => (
+              {client.attention.map((a, i) => (
                 <li className="att" key={a.action}>
                   {a.tone === "transit" ? (
                     <EsIcon name="transfer" style={{ marginTop: 2, color: "var(--transit)" }} />
@@ -531,8 +575,10 @@ export function SupportSession() {
                       <Parts parts={a.late ? [`${late} expediciones con retraso`] : a.title} />
                       {a.route && (
                         <>
+                          <span className="es-sr-only"> de </span>
                           <Parts parts={[a.route[0]]} />
                           <EsIcon name="arrow-right" size="sm" style={{ color: "var(--ink-tertiary)" }} />
+                          <span className="es-sr-only"> a </span>
                           <Parts parts={[a.route[1]]} />
                         </>
                       )}
@@ -547,16 +593,17 @@ export function SupportSession() {
                         className="es-btn es-btn--sm"
                         type="button"
                         aria-disabled="true"
-                        aria-describedby="tip-ro"
+                        aria-describedby={`${roId}-ro-${i}`}
+                        onClick={() => setNotice(READ_ONLY)}
                       >
                         {a.action}
                       </button>
-                      <span className="es-tooltip" role="tooltip" id="tip-ro">
+                      <span className="ro__note" id={`${roId}-ro-${i}`}>
                         {READ_ONLY}
                       </span>
                     </span>
                   ) : (
-                    <a className="es-btn es-btn--sm" href="#" onClick={inert}>
+                    <a className="es-btn es-btn--sm" href="#" onClick={inert(setNotice)}>
                       {a.action}
                     </a>
                   )}
@@ -602,7 +649,7 @@ export function SupportSession() {
               ))}
             </ul>
             <div className="es-card__foot">
-              <a className="es-link" href="#" style={{ fontSize: 13 }} onClick={inert}>
+              <a className="es-link" href="#" style={{ fontSize: 13 }} onClick={inert(setNotice)}>
                 Ver todos los movimientos
               </a>
             </div>
@@ -611,7 +658,7 @@ export function SupportSession() {
       </main>
       <EsNotice
         notice={notice}
-        title="Pendiente de conexión"
+        title={notice === READ_ONLY ? "Solo lectura" : "Pendiente de conexión"}
         onClose={() => setNotice("")}
       />
     </div>

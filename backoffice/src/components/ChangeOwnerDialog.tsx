@@ -125,12 +125,13 @@ export function ChangeOwnerDialog({
 
         <div className="es-field">
           <label className="es-label" htmlFor="co-owner">
-            Nuevo gestor
+            Nuevo gestor <span className="es-label__opt">(obligatorio)</span>
           </label>
           <select
             className={`es-select${errors.owner ? " es-input--error" : ""}`}
             id="co-owner"
             value={owner}
+            aria-required="true"
             aria-invalid={Boolean(errors.owner)}
             aria-describedby={errors.owner ? "co-owner-error" : undefined}
             onChange={(e) => {

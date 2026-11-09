@@ -38,7 +38,7 @@ export function ExportDataDialog({
   return (
     <EsDialog
       title="Exportar sus datos"
-      describedBy="ex-desc"
+      describedBy={manager ? "ex-desc" : "ex-desc ex-recipient"}
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -55,8 +55,11 @@ export function ExportDataDialog({
           <button
             className="es-btn es-btn--primary"
             type="button"
-            disabled={saving || !manager}
-            onClick={submit}
+            aria-disabled={saving || !manager}
+            aria-describedby={manager ? undefined : "ex-recipient"}
+            onClick={() => {
+              if (manager) void submit();
+            }}
           >
             <EsIcon name="download" />
             Exportar datos
@@ -86,7 +89,7 @@ export function ExportDataDialog({
             <span className="es-alert__title">
               Los datos se enviarán al correo del gestor de la cuenta
             </span>
-            <span className="es-alert__text">
+            <span className="es-alert__text" id="ex-recipient">
               {manager
                 ? `${manager.name}, ${manager.email}`
                 : "Esta organización no tiene gestor con correo."}

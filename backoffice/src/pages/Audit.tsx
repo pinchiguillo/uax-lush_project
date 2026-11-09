@@ -2,8 +2,8 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { EsIcon } from "../components/icons";
-import { EsNotice, FilterChip, ExportAction } from "../components/es";
-import { initials } from "../components/helpers";
+import { EsNotice, EsSegmented, FilterChip, ExportAction } from "../components/es";
+import { initials, useDebouncedAnnouncement } from "../components/helpers";
 import { useBackoffice } from "../consumers/backoffice";
 import { filterAuditEvents } from "../consumers/filters";
 import "./Audit.css";
@@ -42,10 +42,13 @@ export function Audit() {
       : period === 7
         ? `${count(inPeriod.length)} en los últimos ${period} días.`
         : `Las ${inPeriod.length} más recientes de ${auditTotal30Days} en los últimos ${period} días.`;
+  // El pie se ve al instante; el lector lo oye cuando se deja de teclear.
+  const announced = useDebouncedAnnouncement(footer);
 
   return (
     <main
       id="main"
+      tabIndex={-1}
       className="bo-main page-audit"
       style={{ maxWidth: 1080, padding: "24px 24px 40px" }}
     >
@@ -106,19 +109,13 @@ export function Audit() {
       </div>
 
       <div className="es-toolbar">
-        <div className="es-seg" role="group" aria-label="Periodo">
-          {periods.map((p) => (
-            <button
-              key={p.age}
-              className={`es-seg__btn${period === p.age ? " is-active" : ""}`}
-              type="button"
-              aria-pressed={period === p.age}
-              onClick={() => setPeriod(p.age)}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <EsSegmented
+          name="audit-period"
+          label="Periodo"
+          options={periods.map((p) => ({ value: p.age, label: p.label }))}
+          value={period}
+          onChange={setPeriod}
+        />
         <div
           className="es-input-group"
           style={{ width: 300, maxWidth: "100%" }}
@@ -127,7 +124,7 @@ export function Audit() {
           <input
             className="es-input"
             placeholder="Ticket, organización o persona"
-            aria-label="Buscar en la auditoría"
+            aria-label="Buscar en la auditoría por ticket, organización o persona"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -154,7 +151,7 @@ export function Audit() {
 
       <div className="es-table-wrap">
         {days.map((d) => (
-          <section key={d.day} aria-label={d.day}>
+          <div key={d.day}>
             <h2 className="au-day">{d.day}</h2>
             <ul className="au-list">
               {d.items.map((e, n) => (
@@ -210,7 +207,7 @@ export function Audit() {
                 </li>
               ))}
             </ul>
-          </section>
+          </div>
         ))}
         {!shown.length && (
           <div className="es-empty">
@@ -236,7 +233,10 @@ export function Audit() {
           fontSize: 13,
         }}
       >
-        <span>{footer}</span>
+        <span aria-hidden="true">{footer}</span>
+        <span className="es-sr-only" role="status" aria-atomic="true">
+          {announced}
+        </span>
         {period === 30 && (
           <button
             className="es-btn es-btn--sm"

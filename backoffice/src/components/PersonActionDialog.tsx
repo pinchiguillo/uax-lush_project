@@ -92,6 +92,8 @@ export function PersonActionDialog({
   const { currentStaff } = useBackoffice();
   const copy = PERSON_ACTION_COPY[kind];
   const [reason, setReason] = useState("");
+  /* El motivo de la solicitud se muestra como ayuda: el empleado escribe el suyo. */
+  const requestReason = kind === "reset-mfa" ? person.resetReason : undefined;
   const [typed, setTyped] = useState("");
   const [errors, setErrors] = useState<PersonErrors>({});
   const [failure, setFailure] = useState("");
@@ -183,7 +185,7 @@ export function PersonActionDialog({
 
         <div className="es-field">
           <label className="es-label" htmlFor="pa-reason">
-            Motivo
+            Motivo <span className="es-label__opt">(obligatorio)</span>
           </label>
           <textarea
             className={`es-input${errors.reason ? " es-input--error" : ""}`}
@@ -191,14 +193,21 @@ export function PersonActionDialog({
             rows={3}
             style={{ height: "auto", padding: "8px 12px", resize: "vertical" }}
             value={reason}
-            placeholder={kind === "reset-mfa" ? person.resetReason : undefined}
+            aria-required="true"
             aria-invalid={Boolean(errors.reason)}
-            aria-describedby="pa-reason-hint"
+            aria-describedby={
+              requestReason ? "pa-reason-request pa-reason-hint" : "pa-reason-hint"
+            }
             onChange={(e) => {
               setReason(e.target.value);
               setErrors({});
             }}
           />
+          {requestReason && (
+            <span className="es-hint" id="pa-reason-request">
+              Motivo de la solicitud: {requestReason}
+            </span>
+          )}
           {errors.reason ? (
             <span className="es-hint es-hint--error" id="pa-reason-hint">
               <EsIcon name="alert" size="sm" />

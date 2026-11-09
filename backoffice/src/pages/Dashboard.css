@@ -62,7 +62,9 @@
   }
   .bo-action__link {
     color: inherit;
-    text-decoration: none;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
   }
   .bo-action__link::after {
     content: "";
@@ -82,7 +84,6 @@
   }
   .bo-trial__link {
     display: block;
-    text-decoration: none;
   }
   .bo-trial__link::after {
     content: "";
@@ -115,6 +116,15 @@
   }
   .bo-steps span.is-done {
     background: var(--occ-high);
+  }
+  @media (forced-colors: active) {
+    .bo-steps span {
+      border: 1px solid CanvasText;
+    }
+    .bo-steps span.is-done {
+      background: CanvasText;
+      forced-color-adjust: none;
+    }
   }
   @media (max-width: 1100px) {
     .split {

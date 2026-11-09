@@ -1,12 +1,15 @@
 import { useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { normalizeSearch } from "../consumers/filters";
-import { downloadCsv, initials, usePopover } from "./helpers";
+import { downloadCsv, initials, useDebouncedAnnouncement, usePopover } from "./helpers";
 import { EsIcon } from "./icons";
 import type { EsIconName } from "./icons";
 
 const focusable =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// Pila de diálogos abiertos: solo el último atiende Escape.
+const dialogStack: HTMLElement[] = [];
 
 export function EsDialog({
   title,
@@ -31,15 +34,48 @@ export function EsDialog({
     const previous = document.activeElement as HTMLElement | null;
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    ref.current?.querySelector<HTMLElement>(focusable)?.focus();
+    // Foco inicial: [data-autofocus] > primer control del cuerpo > primer focusable (Cerrar).
+    const dialog = ref.current;
+    (
+      dialog?.querySelector<HTMLElement>("[data-autofocus]") ??
+      dialog?.querySelector<HTMLElement>(".es-dialog__body")?.querySelector<HTMLElement>(focusable) ??
+      dialog?.querySelector<HTMLElement>(focusable)
+    )?.focus();
+    // Fondo inerte: marca como inert los hermanos de cada ancestro del diálogo
+    // (salvo los avisos live, que deben anunciar lo que pase al cerrar) y
+    // restaura solo los que puso este diálogo.
+    const inerted: HTMLElement[] = [];
+    for (let node = ref.current?.parentElement; node && node !== document.body; node = node.parentElement) {
+      const parent = node.parentElement;
+      if (!parent) break;
+      for (const sibling of parent.children) {
+        if (
+          sibling === node ||
+          !(sibling instanceof HTMLElement) ||
+          sibling.inert ||
+          sibling.matches('script, style, .bo-toast, [role="status"], [aria-live]')
+        )
+          continue;
+        sibling.inert = true;
+        inerted.push(sibling);
+      }
+    }
+    const entry = ref.current;
+    if (entry) dialogStack.push(entry);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
+      // Solo el diálogo superior atiende Escape, y no si ya lo gestionó otro control.
+      if (e.key === "Escape" && !e.defaultPrevented && dialogStack[dialogStack.length - 1] === entry)
+        onCloseRef.current();
       if (e.key !== "Tab" || !ref.current) return;
       const items = [...ref.current.querySelectorAll<HTMLElement>(focusable)];
       if (!items.length) return;
       const first = items[0];
       const last = items[items.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      // Foco fuera del diálogo (p. ej. en body tras clicar el scrim): se recupera.
+      if (!ref.current.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -51,7 +87,18 @@ export function EsDialog({
     return () => {
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
-      previous?.focus();
+      for (const el of inerted) el.inert = false;
+      const i = entry ? dialogStack.indexOf(entry) : -1;
+      if (i >= 0) dialogStack.splice(i, 1);
+      // Si el disparador ya no está en el DOM, el foco va a <main> en lugar de caer en body.
+      if (previous?.isConnected) previous.focus();
+      else {
+        const main = document.querySelector<HTMLElement>("main");
+        if (main) {
+          if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
+          main.focus({ preventScroll: true });
+        }
+      }
     };
   }, []);
   return (
@@ -100,11 +147,14 @@ export function EsEmpty({
   icon,
   title,
   text,
+  as: Title = "span",
   children,
 }: {
   icon: EsIconName;
   title: string;
   text?: string;
+  /** Encabezado solo cuando el vacío es toda la vista y no hay otro h1. */
+  as?: "span" | "h1";
   children?: ReactNode;
 }) {
   return (
@@ -112,7 +162,7 @@ export function EsEmpty({
       <span className="es-empty__icon">
         <EsIcon name={icon} />
       </span>
-      <span className="es-empty__title">{title}</span>
+      <Title className="es-empty__title">{title}</Title>
       {text && <p className="es-empty__text body-sm">{text}</p>}
       {children}
     </div>
@@ -128,10 +178,12 @@ export function EsNotice({
   title?: string;
   onClose: () => void;
 }) {
+  const messageId = useId();
   if (!notice) return null;
   return (
     <EsDialog
       title={title}
+      describedBy={messageId}
       onClose={onClose}
       footer={
         <button
@@ -143,7 +195,9 @@ export function EsNotice({
         </button>
       }
     >
-      <p style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>{notice}</p>
+      <p id={messageId} style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
+        {notice}
+      </p>
     </EsDialog>
   );
 }
@@ -152,58 +206,225 @@ export function EsToast({
   message,
   icon = "retry",
   onClose,
+  nonce,
 }: {
   message: string;
   icon?: EsIconName;
   onClose: () => void;
+  /** Cambia en cada aviso: fuerza un nuevo anuncio y repintado aunque el texto se repita. */
+  nonce?: number;
 }) {
-  if (!message) return null;
+  // La región live está siempre montada (vacía) y solo cambia su texto, para que
+  // los lectores de pantalla anuncien el mensaje; el toast visible queda fuera de
+  // ella (texto aria-hidden) para no releer el botón de cerrar.
   return (
     <div className="bo-toast">
-      <div className="es-toast" role="status">
-        <EsIcon name={icon} style={{ color: "var(--primary)" }} />
-        <span className="es-toast__text">{message}</span>
-        <button
-          className="es-btn es-btn--ghost es-btn--sm es-btn--icon"
-          type="button"
-          aria-label="Cerrar aviso"
-          onClick={onClose}
-        >
-          <EsIcon name="close" />
-        </button>
+      <div className="es-sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {message ? <span key={nonce}>{message}</span> : null}
       </div>
+      {message ? (
+        <div className="es-toast" key={nonce}>
+          <EsIcon name={icon} style={{ color: "var(--primary)" }} />
+          <span className="es-toast__text" aria-hidden="true">
+            {message}
+          </span>
+          <button
+            className="es-btn es-btn--ghost es-btn--sm es-btn--icon"
+            type="button"
+            aria-label="Cerrar aviso"
+            onClick={onClose}
+          >
+            <EsIcon name="close" />
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
+/** Id del panel de EsTabs (variant "tabs"); lo usa EsTabPanel. */
+const tabPanelId = (id: string) => `${id}-panel`;
+const tabButtonId = (id: string, key: string) => `${id}-tab-${key}`;
+
+/**
+ * Pestañas. variant "tabs" (por defecto): patrón APG completo (flechas, Inicio/Fin,
+ * roving tabindex); requiere `id` y envolver el contenido en EsTabPanel con el mismo id.
+ * variant "filter": grupo de botones aria-pressed para filtrar una lista, con anuncio
+ * del filtro activo en una región viva.
+ */
 export function EsTabs<T extends string>({
   label,
   tabs,
   active,
   onChange,
+  variant = "tabs",
+  id,
+  announce = true,
 }: {
   label: string;
   tabs: { key: T; label: string; count?: number }[];
   active: T;
   onChange: (key: T) => void;
+  variant?: "tabs" | "filter";
+  id?: string;
+  /** Solo en variant="filter": anuncia el filtro activo. Pásalo a false si la página ya resume el resultado. */
+  announce?: boolean;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+  const content = (tab: { label: string; count?: number }) => (
+    <>
+      {tab.label}
+      {tab.count !== undefined && (
+        <>
+          {/* Espacio literal: el nombre accesible no depende del CSS (gap del flex) */}
+          {" "}
+          <span className="es-count">{tab.count}</span>
+        </>
+      )}
+    </>
+  );
+
+  if (variant === "filter") {
+    const current = tabs.find((t) => t.key === active);
+    return (
+      <div className="es-tabs" role="group" aria-label={label}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.key}
+            className={`es-tab ${tab.key === active ? "is-active" : ""}`.trim()}
+            aria-pressed={tab.key === active}
+            type="button"
+            onClick={() => onChange(tab.key)}
+          >
+            {content(tab)}
+          </button>
+        ))}
+        {announce && (
+          <span className="es-sr-only" role="status">
+            {current
+              ? `Filtro: ${current.label}${current.count !== undefined ? `, ${current.count}` : ""}`
+              : ""}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    const i = tabs.findIndex((t) => t.key === active);
+    let next = -1;
+    if (e.key === "ArrowRight") next = (i + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    onChange(tabs[next].key);
+    listRef.current
+      ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+      [next]?.focus();
+  };
+
   return (
-    <div className="es-tabs" role="tablist" aria-label={label}>
+    <div
+      className="es-tabs"
+      role="tablist"
+      aria-label={label}
+      ref={listRef}
+      onKeyDown={onKeyDown}
+    >
       {tabs.map((tab) => (
         <button
           key={tab.key}
+          id={id ? tabButtonId(id, tab.key) : undefined}
           className={`es-tab ${tab.key === active ? "is-active" : ""}`.trim()}
           role="tab"
           aria-selected={tab.key === active}
+          aria-controls={id && tab.key === active ? tabPanelId(id) : undefined}
+          tabIndex={tab.key === active ? 0 : -1}
           type="button"
           onClick={() => onChange(tab.key)}
         >
-          {tab.label}
-          {tab.count !== undefined && (
-            <span className="es-count">{tab.count}</span>
-          )}
+          {content(tab)}
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Panel de la pestaña activa de un EsTabs con el mismo `id`. */
+/**
+ * Control segmentado de selección única: radios nativos dentro de role=radiogroup,
+ * así se anuncia y se maneja con flechas igual en todas las pantallas.
+ */
+export function EsSegmented<T extends string | number>({
+  name,
+  options,
+  value,
+  onChange,
+  labelledBy,
+  label,
+  describedBy,
+  invalid,
+  id,
+  style,
+}: {
+  name: string;
+  options: readonly { value: T; label: ReactNode }[];
+  value: T;
+  onChange: (value: T) => void;
+  labelledBy?: string;
+  label?: string;
+  describedBy?: string;
+  invalid?: boolean;
+  id?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <div
+      className="es-seg"
+      id={id}
+      role="radiogroup"
+      aria-labelledby={labelledBy}
+      aria-label={labelledBy ? undefined : label}
+      aria-describedby={describedBy}
+      aria-invalid={invalid || undefined}
+      style={style}
+    >
+      {options.map((option) => (
+        <label key={String(option.value)} className="es-seg__btn">
+          <input
+            className="es-sr-only"
+            type="radio"
+            name={name}
+            value={String(option.value)}
+            checked={option.value === value}
+            onChange={() => onChange(option.value)}
+          />
+          {option.label}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+export function EsTabPanel({
+  id,
+  active,
+  children,
+}: {
+  id: string;
+  active: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      id={tabPanelId(id)}
+      role="tabpanel"
+      aria-labelledby={tabButtonId(id, active)}
+      tabIndex={0}
+    >
+      {children}
     </div>
   );
 }
@@ -221,7 +442,9 @@ export function FilterChip({
   onChange: (value: string) => void;
   searchable?: { placeholder: string; empty: string };
 }) {
-  const { open, setOpen, ref } = usePopover();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const { open, setOpen, ref } = usePopover({ triggerRef });
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -232,13 +455,19 @@ export function FilterChip({
     searchable && needle
       ? options.filter((option) => normalizeSearch(option).includes(needle))
       : options;
+  const resultCount = useDebouncedAnnouncement(
+    shown.length
+      ? `${shown.length} ${shown.length === 1 ? "resultado" : "resultados"}`
+      : (searchable?.empty ?? ""),
+  );
   return (
     <div className="bo-popover" ref={ref}>
       <button
+        ref={triggerRef}
         className={`es-chip ${value ? "is-active" : ""}`.trim()}
         type="button"
-        aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
         onClick={() => {
           setQuery("");
           setOpen(!open);
@@ -246,10 +475,21 @@ export function FilterChip({
       >
         <EsIcon name="plus" size="sm" />
         {label}
-        {value && <span className="es-chip__value">{value}</span>}
+        {value && (
+          <>
+            {/* Separador solo para lectores: el nombre sale "Plan: Pro" y no "Plan Pro" */}
+            <span className="es-sr-only">: </span>
+            <span className="es-chip__value">{value}</span>
+          </>
+        )}
       </button>
       {open && (
-        <div className="es-menu bo-chip-menu" role="menu" aria-label={label}>
+        <div
+          id={panelId}
+          className="es-menu bo-chip-menu"
+          role="group"
+          aria-label={label}
+        >
           {searchable && (
             <div className="es-input-group es-menu__search">
               <EsIcon name="search" />
@@ -264,21 +504,29 @@ export function FilterChip({
               />
             </div>
           )}
-          {searchable && !shown.length && (
-            <div className="es-menu__label" role="status">
-              {searchable.empty}
-            </div>
+          {searchable && (
+            <>
+              {/* Región live siempre montada: el cambio de texto se anuncia. */}
+              <span className="es-sr-only" role="status">
+                {resultCount}
+              </span>
+              {!shown.length && (
+                <div className="es-menu__label" aria-hidden="true">
+                  {searchable.empty}
+                </div>
+              )}
+            </>
           )}
           {shown.map((option) => (
             <button
               key={option}
               className="es-menu__item"
-              role="menuitemradio"
-              aria-checked={option === value}
+              aria-pressed={option === value}
               type="button"
               onClick={() => {
                 onChange(option === value ? "" : option);
                 setOpen(false);
+                triggerRef.current?.focus();
               }}
             >
               <span className="es-menu__main">{option}</span>
@@ -305,6 +553,14 @@ export function ExportAction({
   rows: () => string[][];
 }) {
   const [open, setOpen] = useState(false);
+  const [done, setDone] = useState("");
+  const introId = useId();
+  // El aviso se borra pasados unos segundos; la región live sigue montada y vacía.
+  useEffect(() => {
+    if (!done) return;
+    const t = window.setTimeout(() => setDone(""), 6000);
+    return () => window.clearTimeout(t);
+  }, [done]);
   const active = filters.filter(Boolean);
   const facts: [string, ReactNode][] = open
     ? [
@@ -324,9 +580,13 @@ export function ExportAction({
         <EsIcon name="download" />
         Exportar
       </button>
+      <span className="es-sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {done}
+      </span>
       {open && (
         <EsDialog
           title="Confirmar exportación"
+          describedBy={introId}
           onClose={() => setOpen(false)}
           footer={
             <>
@@ -343,6 +603,7 @@ export function ExportAction({
                 onClick={() => {
                   downloadCsv(filename, rows());
                   setOpen(false);
+                  setDone(`Archivo ${filename} descargado`);
                 }}
               >
                 <EsIcon name="download" />
@@ -351,25 +612,14 @@ export function ExportAction({
             </>
           }
         >
-          <p style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
+          <p id={introId} style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
             Revisa el contenido y los filtros antes de generar el archivo.
           </p>
-          <dl
-            style={{
-              display: "grid",
-              gridTemplateColumns: "150px minmax(0, 1fr)",
-              gap: "10px 12px",
-              margin: 0,
-              fontSize: 13,
-              lineHeight: "18px",
-            }}
-          >
+          <dl className="bo-dialog-dl">
             {facts.map(([term, detail]) => (
               <div key={term} style={{ display: "contents" }}>
-                <dt style={{ color: "var(--ink-tertiary)", fontWeight: 500 }}>
-                  {term}
-                </dt>
-                <dd style={{ margin: 0 }}>{detail}</dd>
+                <dt>{term}</dt>
+                <dd>{detail}</dd>
               </div>
             ))}
           </dl>
@@ -379,7 +629,8 @@ export function ExportAction({
   );
 }
 
-/* "Ver más" dentro de una tarjeta que ya es un enlace: es un span, nunca otro enlace. */
+/* "Ver más" dentro de una tarjeta que ya es un enlace: es un span, nunca otro enlace.
+   Es una pista visual redundante (aria-hidden) para no repetir "Ver más" en el nombre del enlace. */
 export function EsStatMore() {
-  return <span className="bo-stat-more">Ver más</span>;
+  return <span className="bo-stat-more" aria-hidden="true">Ver más</span>;
 }

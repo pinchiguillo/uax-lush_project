@@ -99,6 +99,7 @@ export function Dashboard() {
   return (
     <main
       id="main"
+      tabIndex={-1}
       className="page-dashboard"
       style={{
         display: "flex",
@@ -140,9 +141,12 @@ export function Dashboard() {
         <section className="es-card" aria-labelledby="t-atencion">
           <div className="es-card__head">
             <h2 className="es-card__title" id="t-atencion">
-              Requiere atención
+              Requiere atención{" "}
               <span className="es-count es-count--danger">
                 {attention.length}
+                <span className="es-sr-only">
+                  {attention.length === 1 ? " alerta" : " alertas"}
+                </span>
               </span>
             </h2>
           </div>
@@ -209,10 +213,9 @@ export function Dashboard() {
                   padding: 0,
                   font: "inherit",
                 }}
-                aria-expanded={showAll}
                 onClick={() => setShowAll((v) => !v)}
               >
-                {showAll ? "Ver menos" : "Ver todas"}
+                {showAll ? "Ver menos alertas" : "Ver todas las alertas"}
               </button>
             </div>
           )}
@@ -241,6 +244,7 @@ export function Dashboard() {
                 style={{ fontSize: 13 }}
               >
                 Ver las {organizationTotals["En prueba"]}
+                <span className="es-sr-only"> demos activas</span>
               </Link>
             </div>
             <div style={{ overflowX: "auto" }}>
@@ -248,6 +252,7 @@ export function Dashboard() {
                 className="es-table es-table--compact"
                 style={{ minWidth: 440 }}
               >
+                <caption className="es-sr-only">Demos activas</caption>
                 <thead>
                   <tr>
                     <th scope="col">Organización</th>

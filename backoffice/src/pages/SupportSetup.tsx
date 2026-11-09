@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { EsDialog, EsEmpty, EsOrgContext } from "../components/es";
+import { EsDialog, EsEmpty, EsOrgContext, EsSegmented } from "../components/es";
 import { EsIcon } from "../components/icons";
 import { useBackoffice } from "../consumers/backoffice";
 import { OrganizationDetail } from "./OrganizationDetail";
@@ -18,6 +18,10 @@ export function SupportSetup() {
   const [minutes, setMinutes] = useState(setup.minutes);
   const back = `/organizations/${id}`;
   const empty = reason.trim() === "";
+  // El error solo se muestra tras interactuar (salir del campo o intentar entrar).
+  const [touched, setTouched] = useState(false);
+  const showError = empty && touched;
+  const reasonRef = useRef<HTMLInputElement>(null);
   const [h, m] = state.support.session.startedAt.split(":").map(Number);
   const endAt = (h * 60 + m + minutes) % 1440;
   const end = `${String(Math.floor(endAt / 60)).padStart(2, "0")}:${String(endAt % 60).padStart(2, "0")}`;
@@ -32,10 +36,14 @@ export function SupportSetup() {
       <EsDialog
         title="Entrar como soporte"
         describedBy="ec-desc"
-        onClose={() => navigate(back)}
+        onClose={() => navigate(back, { state: { returnFocus: true } })}
         footer={
           <>
-            <Link className="es-btn es-btn--ghost" to={back}>
+            <Link
+              className="es-btn es-btn--ghost"
+              to={back}
+              state={{ returnFocus: true }}
+            >
               Cancelar
             </Link>
             {supportPeople.length > 0 &&
@@ -44,6 +52,11 @@ export function SupportSetup() {
                   className="es-btn es-btn--primary"
                   type="button"
                   aria-disabled="true"
+                  aria-describedby="ec-motivo-hint"
+                  onClick={() => {
+                    setTouched(true);
+                    reasonRef.current?.focus();
+                  }}
                 >
                   <EsIcon name="eye" />
                   Entrar en solo lectura
@@ -114,27 +127,31 @@ export function SupportSetup() {
 
             <div className="es-field">
               <label className="es-label" htmlFor="ec-motivo">
-                Motivo
+                Motivo <span className="es-label__opt">(obligatorio)</span>
               </label>
               <input
-                className={`es-input${empty ? " es-input--error" : ""}`}
+                ref={reasonRef}
+                className={`es-input${showError ? " es-input--error" : ""}`}
                 id="ec-motivo"
                 type="text"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                aria-invalid={empty}
-                aria-describedby="ec-motivo-hint"
+                onBlur={() => setTouched(true)}
+                required
+                aria-invalid={showError}
+                aria-describedby={
+                  showError ? "ec-motivo-hint ec-motivo-error" : "ec-motivo-hint"
+                }
                 placeholder="Número de ticket y una frase"
               />
-              {empty ? (
-                <span className="es-hint es-hint--error" id="ec-motivo-hint">
+              <span className="es-hint" id="ec-motivo-hint">
+                Número de ticket y una frase. Queda en Auditoría y en el
+                registro de actividad de {org.name.split(" ")[0]}.
+              </span>
+              {showError && (
+                <span className="es-hint es-hint--error" id="ec-motivo-error">
                   <EsIcon name="alert" size="sm" />
                   Escribe el motivo para poder entrar.
-                </span>
-              ) : (
-                <span className="es-hint" id="ec-motivo-hint">
-                  Queda en Auditoría y en el registro de actividad de{" "}
-                  {org.name.split(" ")[0]}.
                 </span>
               )}
             </div>
@@ -151,20 +168,22 @@ export function SupportSetup() {
                   gap: "8px 12px",
                 }}
               >
-                <div className="es-seg" role="group" aria-labelledby="ec-dur">
-                  {setup.durations.map((d) => (
-                    <button
-                      key={d.minutes}
-                      className={`es-seg__btn${minutes === d.minutes ? " is-active" : ""}`}
-                      type="button"
-                      aria-pressed={minutes === d.minutes}
-                      onClick={() => setMinutes(d.minutes)}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
-                </div>
-                <span className="body-sm" style={{ color: "var(--ink-tertiary)" }}>
+                <EsSegmented
+                  name="ec-dur"
+                  labelledBy="ec-dur"
+                  options={setup.durations.map((d) => ({
+                    value: d.minutes,
+                    label: d.label,
+                  }))}
+                  value={minutes}
+                  onChange={setMinutes}
+                />
+                <span
+                  className="body-sm"
+                  style={{ color: "var(--ink-tertiary)" }}
+                  role="status"
+                  aria-atomic="true"
+                >
                   Se cierra sola a las {end}.
                 </span>
               </div>
@@ -196,7 +215,7 @@ export function SupportSetup() {
                 style={{ display: "block" }}
               >
                 Necesitas el permiso Soporte avanzado o que te lo autorice
-                alguien que lo tenga. <Link to={back}>Pedir autorización</Link>
+                alguien que lo tenga.
               </span>
             </div>
           </>

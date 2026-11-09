@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { InvoiceBillingDialog } from "../components/InvoiceBillingDialog";
 import { EsIcon } from "../components/icons";
@@ -31,22 +31,32 @@ function MoreMenu({
   onNotice: (message: string) => void;
   onViewBilling: (invoice: InvoiceRecord) => void;
 }) {
-  const { open, setOpen, ref } = usePopover();
   const trigger = useRef<HTMLButtonElement>(null);
-  const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number }>({
+  const { open, setOpen, ref } = usePopover({ triggerRef: trigger });
+  const menuId = useId();
+  const [pos, setPos] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+    maxHeight?: number;
+  }>({
     right: 0,
   });
 
   useEffect(() => {
     if (!open) return;
-    const close = () => setOpen(false);
+    // El scroll interno del propio menú (si se desborda) no debe cerrarlo.
+    const close = (e?: Event) => {
+      if (e && e.target instanceof Node && ref.current?.contains(e.target)) return;
+      setOpen(false);
+    };
     window.addEventListener("scroll", close, true);
     window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("scroll", close, true);
       window.removeEventListener("resize", close);
     };
-  }, [open, setOpen]);
+  }, [open, setOpen, ref]);
   return (
     <div className="bo-popover" ref={ref}>
       <button
@@ -54,18 +64,22 @@ function MoreMenu({
         className="es-btn es-btn--ghost es-btn--sm es-btn--icon"
         type="button"
         aria-label={`Más acciones para ${invoice.code}`}
-        aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect();
           const right = Math.min(
             Math.max(window.innerWidth - rect.right, MENU_GAP),
             Math.max(window.innerWidth - MENU_WIDTH - MENU_GAP, MENU_GAP),
           );
+          // Si no cabe debajo, se abre hacia arriba; en ambos casos el alto se
+          // limita al espacio disponible y el menú desborda con scroll propio.
+          const below = window.innerHeight - rect.bottom - 4 - MENU_GAP;
+          const above = rect.top - 4 - MENU_GAP;
           setPos(
-            rect.bottom + 4 + MENU_HEIGHT > window.innerHeight
-              ? { bottom: window.innerHeight - rect.top + 4, right }
-              : { top: rect.bottom + 4, right },
+            rect.bottom + 4 + MENU_HEIGHT > window.innerHeight && above > below
+              ? { bottom: window.innerHeight - rect.top + 4, right, maxHeight: above }
+              : { top: rect.bottom + 4, right, maxHeight: Math.max(below, MENU_GAP) },
           );
           setOpen(!open);
         }}
@@ -75,7 +89,8 @@ function MoreMenu({
       {open && (
         <div
           className="es-menu"
-          role="menu"
+          id={menuId}
+          role="group"
           aria-label={`Acciones de ${invoice.code}`}
           style={{
             position: "fixed",
@@ -83,14 +98,17 @@ function MoreMenu({
             bottom: pos.bottom,
             right: pos.right,
             maxWidth: `calc(100vw - ${2 * MENU_GAP}px)`,
-            zIndex: 20,
+            maxHeight: pos.maxHeight,
+            overflowY: "auto",
+            // Por encima de la barra superior sticky (.shell-top, z-index 30).
+            zIndex: 41,
           }}
         >
           <button
             className="es-menu__item"
-            role="menuitem"
             type="button"
             onClick={() => {
+              trigger.current?.focus();
               setOpen(false);
               onNotice(
                 `Enviar un recordatorio de pago de ${invoice.code} a ${invoice.org} necesita la conexión con el servicio de correo. Todavía no está disponible.`,
@@ -102,7 +120,6 @@ function MoreMenu({
           </button>
           <button
             className="es-menu__item"
-            role="menuitem"
             type="button"
             onClick={() => {
               trigger.current?.focus();
@@ -115,7 +132,6 @@ function MoreMenu({
           </button>
           <Link
             className="es-menu__item"
-            role="menuitem"
             to={`/organizations/${invoice.orgId}`}
           >
             <EsIcon name="organization" />
@@ -131,10 +147,16 @@ export function Billing() {
   const { invoices, billingTotals, billingPolicy } = useBackoffice();
   const [params, setParams] = useSearchParams();
   const [asc, setAsc] = useState(true);
-  const [toast, setToast] = useState<{ text: string; ok: boolean }>({
+  // Anuncio del orden: solo se rellena tras activar el botón de ordenar.
+  const [sortNotice, setSortNotice] = useState("");
+  const [toast, setToastState] = useState<{ text: string; ok: boolean; n: number }>({
     text: "",
     ok: true,
+    n: 0,
   });
+  // Cada aviso lleva un contador para que un texto repetido se vuelva a anunciar.
+  const setToast = (t: { text: string; ok: boolean }) =>
+    setToastState((prev) => ({ ...t, n: prev.n + 1 }));
   const [notice, setNotice] = useState("");
   const [viewing, setViewing] = useState<InvoiceRecord | null>(null);
   const orgParam = params.get("organization") ?? "";
@@ -180,10 +202,19 @@ export function Billing() {
     return qs ? `?${qs}` : "?";
   };
 
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [orgNotice, setOrgNotice] = useState("");
+
   const clearOrg = () => {
     const next = new URLSearchParams(params);
     next.delete("organization");
     setParams(next);
+    // El chip se desmonta: el foco pasa al título y se anuncia el resultado.
+    titleRef.current?.focus({ preventScroll: true });
+    const n = filterInvoices(invoices, tab, "", asc).length;
+    setOrgNotice(
+      `Filtro de organización quitado, ${n} ${n === 1 ? "factura" : "facturas"}`,
+    );
   };
 
   const setTab = (key: Tab) => {
@@ -196,10 +227,10 @@ export function Billing() {
   const failedView = tab === "failed";
 
   return (
-    <main id="main" className="bo-main page-billing">
+    <main id="main" tabIndex={-1} className="bo-main page-billing">
       <div className="es-page-head">
         <div>
-          <h1 className="es-page-title">Facturas y cobros</h1>
+          <h1 className="es-page-title" ref={titleRef} tabIndex={-1}>Facturas y cobros</h1>
           <p className="es-page-sub">
             <span>Lo que no se ha podido cobrar y lo que falta por cobrar</span>
           </p>
@@ -275,6 +306,7 @@ export function Billing() {
 
       <EsTabs<Tab>
         label="Facturas por estado"
+        variant="filter"
         active={tab}
         onChange={setTab}
         tabs={[
@@ -285,12 +317,18 @@ export function Billing() {
         ]}
       />
 
+      <span className="es-sr-only" role="status" aria-live="polite">
+        {orgNotice}
+      </span>
+      <span className="es-sr-only" role="status" aria-live="polite">
+        {sortNotice}
+      </span>
       {orgParam && (
         <div className="es-toolbar">
           <button
             className="es-chip is-active"
             type="button"
-            aria-label={`Quitar filtro de organización: ${orgName}`}
+            aria-label={`Organización ${orgName}, quitar filtro`}
             onClick={clearOrg}
           >
             Organización
@@ -322,10 +360,15 @@ export function Billing() {
       </p>
 
       <div className="es-table-wrap" style={{ overflowX: "auto" }}>
+        {/* Sin filas no se pinta la tabla (como Organizaciones): solo el estado vacío. */}
+        {rows.length > 0 && (
         <table
           className="es-table"
           style={{ minWidth: failedView ? 1060 : 760 }}
         >
+          <caption className="es-sr-only">
+            Facturas: {tabLabels[tab].toLowerCase()}
+          </caption>
           <thead>
             <tr>
               <th scope="col">Factura</th>
@@ -341,7 +384,14 @@ export function Billing() {
                     <button
                       className="es-th-sort"
                       type="button"
-                      onClick={() => setAsc(!asc)}
+                      onClick={() => {
+                        setAsc(!asc);
+                        setSortNotice(
+                          asc
+                            ? "Ordenadas por próximo intento, de más reciente a más antiguo"
+                            : "Ordenadas por próximo intento, de más antiguo a más reciente",
+                        );
+                      }}
                     >
                       Próximo intento
                       <EsIcon name={asc ? "arrow-up" : "arrow-down"} />
@@ -446,6 +496,7 @@ export function Billing() {
                         >
                           <EsIcon name="retry" />
                           Reintentar ahora
+                          <span className="es-sr-only"> el cobro de {f.code}</span>
                         </button>
                       )}
                       {(exhausted || !failedView) && (
@@ -454,6 +505,7 @@ export function Billing() {
                           to={`/organizations/${f.orgId}`}
                         >
                           Ver organización
+                          <span className="es-sr-only"> {f.org}</span>
                         </Link>
                       )}
                       <MoreMenu invoice={f} onNotice={setNotice} onViewBilling={setViewing} />
@@ -464,6 +516,7 @@ export function Billing() {
             })}
           </tbody>
         </table>
+        )}
         {!rows.length && (
           <div className="es-empty">
             <span className="es-empty__icon">
@@ -487,6 +540,7 @@ export function Billing() {
 
       <EsToast
         message={toast.text}
+        nonce={toast.n}
         icon={toast.ok ? "retry" : "warning"}
         onClose={() => setToast({ text: "", ok: true })}
       />

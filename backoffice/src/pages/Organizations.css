@@ -19,12 +19,14 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
-  .es-table__actions a::after {
+  /* Enlace estirado: el del nombre es el único de la fila y su ::after
+     cubre el tr (los contenedores intermedios no crean bloque contenedor). */
+  .es-row-link::after {
     content: "";
     position: absolute;
     inset: 0;
   }
-  .es-table__actions a:focus-visible {
+  .es-row-link:focus-visible {
     outline: 0;
   }
 }

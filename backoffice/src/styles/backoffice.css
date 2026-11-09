@@ -1,4 +1,10 @@
 /* Marco común de las vistas: <helmet> de cada artboard BO*.dc.html. */
+/* La barra superior es sticky: el foco no debe quedar tapado por ella (WCAG 2.4.11). */
+html {
+  scroll-padding-top: calc(var(--shell-top-h, 56px) + 8px);
+  /* El toast fijo (esquina inferior) tampoco debe tapar el control enfocado. */
+  scroll-padding-bottom: 24px;
+}
 a {
   color: var(--primary);
 }
@@ -57,6 +63,10 @@ a:not([class]):hover {
 }
 .bo-skip:focus {
   top: 8px;
+}
+.bo-search-toggle,
+.bo-search-close {
+  display: none;
 }
 .bo-burger,
 .bo-nav-scrim {
@@ -120,7 +130,27 @@ a:not([class]):hover {
   top: 36px;
   left: 0;
   z-index: 20;
-  min-width: 220px;
+  min-width: min(220px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+/* En pantallas estrechas el panel se ancla a la barra de herramientas (no al
+   chip), de modo que ocupa su ancho y sigue al disparador al hacer scroll;
+   la posición vertical es la de flujo (top:auto). */
+@media (max-width: 520px) {
+  .es-toolbar {
+    position: relative;
+  }
+  .bo-popover:has(> .bo-chip-menu) {
+    position: static;
+  }
+  .bo-chip-menu {
+    top: auto;
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-width: none;
+    margin-top: 4px;
+  }
 }
 .ec-scrim {
   position: fixed;
@@ -197,6 +227,13 @@ a:not([class]):hover {
   .bo-search,
   .bo-user-text {
     display: none !important;
+  }
+  .bo-search-toggle,
+  .bo-search-close {
+    display: inline-flex;
+  }
+  .bo-search .es-kbd {
+    display: none;
   }
   .bo-search.is-open {
     display: flex !important;
@@ -286,9 +323,26 @@ a.es-stat:hover .bo-stat-more {
   border-color: var(--primary);
   background: var(--primary-soft);
 }
+/* Destino de foco programático tras navegar (FocusOnNavigate): no es interactivo */
+main[tabindex="-1"]:focus,
+main h1[tabindex="-1"]:focus {
+  outline: none;
+}
 .co-option:has(input:focus-visible) {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+/* Colores forzados: el estado seleccionado no puede depender de fondo ni sombra;
+   el foco (offset exterior, CanvasText) se distingue de la selección (Highlight, interior) */
+@media (forced-colors: active) {
+  .co-option.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .co-option.is-selected:has(input:focus-visible) {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
 }
 .co-option.is-disabled {
   background: var(--bg-muted);
@@ -342,6 +396,7 @@ a.es-stat:hover .bo-stat-more {
 .bo-dialog-dl dd {
   margin: 0;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 @media (max-width: 520px) {
   .bo-dialog-dl {

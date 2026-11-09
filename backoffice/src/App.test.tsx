@@ -111,7 +111,7 @@ describe("menú de cuenta", () => {
         </BackofficeShell>
       </MemoryRouter>,
     );
-    expect(html).toMatch(/aria-label="Tu cuenta[^>]*aria-haspopup="menu"/);
+    expect(html).toMatch(/aria-label="Tu cuenta[^>]*aria-expanded="false"/);
     expect(html).not.toContain("bo-account-menu");
   });
 });
@@ -350,7 +350,7 @@ describe("datos entre pantallas", () => {
     const failed = invoices.filter(isFailing).length;
     expect(failed).toBe(6);
     expect(render("/billing")).toContain(
-      `<span class="es-count es-count--danger">${failed}</span>`,
+      `<span class="es-count es-count--danger" aria-hidden="true">${failed}</span>`,
     );
     expect(render("/")).toContain(
       `<span class="es-stat__value">${failed}</span>`,
