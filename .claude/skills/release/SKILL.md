@@ -7,7 +7,7 @@ description: Publica una versión de lush_project. Úsala cuando el usuario quie
 
 Una release siempre sigue estos pasos, en este orden. Si una condición de parada se cumple, para, explica qué falla y no sigas.
 
-Los comandos y variables salen del `Makefile`, de `VERSION` y de `example.env`. `make publish` y `make deploy` tocan Docker y AWS: no ejecutes nada de esto sin que el usuario haya pedido la release.
+Los comandos salen del `Makefile`; `RELEASE` sale de `VERSION`; `example.env` solo aporta los puertos y `PUBLISH_REGISTRY`. `make publish` y `make deploy` tocan Docker y AWS: no ejecutes nada de esto sin que el usuario haya pedido la release.
 
 ## Antes de empezar
 

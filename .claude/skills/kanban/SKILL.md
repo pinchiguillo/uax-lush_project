@@ -75,5 +75,5 @@ gh project item-list 4 --owner pinchiguillo --limit 200 --format json \
 ## Reglas
 
 - El PR va a `develop` y enlaza el issue (`Issue: #<n>`). `Closes #<n>` solo cierra en la rama por defecto (`main`): va en el PR de release de `develop` a `main`, uno por issue incluido. `main` solo recibe releases desde `develop`.
-- No muevas issues "de prueba": cada movimiento refleja el estado real del trabajo.
+- Para probar la skill usa un issue temporal creado para ello y, al terminar, sácalo del tablero y ciérralo. Nunca muevas issues reales para probar: cada movimiento de un issue real refleja el estado real del trabajo.
 - Si `gh` pide permisos del proyecto, ejecuta `gh auth refresh -s project`.
