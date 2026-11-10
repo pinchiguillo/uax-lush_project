@@ -45,7 +45,19 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'core',
+    # Módulos de dominio. El orden no importa.
+    'accounts',
+    'catalog',
+    'warehouses',
+    'inventory',
+    'orders',
+    'integrations',
+    'alerts',
+    'audit',
 ]
+
+# Definido antes de la primera migración: cambiarlo después es muy costoso en Django.
+AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
