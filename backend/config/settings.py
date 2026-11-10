@@ -147,6 +147,15 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
+    # Sesión con cookie, como dice el ADR-011. Si Auth (#22) elige otro método, se cambia aquí.
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    # Cerrado por defecto: un endpoint nuevo exige usuario autenticado salvo que diga lo contrario.
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+    'EXCEPTION_HANDLER': 'common.api.exception_handler',
 }
 
 # Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.

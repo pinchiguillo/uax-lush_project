@@ -16,7 +16,11 @@ desplegar, además, la CLI de AWS y Terraform.
 | `backend` | `backend/` | Django 6 + DRF, gunicorn | 8100 | `BACKOFFICE_API_PORT` |
 | `postgres` | solo en `infrastructure/` | Postgres 17 | ninguno | sin publicar |
 
-La API expone `GET /health` (estado) y `GET /version` (versión, de `APP_VERSION`).
+La API expone `GET /health` (estado) y `GET /version` (versión, de `APP_VERSION`), públicos los dos.
+Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
+iniciada, se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
+escribe el sistema (stock, movimientos, alertas, eventos de salida, usuarios y auditoría) son de
+solo lectura.
 Las plantillas de configuración son `example.env` (raíz, puertos y publicación),
 `backend/example.env` (Django) e `infrastructure/example.env` (compose).
 Los `.env` reales no van al repo; `make install` los crea desde las plantillas.
