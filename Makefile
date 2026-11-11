@@ -7,11 +7,12 @@ $(shell [ -f example.env ] && cp example.env .env)
 endif
 -include .env
 APP_PORT ?= 5190
+AUTH_PORT ?= 5192
 BACKOFFICE_PORT ?= 5191
 BACKOFFICE_API_PORT ?= 8100
 
 # Servicios del host (npm run dev) en formato nombre:directorio:puerto.
-HOST_SERVICES := app:app:$(APP_PORT) backoffice:backoffice:$(BACKOFFICE_PORT)
+HOST_SERVICES := app:app:$(APP_PORT) auth:auth:$(AUTH_PORT) backoffice:backoffice:$(BACKOFFICE_PORT)
 # La API corre en Docker (infrastructure/docker-compose.yml), junto a Postgres.
 API_SERVICE := backend:backend:$(BACKOFFICE_API_PORT)
 SERVICES := $(HOST_SERVICES) $(API_SERVICE)

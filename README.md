@@ -12,6 +12,7 @@ desplegar, además, la CLI de AWS y Terraform.
 | Servicio | Directorio | Tecnología | Puerto local | Variable |
 |---|---|---|---|---|
 | `app` | `app/` | Vite + React + TS | 5190 | `APP_PORT` |
+| `auth` | `auth/` | Vite + React + TS | 5192 | `AUTH_PORT` |
 | `backoffice` | `backoffice/` | Vite + React + TS | 5191 | `BACKOFFICE_PORT` |
 | `backend` | `backend/` | Django 6 + DRF, gunicorn | 8100 | `BACKOFFICE_API_PORT` |
 | `postgres` | solo en `infrastructure/` | Postgres 17 | ninguno | sin publicar |
@@ -160,6 +161,7 @@ dependa de un orden imposible.
 
 ```
 app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
+auth/                 frontend Vite de autenticación (misma estructura)
 backoffice/           frontend Vite de back office (misma estructura)
 backend/              API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción

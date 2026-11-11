@@ -1,12 +1,12 @@
 # lush_project
 
-Monorepo con dos frontends Vite (React + TypeScript), una API Django + DRF e
+Monorepo con tres frontends Vite (React + TypeScript), una API Django + DRF e
 infraestructura (compose de desarrollo y Terraform). El detalle está en
 [README.md](README.md); aquí solo lo que el agente necesita tener a mano.
 
 ## Estructura
 
-- `app/` y `backoffice/`: frontends Vite.
+- `app/`, `auth/` y `backoffice/`: frontends Vite.
 - `backend/`: API Django + DRF (la usan app, auth y backoffice).
 - `infrastructure/`: `docker-compose.yml` de desarrollo y `terraform/` de producción.
 - `Makefile`: punto de entrada de todos los flujos. Usa siempre `make`, no comandos sueltos.
@@ -33,6 +33,7 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 
 - `5190`: app (Vite, en el host).
 - `5191`: backoffice (Vite, en el host).
+- `5192`: auth (Vite, en el host).
 - `8100`: API (Docker).
 - Postgres no publica ningún puerto: solo lo alcanza la API por la red interna.
 
