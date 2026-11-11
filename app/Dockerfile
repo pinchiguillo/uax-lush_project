@@ -1,11 +1,11 @@
-# Build from repository root: docker build -f app/Dockerfile .
+# Build from repository root: docker build -f app/Dockerfile . (requires shared/)
 FROM node:24-alpine AS deps
 WORKDIR /workspace/app
 COPY app/package.json app/package-lock.json ./
 RUN npm ci
 
 FROM deps AS source
-COPY shared /workspace/shared
+COPY shared/ /workspace/shared/
 COPY app /workspace/app
 
 FROM source AS test
