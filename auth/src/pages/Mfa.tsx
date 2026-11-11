@@ -1,12 +1,10 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Button } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
 import { useAuth } from "../consumers/auth";
 
 export function Mfa() {
   const { security } = useAuth();
-  const navigate = useNavigate();
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
 
@@ -24,7 +22,10 @@ export function Mfa() {
             setError(`Introduce los ${security.mfaDigits} dígitos numéricos del código.`);
             return;
           }
-          navigate("/organizations");
+          const appUrl =
+            (import.meta as { env?: Record<string, string> }).env?.VITE_APP_URL ||
+            "http://localhost:5190";
+          window.location.href = appUrl;
         }}
       >
         {error && <p className="alert mb-4">{error}</p>}

@@ -42,22 +42,25 @@ export function Login() {
             onChange={(e) => setEmail(e.target.value)}
           />
         </label>
-        <label className="form-field password-field">
+        <label className="form-field">
           Contraseña
-          <input
-            type={showPassword ? "text" : "password"}
-            required
-            minLength={security.passwordMinLength}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <button
-            type="button"
-            aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
-            onClick={() => setShowPassword((prev) => !prev)}
-          >
-            <Icon name={showPassword ? "eyeOff" : "eye"} />
-          </button>
+          <div className="password-input-wrapper">
+            <input
+              type={showPassword ? "text" : "password"}
+              required
+              minLength={security.passwordMinLength}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
+              onClick={() => setShowPassword((prev) => !prev)}
+            >
+              <Icon name={showPassword ? "eyeOff" : "eye"} />
+            </button>
+          </div>
         </label>
         <div className="flex justify-between items-center my-4">
           <Link className="text-link text-sm" to="/forgot-password">

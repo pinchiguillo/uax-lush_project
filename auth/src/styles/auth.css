@@ -105,15 +105,19 @@ h1, h2, h3, p {
   box-shadow: 0 0 0 2px var(--primary-soft-hover);
 }
 
-.password-field {
+.password-input-wrapper {
   position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
 }
 
-.password-field input {
+.password-input-wrapper input {
+  width: 100%;
   padding-right: 44px !important;
 }
 
-.password-field button {
+.password-input-wrapper .password-toggle {
   position: absolute;
   right: 6px;
   top: 50%;
@@ -122,15 +126,23 @@ h1, h2, h3, p {
   border: none;
   cursor: pointer;
   color: var(--ink-secondary);
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 6px;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border-radius: var(--radius-xs);
+  transition: color 0.15s ease, background-color 0.15s ease;
 }
 
-.password-field button:hover {
+.password-input-wrapper .password-toggle:hover {
   color: var(--ink);
+}
+
+.password-input-wrapper .password-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 /* Buttons */

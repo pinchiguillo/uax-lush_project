@@ -5,7 +5,6 @@ import {
   ForgotPasswordSent,
   Login,
   Mfa,
-  OrganizationChooser,
   Register,
   ResetPassword,
   VerifyEmail,
@@ -23,7 +22,6 @@ export function App() {
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
       <Route path="/expired-link" element={<ExpiredLink />} />
-      <Route path="/organizations" element={<OrganizationChooser />} />
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
   );

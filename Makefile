@@ -151,8 +151,12 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 	started=; [ -n "$$any" ] || started=1; \
 	status=0; \
 	for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		docker build -q --target test -t lush-$$n-test $$d >/dev/null || { status=1; break; }; \
-		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
+		if [ -f $$d/Dockerfile ]; then \
+			docker build -q --target test -t lush-$$n-test $$d >/dev/null || { status=1; break; }; \
+			docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
+		elif [ -f $$d/package.json ]; then \
+			(cd $$d && npm run lint && npm run build && npm test) || { status=1; break; }; \
+		fi; \
 	done; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status
@@ -166,7 +170,9 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 # Imágenes de producción de los tres proyectos, etiquetadas lush-<servicio>:RELEASE.
 build: ## Construye las imágenes de producción (etapa prod) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		docker build --platform $(PLATFORM) --target prod -t lush-$$n:$(RELEASE) $$d || exit 1; \
+		if [ -f $$d/Dockerfile ]; then \
+			docker build --platform $(PLATFORM) --target prod -t lush-$$n:$(RELEASE) $$d || exit 1; \
+		fi; \
 	done
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
@@ -175,8 +181,12 @@ build: ## Construye las imágenes de producción (etapa prod) en contenedores
 audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
 		if [ -f $$d/package.json ]; then \
-			docker build -q --target test -t lush-$$n-test $$d >/dev/null || exit 1; \
-			docker run --rm --entrypoint npm lush-$$n-test audit --omit=dev --audit-level=high || exit 1; \
+			if [ -f $$d/Dockerfile ]; then \
+				docker build -q --target test -t lush-$$n-test $$d >/dev/null || exit 1; \
+				docker run --rm --entrypoint npm lush-$$n-test audit --omit=dev --audit-level=high || exit 1; \
+			else \
+				(cd $$d && npm audit --omit=dev --audit-level=high) || exit 1; \
+			fi; \
 		fi; \
 		if [ -f $$d/manage.py ]; then \
 			docker run --rm -v "$$PWD/$$d/requirements.txt":/work/requirements.txt:ro python:3.14-slim \

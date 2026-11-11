@@ -6,4 +6,3 @@ export { ResetPassword } from "./ResetPassword";
 export { VerifyEmail } from "./VerifyEmail";
 export { Mfa } from "./Mfa";
 export { ExpiredLink } from "./ExpiredLink";
-export { OrganizationChooser } from "./OrganizationChooser";

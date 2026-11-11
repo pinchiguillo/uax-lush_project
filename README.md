@@ -161,7 +161,7 @@ dependa de un orden imposible.
 
 ```
 app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
-auth/                 frontend Vite de autenticación (misma estructura)
+auth/                 frontend Vite de autenticación
 backoffice/           frontend Vite de back office (misma estructura)
 backend/              API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción

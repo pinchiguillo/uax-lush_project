@@ -96,28 +96,12 @@ describe("Auth application", () => {
     expect(html).toContain("Solicitar un enlace nuevo");
   });
 
-  it("renderiza el selector de organizaciones (/organizations)", () => {
-    const html = renderToString(
-      <MemoryRouter initialEntries={["/organizations"]}>
-        <App />
-      </MemoryRouter>,
-    );
-    expect(html).toContain("Norvia Distribución");
-    expect(html).toContain("Agroval Cooperativa");
-    expect(html).toContain("Transportes Ferrán");
-    expect(html).toContain("Elige la organización con la que vas a trabajar");
-    expect(html).toContain("MAD-01");
-  });
-
-  it("permite login, logout y seleccionar organizaciones desde authConsumer", async () => {
+  it("permite login, logout y persistencia de sesión desde authConsumer", async () => {
     const snapshotInitial = authConsumer.getSnapshot();
     expect(snapshotInitial.authenticated).toBe(true);
 
     await authConsumer.login("test@example.com");
     expect(authConsumer.getSnapshot().user.email).toBe("test@example.com");
-
-    await authConsumer.selectOrganization("norvia");
-    expect(authConsumer.getSnapshot().activeOrgId).toBe("norvia");
 
     await authConsumer.logout();
     expect(authConsumer.getSnapshot().authenticated).toBe(false);
