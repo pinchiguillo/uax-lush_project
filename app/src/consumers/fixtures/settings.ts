@@ -78,64 +78,51 @@ export const initialPlanSummary: PlanSummary = {
   activePeopleCount: 18,
 };
 
-/**
- * Requisitos legales y fiscales (#46): definición de campos obligatorios
- * de facturación / AEAT y reglas de validación para personas jurídicas y entidades.
- */
+/** Field metadata consumed by General. See docs/organization-legal-requirements.md. */
 export const legalRequirementsSpec = {
-  reference: "Subtarea #46 · Requisitos legales y fiscales (AEAT / RD 1619/2012)",
-  taxIdRegex: /^[A-HJ-NP-SUVW]\d{7}[0-9A-J]$/i,
-  postalCodeInAddressRegex: /\b\d{5}\b/,
+  reference: "Datos fiscales",
   fields: [
-    {
-      key: "name",
-      label: "Nombre comercial",
-      placeholder: "Norvia Distribución",
-      helperText: "Nombre identificativo en albaranes y etiquetas logísticas.",
-    },
-    {
-      key: "legalName",
-      label: "Razón social",
-      placeholder: "Norvia Distribución, S.L.",
-      helperText:
-        "Denominación social inscrita en el Registro Mercantil (#46).",
-    },
-    {
-      key: "taxId",
-      label: "CIF / NIF de la entidad",
-      placeholder: "B86412530",
-      helperText:
-        "Letra de tipo societario + 7 dígitos + dígito/letra de control (#46).",
-      pattern: "^[A-HJ-NP-SUVW]\\d{7}[0-9A-J]$",
-    },
-    {
-      key: "address",
-      label: "Dirección fiscal",
-      placeholder: "Av. de la Industria 14, 28823 Coslada (Madrid)",
-      helperText:
-        "Domicilio fiscal completo incluyendo código postal de 5 dígitos (#46).",
-    },
-  ] satisfies LegalFieldSpec[],
+    { key: "name", label: "Nombre comercial", helperText: "Nombre visible de la organización; no sustituye a la razón social.", required: true, maxLength: 120 },
+    { key: "legalName", label: "Razón social", helperText: "La denominación completa se modifica mediante revisión en backoffice.", required: true, maxLength: 200, readOnly: true },
+    { key: "taxId", label: "NIF de la entidad", helperText: "La comprobación del control no acredita la identidad censal.", required: true, maxLength: 40, readOnly: true },
+    { key: "fiscalAddress.line1", label: "Vía y número", helperText: "Admite número, s/n, polígono o paraje.", required: true, maxLength: 200 },
+    { key: "fiscalAddress.line2", label: "Complemento del domicilio", required: false, maxLength: 200 },
+    { key: "fiscalAddress.postalCode", label: "Código postal", required: true, maxLength: 5 },
+    { key: "fiscalAddress.city", label: "Municipio", required: true, maxLength: 100 },
+    { key: "fiscalAddress.provinceCode", label: "Provincia", required: true, maxLength: 2 },
+    { key: "fiscalAddress.countryCode", label: "País fiscal", helperText: "Un cambio de país requiere revisión en backoffice.", required: true, maxLength: 2, readOnly: true },
+    { key: "billingEmail", label: "Correo de facturación", helperText: "Un cambio queda pendiente de confirmación; el destino vigente se mantiene.", required: true, maxLength: 254, type: "email" },
+    { key: "billingContactName", label: "Contacto de facturación", required: false, maxLength: 120 },
+    { key: "privacyContactEmail", label: "Correo para ejercer derechos", required: true, maxLength: 254, type: "email" },
+  ] as LegalFieldSpec[],
+  provinces: [
+    "Araba/Álava", "Albacete", "Alicante/Alacant", "Almería", "Ávila", "Badajoz", "Illes Balears", "Barcelona", "Burgos", "Cáceres", "Cádiz", "Castellón/Castelló", "Ciudad Real", "Córdoba", "A Coruña", "Cuenca", "Girona", "Granada", "Guadalajara", "Gipuzkoa", "Huelva", "Huesca", "Jaén", "León", "Lleida", "La Rioja", "Lugo", "Madrid", "Málaga", "Murcia", "Navarra", "Ourense", "Asturias", "Palencia", "Las Palmas", "Pontevedra", "Salamanca", "Santa Cruz de Tenerife", "Cantabria", "Segovia", "Sevilla", "Soria", "Tarragona", "Teruel", "Toledo", "Valencia/València", "Valladolid", "Bizkaia", "Zamora", "Zaragoza", "Ceuta", "Melilla",
+  ].map((name, index) => ({ code: String(index + 1).padStart(2, "0"), name })),
+  verificationLabels: { pending: "Pendiente de verificación", verified: "Identidad verificada", rejected: "Revisión necesaria" },
+  privacy: {
+    noticeUrl: null as string | null,
+    noticeVersion: null as string | null,
+    summary: "La organización gestiona el acceso de sus personas. La base legal y los plazos deben constar en su aviso de privacidad. La baja del acceso no implica borrar las facturas sujetas a conservación legal.",
+  },
 };
 
-export function validateLegalFiscalData(input: {
-  name: string;
-  legalName: string;
-  taxId: string;
-  address: string;
-}): string | null {
-  if (!input.name.trim()) return "El nombre comercial es obligatorio (#46).";
-  if (input.legalName.trim().length < 4)
-    return "La razón social debe incluir la denominación mercantil completa (#46).";
-  if (!legalRequirementsSpec.taxIdRegex.test(input.taxId.trim()))
-    return "El CIF no cumple el formato legal español (p. ej. B86412530) (#46).";
-  if (
-    input.address.trim().length < 8 ||
-    !legalRequirementsSpec.postalCodeInAddressRegex.test(input.address)
-  )
-    return "La dirección fiscal debe incluir vía, municipio y código postal de 5 dígitos (#46).";
-  return null;
-}
+export const initialGeneralSettings: import("../legal").GeneralSettings = {
+  name: "Norvia Distribución",
+  legalName: "Norvia Distribución, S.L.",
+  taxId: "B86412533",
+  fiscalAddress: { line1: "Av. de la Industria 14", line2: "", postalCode: "28823", city: "Coslada", provinceCode: "28", countryCode: "ES" },
+  billingEmail: "facturacion@example.com",
+  billingContactName: "",
+  privacyContactEmail: "privacidad@example.com",
+  cutoff: "13:00",
+  picking: "FEFO",
+  fefo: true,
+};
+
+export const initialLegalProfile: import("../legal").LegalProfileState = {
+  organizationId: "norvia", version: 1, effectiveAt: null, verification: "pending",
+  pendingBillingEmail: null, legacyAddress: null, requests: [], history: [],
+};
 
 export const roleLevels = [
   "Sin acceso",

@@ -148,6 +148,10 @@ dependa de un orden imposible.
 
 ## Estructura
 
+La especificación de [datos legales de las organizaciones (#46)](docs/organization-legal-requirements.md)
+define los campos fiscales, validación del NIF, facturación, privacidad y permisos
+de edición para la pestaña General de Configuración.
+
 ```
 app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
 backoffice/           frontend Vite de back office (misma estructura)

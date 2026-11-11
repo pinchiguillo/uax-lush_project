@@ -1,3 +1,4 @@
+import { GeneralSettings } from "../components/GeneralSettings";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -22,7 +23,7 @@ import {
 import { StatusTabs } from "../components";
 
 export function Permissions() {
-  const { people, warehouses, settings, planSummary, legalRequirementsSpec, roleDescriptions, roleLevels, rolePolicy, pickingMethods } = useWarehouse();
+  const { people, warehouses, settings, planSummary, roleDescriptions, roleLevels, rolePolicy } = useWarehouse();
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("tab");
   const requestedAction = params.get("action");
@@ -228,62 +229,7 @@ export function Permissions() {
         </>
       )}
 
-      {tab === "general" && (
-        <Panel
-          title="Datos fiscales y preferencias de la organización"
-          action={<Badge tone="primary">{legalRequirementsSpec.reference}</Badge>}
-        >
-          <form
-            className="p-6 max-w-2xl space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = new FormData(e.currentTarget);
-              void runConsumerAction(
-                () =>
-                  warehouseConsumer.saveGeneralSettings({
-                    name: String(form.get("name")),
-                    legalName: String(form.get("legalName")),
-                    taxId: String(form.get("taxId")),
-                    address: String(form.get("address")),
-                    cutoff: String(form.get("cutoff")),
-                    picking: String(form.get("picking")),
-                    fefo: pickingMethods.find((method) => method.value === form.get("picking"))?.fefo ?? settings.fefo,
-                  }),
-                setMessage,
-              );
-            }}
-          >
-            {legalRequirementsSpec.fields.map((field) => (
-              <label className="form-field" key={field.key}>
-                {field.label}
-                <input
-                  name={field.key}
-                  required
-                  placeholder={field.placeholder}
-                  pattern={field.pattern}
-                  defaultValue={settings[field.key]}
-                />
-                <small>{field.helperText}</small>
-              </label>
-            ))}
-            <div className="grid md:grid-cols-2 gap-4">
-              <label className="form-field">
-                Hora de corte de expediciones por defecto
-                <input name="cutoff" required defaultValue={settings.cutoff} />
-              </label>
-              <label className="form-field">
-                Criterio de salida de lotes
-                <select name="picking" defaultValue={pickingMethods.find((method) => method.fefo === settings.fefo)?.value}>
-                  {pickingMethods.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}
-                </select>
-              </label>
-            </div>
-            <Button type="submit" variant="primary">
-              Guardar configuración
-            </Button>
-          </form>
-        </Panel>
-      )}
+      {tab === "general" && <GeneralSettings />}
 
       {tab === "warehouses" && (
         <Panel
