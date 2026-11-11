@@ -1,5 +1,10 @@
 # Entorno local y secretos (las plantillas son example.env)
 .env
+.env.*
+!.env.example
+*.env
+!example.env
+.envrc
 
 # Generados por make y por las herramientas
 .logs/
@@ -15,11 +20,17 @@ db.sqlite3
 *.tfstate
 *.tfstate.*
 *.tfvars
+*.tfvars.json
 !*.tfvars.example
+*.tfplan
+tfplan
 
 .playwright-mcp/
 .DS_Store
 
-# Browser verification output
+# Salida de las pruebas en navegador (Playwright)
 **/test-results/
 **/playwright-report/
+
+# Ajustes personales de Claude Code (los compartidos van en .claude/settings.json)
+.claude/settings.local.json

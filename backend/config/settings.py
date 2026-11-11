@@ -45,7 +45,19 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'core',
+    # Módulos de dominio. El orden no importa.
+    'accounts',
+    'catalog',
+    'warehouses',
+    'inventory',
+    'orders',
+    'integrations',
+    'alerts',
+    'audit',
 ]
+
+# Definido antes de la primera migración: cambiarlo después es muy costoso en Django.
+AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -135,6 +147,15 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
+    # Sesión con cookie, como dice el ADR-011. Si Auth (#22) elige otro método, se cambia aquí.
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    # Cerrado por defecto: un endpoint nuevo exige usuario autenticado salvo que diga lo contrario.
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+    'EXCEPTION_HANDLER': 'common.api.exception_handler',
 }
 
 # Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
