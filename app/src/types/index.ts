@@ -269,5 +269,28 @@ export interface OperationalPolicy {
   transferQuantityStep: number;
   maxTransferQuantity: number;
 }
+
+export interface MapLegendRanges {
+  occupancy: string[];
+  abc: string[];
+  alerts: string[];
+}
+
+export interface WarehouseSettings {
+  fefo: boolean;
+  name: string;
+  legalName: string;
+  taxId: string;
+  address: string;
+  cutoff: string;
+  picking: string;
+  occupancyWarningPct: number;
+  occupancyCriticalPct: number;
+  urgentExpiryDays: number;
+  warningExpiryDays: number;
+  mapOccupancyRanges: string[];
+  mapLegendRanges: MapLegendRanges;
+}
+
 export interface VehicleType { name: string; palletCapacity: number | null }
 export interface ReportPeriod { days: number; label: string }

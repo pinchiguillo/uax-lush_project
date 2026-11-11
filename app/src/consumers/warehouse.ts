@@ -1,9 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
 import * as seed from "./fixtures";
 import type {
+  FloorConfig,
   InventoryItem,
   MovementType,
   StockStatus,
+  WarehouseSettings,
 } from "../types";
 import {
   advanceTransfer,
@@ -101,7 +103,18 @@ const initial = () => ({
     address: "Av. de la Industria 14, 28823 Coslada (Madrid)",
     cutoff: "13:00",
     picking: "FEFO",
-  },
+    occupancyWarningPct: 85,
+    occupancyCriticalPct: 95,
+    urgentExpiryDays: 7,
+    warningExpiryDays: 30,
+    mapOccupancyRanges: ["0–50 %", "50–85 %", "85–95 %", "95–100 %"],
+    mapLegendRanges: {
+      occupancy: ["Sin existencias", "Con existencias", "Bloqueada"],
+      abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],
+      alerts: ["Sin alertas", "Stock bajo mínimo"],
+    },
+  } as WarehouseSettings,
+  defaultFloorConfig: structuredClone(seed.defaultFloorConfig) as FloorConfig,
   states: structuredClone(seed.states),
   movementTone: { ...seed.movementTone },
   receiptTone: { ...seed.receiptTone },
@@ -810,14 +823,16 @@ export const warehouseConsumer = {
     });
   },
 
-  async saveGeneralSettings(nextSettings: WarehouseState["settings"]) {
+  async saveGeneralSettings(nextSettings: Partial<WarehouseState["settings"]>) {
     await this.mutate((d) => {
-      const validationError = seed.validateLegalFiscalData(nextSettings);
+      const merged = { ...d.settings, ...nextSettings };
+      const validationError = seed.validateLegalFiscalData(merged);
       if (validationError) throw Error(validationError);
       d.settings = {
+        ...d.settings,
         ...nextSettings,
-        picking: nextSettings.fefo ? "FEFO" : "FIFO",
-        taxId: nextSettings.taxId.trim().toUpperCase(),
+        picking: nextSettings.fefo !== undefined ? (nextSettings.fefo ? "FEFO" : "FIFO") : d.settings.picking,
+        taxId: nextSettings.taxId ? nextSettings.taxId.trim().toUpperCase() : d.settings.taxId,
       };
     });
   },
@@ -957,9 +972,7 @@ export function resolveWarehouse(warehouses: WarehouseState["warehouses"], reque
   return active.find((w) => w.code === requested)?.code ?? active[0]?.code ?? "";
 }
 
-export function selectFloorPlan(state: WarehouseState, warehouse: string) {
-  const config = state.floorConfigByWarehouse[warehouse];
-  if (!config) return null;
+export function buildFloorPlan(config: FloorConfig) {
   const pad = (value: number) => String(value).padStart(2, "0");
   return {
     ...config,
@@ -972,6 +985,12 @@ export function selectFloorPlan(state: WarehouseState, warehouse: string) {
       locations: Array.from({ length: config.pickingCols }, (_, b) => `${config.pickingPrefix}-${pad(a + 1)}-${pad(b + 1)}`),
     })),
   };
+}
+
+export function selectFloorPlan(state: WarehouseState, warehouse: string) {
+  const config = state.floorConfigByWarehouse[warehouse];
+  if (!config) return null;
+  return buildFloorPlan(config);
 }
 
 export function selectRackElevation(state: WarehouseState, warehouse: string, location: string | null) {
