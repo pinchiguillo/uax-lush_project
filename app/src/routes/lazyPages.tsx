@@ -33,3 +33,8 @@ export const ReportsPage = lazy(() =>
 export const PermissionsPage = lazy(() =>
   import("../pages/Permissions").then((m) => ({ default: m.Permissions })),
 );
+export const OrganizationChooserPage = lazy(() =>
+  import("../pages/OrganizationChooser").then((m) => ({
+    default: m.OrganizationChooser,
+  })),
+);

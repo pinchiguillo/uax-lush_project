@@ -17,6 +17,7 @@ describe("Estiba routes", () => {
       import("./pages/Counts"),
       import("./pages/Reports"),
       import("./pages/Permissions"),
+      import("./pages/OrganizationChooser"),
     ]);
     const routesToWarm = [
       "/",
@@ -30,6 +31,8 @@ describe("Estiba routes", () => {
       "/counts",
       "/reports",
       "/settings/people",
+      "/organizations",
+      "/login",
     ];
     for (const path of routesToWarm) {
       renderToString(
@@ -149,5 +152,15 @@ describe("Estiba routes", () => {
     expect(html).toContain("Menú de usuario");
     expect(html).toContain('href="/organizations"');
     expect(html).toContain("Lucía Martín");
+  });
+  it("renders /organizations (OrganizationChooser)", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={["/organizations"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).toContain("Elige la organización con la que vas a trabajar");
+    expect(html).toContain("Norvia Distribución");
+    expect(html).toContain("Agroval Cooperativa");
   });
 });
