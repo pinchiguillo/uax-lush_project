@@ -7,6 +7,7 @@ import {
   lotDaysLeft,
   assignLot,
   blockOrWithdrawLot,
+  refreshExpiry,
 } from "./warehouse";
 
 describe("warehouse consumer transactions", () => {
@@ -152,5 +153,60 @@ describe("warehouse consumer transactions", () => {
         expect(item!.disp).toBeGreaterThanOrEqual(l.qty);
       }
     }
+  });
+  it("exposes operational settings and defaultFloorConfig on the consumer state", () => {
+    const snap = warehouseConsumer.getSnapshot();
+    expect(snap.settings.occupancyWarningPct).toBe(85);
+    expect(snap.settings.occupancyCriticalPct).toBe(95);
+    expect(snap.settings.urgentExpiryDays).toBe(7);
+    expect(snap.settings.warningExpiryDays).toBe(30);
+    expect(snap.settings.mapOccupancyRanges).toEqual([
+      "0–50 %",
+      "50–85 %",
+      "85–95 %",
+      "95–100 %",
+    ]);
+    expect(snap.settings.mapLegendRanges).toEqual({
+      occupancy: ["Sin existencias", "Con existencias", "Bloqueada"],
+      abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],
+      alerts: ["Sin alertas", "Stock bajo mínimo"],
+    });
+    expect(snap.defaultFloorConfig).toBeDefined();
+    expect(snap.defaultFloorConfig.aislesCount).toBeGreaterThan(0);
+  });
+  it("preserves operational thresholds when saving general settings", async () => {
+    const { settings: originalSettings, legalProfile } = warehouseConsumer.getSnapshot();
+    await warehouseConsumer.saveGeneralSettings({
+      organizationId: legalProfile.organizationId,
+      expectedVersion: legalProfile.version,
+      settings: {
+        name: "Nuevo Nombre Operativo",
+        fiscalAddress: originalSettings.fiscalAddress,
+        billingEmail: originalSettings.billingEmail,
+        billingContactName: originalSettings.billingContactName,
+        privacyContactEmail: originalSettings.privacyContactEmail,
+        cutoff: "15:00",
+        picking: "FEFO",
+      },
+    });
+    const updated = warehouseConsumer.getSnapshot().settings;
+    expect(updated.name).toBe("Nuevo Nombre Operativo");
+    expect(updated.cutoff).toBe("15:00");
+    expect(updated.occupancyWarningPct).toBe(originalSettings.occupancyWarningPct);
+    expect(updated.occupancyCriticalPct).toBe(originalSettings.occupancyCriticalPct);
+    expect(updated.urgentExpiryDays).toBe(originalSettings.urgentExpiryDays);
+    expect(updated.warningExpiryDays).toBe(originalSettings.warningExpiryDays);
+    expect(updated.mapLegendRanges).toEqual(originalSettings.mapLegendRanges);
+  });
+  it("evaluates lot expiry dynamically according to custom settings thresholds", async () => {
+    const state = structuredClone(warehouseConsumer.getSnapshot());
+    state.settings.urgentExpiryDays = 3;
+    state.settings.warningExpiryDays = 15;
+    const testLot = state.lots[0];
+    testLot.status = "ok";
+    testLot.expiryDate = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+    refreshExpiry(state);
+    // With 5 days left, under 3/15 policy it should be 'warning' (<= 15 but > 3)
+    expect(testLot.status).toBe("warning");
   });
 });

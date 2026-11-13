@@ -25,7 +25,7 @@ export function Dashboard() {
     shipments,
     receipts,
     updatedAt,
-    operationalPolicy,
+    settings,
   } = useWarehouse();
   const navigate = useNavigate();
 
@@ -96,7 +96,7 @@ export function Dashboard() {
     (l) =>
       (scope === "all" || l.warehouse === scope) &&
       l.daysLeft >= 0 &&
-      l.daysLeft <= operationalPolicy.urgentExpiryDays,
+      l.daysLeft <= settings.urgentExpiryDays,
   ).length;
   const query = scope === "all" ? "" : `?warehouse=${scope}`;
   if (out)
@@ -118,7 +118,7 @@ export function Dashboard() {
   if (expiring)
     dashboardAttention.push([
       "warning",
-      `${expiring} lotes caducan en los próximos ${operationalPolicy.urgentExpiryDays} días`,
+      `${expiring} lotes caducan en los próximos ${settings.urgentExpiryDays} días`,
       "Prioriza la salida de los lotes vigentes.",
       "Ver lotes",
       `/lots${query}`,
@@ -158,7 +158,7 @@ export function Dashboard() {
         <Kpi
           label="Ocupación media"
           value={`${Math.round(rows.reduce((n, w) => n + w.occ, 0) / (rows.length || 1))} %`}
-          note={`${rows.filter((w) => w.occ > operationalPolicy.occupancyWarningPct).length} almacenes por encima del ${operationalPolicy.occupancyWarningPct} %`}
+          note={`${rows.filter((w) => w.occ > settings.occupancyWarningPct).length} almacenes por encima del ${settings.occupancyWarningPct} %`}
           warning
         />
         <Kpi
@@ -271,7 +271,7 @@ export function Dashboard() {
                   <td>
                     <span
                       className={
-                        w.occ >= operationalPolicy.occupancyCriticalPct ? "danger" : w.occ >= operationalPolicy.occupancyWarningPct ? "warning" : ""
+                        w.occ >= settings.occupancyCriticalPct ? "danger" : w.occ >= settings.occupancyWarningPct ? "warning" : ""
                       }
                     >
                       {w.occ} %
@@ -281,9 +281,9 @@ export function Dashboard() {
                         style={{
                           width: `${w.occ}%`,
                           background:
-                            w.occ >= operationalPolicy.occupancyCriticalPct
+                            w.occ >= settings.occupancyCriticalPct
                               ? "var(--danger)"
-                              : w.occ >= operationalPolicy.occupancyWarningPct
+                              : w.occ >= settings.occupancyWarningPct
                                 ? "var(--warning-solid)"
                                 : undefined,
                         }}

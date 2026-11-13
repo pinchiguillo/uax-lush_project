@@ -93,8 +93,10 @@ export function refreshExpiry(state: WarehouseState) {
         if (item) item.st = "blocked";
       }
     } else if (lot.status !== "blocked") {
+      const urgentDays = state.settings?.urgentExpiryDays ?? 7;
+      const warningDays = state.settings?.warningExpiryDays ?? 30;
       lot.status =
-        lot.daysLeft <= 7 ? "urgent" : lot.daysLeft <= 30 ? "warning" : "ok";
+        lot.daysLeft <= urgentDays ? "urgent" : lot.daysLeft <= warningDays ? "warning" : "ok";
     }
   }
 }

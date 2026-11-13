@@ -6,6 +6,7 @@ import type { EditableGeneralSettings } from "./legal";
 export { LegalValidationError } from "./legal";
 export type { FieldErrors, GeneralSettings, EditableGeneralSettings } from "./legal";
 import type {
+  FloorConfig,
   InventoryItem,
   MovementType,
   StockStatus,
@@ -98,8 +99,21 @@ const initial = () => ({
     discrepancies: c.discrepancies.map((d) => ({ ...d })),
   })),
   people: seed.initialPeople.map((p) => ({ ...p, wh: [...p.wh] })),
-  settings: structuredClone(seed.initialGeneralSettings),
+  settings: {
+    ...structuredClone(seed.initialGeneralSettings),
+    occupancyWarningPct: 85,
+    occupancyCriticalPct: 95,
+    urgentExpiryDays: 7,
+    warningExpiryDays: 30,
+    mapOccupancyRanges: ["0–50 %", "50–85 %", "85–95 %", "95–100 %"],
+    mapLegendRanges: {
+      occupancy: ["Sin existencias", "Con existencias", "Bloqueada"],
+      abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],
+      alerts: ["Sin alertas", "Stock bajo mínimo"],
+    },
+  },
   legalProfile: structuredClone(seed.initialLegalProfile),
+  defaultFloorConfig: structuredClone(seed.defaultFloorConfig) as FloorConfig,
   states: structuredClone(seed.states),
   movementTone: { ...seed.movementTone },
   receiptTone: { ...seed.receiptTone },
@@ -988,9 +1002,7 @@ export function resolveWarehouse(warehouses: WarehouseState["warehouses"], reque
   return active.find((w) => w.code === requested)?.code ?? active[0]?.code ?? "";
 }
 
-export function selectFloorPlan(state: WarehouseState, warehouse: string) {
-  const config = state.floorConfigByWarehouse[warehouse];
-  if (!config) return null;
+export function buildFloorPlan(config: FloorConfig) {
   const pad = (value: number) => String(value).padStart(2, "0");
   return {
     ...config,
@@ -1003,6 +1015,12 @@ export function selectFloorPlan(state: WarehouseState, warehouse: string) {
       locations: Array.from({ length: config.pickingCols }, (_, b) => `${config.pickingPrefix}-${pad(a + 1)}-${pad(b + 1)}`),
     })),
   };
+}
+
+export function selectFloorPlan(state: WarehouseState, warehouse: string) {
+  const config = state.floorConfigByWarehouse[warehouse];
+  if (!config) return null;
+  return buildFloorPlan(config);
 }
 
 export function selectRackElevation(state: WarehouseState, warehouse: string, location: string | null) {

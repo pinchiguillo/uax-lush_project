@@ -7,6 +7,7 @@ import {
   selectMapFocus,
   selectFloorPlan,
   selectRackElevation,
+  buildFloorPlan,
 } from "../consumers/warehouse";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -30,6 +31,8 @@ export function WarehouseMap() {
     blockedLocations,
     movements,
     abcClassBySku,
+    settings,
+    defaultFloorConfig,
   } = useWarehouse();
   const [params, setParams] = useSearchParams();
   const selected = params.get("location");
@@ -62,7 +65,8 @@ export function WarehouseMap() {
   const [message, setMessage] = useState("");
 
   const warehouse = warehouses.find((warehouse) => warehouse.active !== false && warehouse.code === params.get("warehouse"))?.code ?? "";
-  const floorConfig = useWarehouseSelector((state) => selectFloorPlan(state, warehouse));
+  const floorPlan = useWarehouseSelector((state) => selectFloorPlan(state, warehouse));
+  const floorConfig = floorPlan ?? (warehouse && defaultFloorConfig ? buildFloorPlan(defaultFloorConfig) : null);
   const elevation = useWarehouseSelector((state) => selectRackElevation(state, warehouse, selected));
 
   const selectedCell = useWarehouseSelector((state) => selectMapFocus(state, warehouse, selected));
@@ -302,12 +306,7 @@ export function WarehouseMap() {
             </div>
           </div>
           <div className="map-legend">
-            {(mode === "occupancy"
-              ? ["Sin existencias", "Con existencias", "Bloqueada"]
-              : mode === "abc"
-                ? ["A, alta rotación", "B, rotación media", "C, baja rotación"]
-                : ["Sin alertas", "Stock bajo mínimo"]
-            ).map((s, i) => (
+            {(settings.mapLegendRanges[mode as keyof typeof settings.mapLegendRanges] ?? []).map((s, i) => (
               <span key={s}>
                 <i
                   style={{

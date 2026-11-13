@@ -141,10 +141,14 @@ export function validateRequestReason(value: string) {
 }
 
 /** Do not infer a structured address or certify old cached fiscal identities. */
-export function restoreGeneralSettings(defaults: GeneralSettings, saved: Partial<GeneralSettings> & { address?: string } | undefined): GeneralSettings {
+export function restoreGeneralSettings<T extends GeneralSettings>(defaults: T, saved: Partial<T> & { address?: string } | undefined): T {
   if (!saved) return structuredClone(defaults);
+  const savedSettings = { ...saved };
+  delete savedSettings.address;
   const fiscalAddress = saved.fiscalAddress ?? { line1: "", line2: "", postalCode: "", city: "", provinceCode: "", countryCode: "ES" };
   return {
+    ...defaults,
+    ...savedSettings,
     name: saved.name ?? defaults.name,
     legalName: saved.legalName ?? "",
     taxId: saved.taxId ?? "",
@@ -155,5 +159,5 @@ export function restoreGeneralSettings(defaults: GeneralSettings, saved: Partial
     cutoff: saved.cutoff ?? defaults.cutoff,
     picking: saved.picking ?? defaults.picking,
     fefo: saved.fefo ?? (saved.picking ?? defaults.picking) === "FEFO",
-  };
+  } as T;
 }

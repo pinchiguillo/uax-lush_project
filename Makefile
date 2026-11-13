@@ -13,7 +13,7 @@ BACKOFFICE_API_PORT ?= 8100
 # Servicios del host (npm run dev) en formato nombre:directorio:puerto.
 HOST_SERVICES := app:app:$(APP_PORT) backoffice:backoffice:$(BACKOFFICE_PORT)
 # La API corre en Docker (infrastructure/docker-compose.yml), junto a Postgres.
-API_SERVICE := backend:backoffice/backend:$(BACKOFFICE_API_PORT)
+API_SERVICE := backend:backend:$(BACKOFFICE_API_PORT)
 SERVICES := $(HOST_SERVICES) $(API_SERVICE)
 HOST_DIRS := $(sort $(foreach s,$(HOST_SERVICES),$(word 2,$(subst :, ,$(s)))))
 # infrastructure/ también tiene .env (compose), así que entra en install y update.
@@ -34,11 +34,13 @@ COMPOSE := docker compose -f $(COMPOSE_FILE)
 COMPOSE_NOSECRET = POSTGRES_PASSWORD=$${POSTGRES_PASSWORD:-unused} $(COMPOSE)
 export API_PORT := $(BACKOFFICE_API_PORT)
 
-# Publicación. RELEASE es el tag de las imágenes; ECR no admite reescribir tags,
-# así que hay que subirlo en cada release. PUBLISH_REGISTRY vacío = no se sube nada.
+# Publicación. RELEASE es el tag de las imágenes y sale del fichero VERSION, que va
+# al repo: con := y después de incluir .env, ningún .env local lo tapa, y
+# `make publish RELEASE=x.y.z` sigue mandando. ECR no admite reescribir tags, así que
+# hay que subir VERSION en cada release. PUBLISH_REGISTRY vacío = no se sube nada.
 # PLATFORM es amd64 porque es lo que construye este equipo; para Graviton (arm64)
 # hace falta binfmt, y entonces hay que cambiar también cpu_architecture en Terraform.
-RELEASE ?= 0.1.0
+RELEASE := $(strip $(shell cat VERSION))
 PUBLISH_REGISTRY ?=
 PLATFORM ?= linux/amd64
 
@@ -135,8 +137,9 @@ update: ## Para el stack, actualiza repos o dependencias y lo vuelve a levantar 
 	if [ -n "$$was_up" ]; then $(MAKE) --no-print-directory up; \
 	else echo "El stack estaba parado y sigue parado (make up para levantarlo)."; fi
 
-# Cada proyecto construye su etapa `test` y la ejecuta en un contenedor: el host
-# no necesita Node ni Python. Los smoke tests llaman al stack local (SMOKE_URL).
+# Cada proyecto construye su etapa `test` y la ejecuta en un contenedor: los tests no
+# necesitan Node ni Python en el host, aunque el make up previo arranca Vite en él.
+# Los smoke tests llaman al stack local (SMOKE_URL).
 # Si no había nada levantado, se levanta antes y se apaga al terminar; si ya
 # había algo, se deja como estaba.
 tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acabar
@@ -147,7 +150,7 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 	started=; [ -n "$$any" ] || started=1; \
 	status=0; \
 	for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		if grep -q "shared/" $$d/Dockerfile 2>/dev/null; then context=.; else context=$$d; fi; \
+		if grep -q "shared" $$d/Dockerfile 2>/dev/null; then context=.; else context=$$d; fi; \
 		docker build -q -f $$d/Dockerfile --target test -t lush-$$n-test $$context >/dev/null || { status=1; break; }; \
 		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
 	done; \
@@ -163,7 +166,7 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 # Imágenes de producción de los tres proyectos, etiquetadas lush-<servicio>:RELEASE.
 build: ## Construye las imágenes de producción (etapa prod) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		if grep -q "shared/" $$d/Dockerfile 2>/dev/null; then context=.; else context=$$d; fi; \
+		if grep -q "shared" $$d/Dockerfile 2>/dev/null; then context=.; else context=$$d; fi; \
 		docker build --platform $(PLATFORM) -f $$d/Dockerfile --target prod -t lush-$$n:$(RELEASE) $$context || exit 1; \
 	done
 
@@ -173,7 +176,7 @@ build: ## Construye las imágenes de producción (etapa prod) en contenedores
 audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
 		if [ -f $$d/package.json ]; then \
-			if grep -q "shared/" $$d/Dockerfile 2>/dev/null; then context=.; else context=$$d; fi; \
+			if grep -q "shared" $$d/Dockerfile 2>/dev/null; then context=.; else context=$$d; fi; \
 			docker build -q -f $$d/Dockerfile --target test -t lush-$$n-test $$context >/dev/null || exit 1; \
 			docker run --rm --entrypoint npm lush-$$n-test audit --omit=dev --audit-level=high || exit 1; \
 		fi; \

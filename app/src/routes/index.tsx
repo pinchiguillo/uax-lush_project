@@ -6,6 +6,7 @@ import {
   LotsPage,
   MovementsPage,
   PermissionsPage,
+  OrganizationChooserPage,
   ReceiptsPage,
   ReportsPage,
   ShipmentsPage,
@@ -40,4 +41,6 @@ export const appRoutes: { path: string; element: ReactElement }[] = [
   { path: "/counts", element: withSuspense(<CountsPage />) },
   { path: "/reports", element: withSuspense(<ReportsPage />) },
   { path: "/settings/people", element: withSuspense(<PermissionsPage />) },
+  { path: "/organizations", element: withSuspense(<OrganizationChooserPage />) },
+  { path: "/login", element: withSuspense(<OrganizationChooserPage />) },
 ];

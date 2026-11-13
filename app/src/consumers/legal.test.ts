@@ -45,10 +45,12 @@ describe("domicilio y contactos", () => {
     catch (error) { expect((error as LegalValidationError).fields).toMatchObject({ billingEmail: expect.any(String), privacyContactEmail: expect.any(String), cutoff: expect.any(String), picking: expect.any(String) }); }
   });
   it("migra una dirección libre sin inventar su desglose ni corregir el NIF", () => {
-    const result = restoreGeneralSettings(initial.settings, { name: "Anterior", legalName: "Anterior SL", taxId: "B86412530", address: "Dirección antigua 28001" });
+    const result = restoreGeneralSettings(initial.settings, { name: "Anterior", legalName: "Anterior SL", taxId: "B86412530", address: "Dirección antigua 28001", occupancyWarningPct: 77 });
     expect(result.taxId).toBe("B86412530");
     expect(result.fiscalAddress.city).toBe(""); expect(result.fiscalAddress.postalCode).toBe("");
     expect(result.billingEmail).toBe(""); expect(result).not.toHaveProperty("address");
+    expect(result.occupancyWarningPct).toBe(77);
+    expect(result.mapLegendRanges).toEqual(initial.settings.mapLegendRanges);
   });
 });
 

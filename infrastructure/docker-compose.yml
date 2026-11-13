@@ -3,7 +3,7 @@
 services:
   api:
     build:
-      context: ../backoffice/backend
+      context: ../backend
       dockerfile: Dockerfile.dev
     environment:
       DJANGO_DEBUG: "1"
@@ -17,7 +17,7 @@ services:
     ports:
       - "${API_PORT:-8100}:8000"
     volumes:
-      - ../backoffice/backend:/app
+      - ../backend:/app
     networks:
       - web
       - db
@@ -42,7 +42,9 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      # Por TCP: el servidor temporal que arranca la imagen al inicializar solo escucha
+      # por socket, así que no se da por sano antes de tiempo.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 3s
       retries: 10
