@@ -1,11 +1,15 @@
 import { useMemo, useSyncExternalStore } from "react";
 import * as seed from "./fixtures";
+import { authConsumer } from "./auth";
+import { restoreGeneralSettings, validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
+import type { EditableGeneralSettings } from "./legal";
+export { LegalValidationError } from "./legal";
+export type { FieldErrors, GeneralSettings, EditableGeneralSettings } from "./legal";
 import type {
   FloorConfig,
   InventoryItem,
   MovementType,
   StockStatus,
-  WarehouseSettings,
 } from "../types";
 import {
   advanceTransfer,
@@ -96,13 +100,7 @@ const initial = () => ({
   })),
   people: seed.initialPeople.map((p) => ({ ...p, wh: [...p.wh] })),
   settings: {
-    fefo: true,
-    name: "Norvia Distribución",
-    legalName: "Norvia Distribución, S.L.",
-    taxId: "B86412530",
-    address: "Av. de la Industria 14, 28823 Coslada (Madrid)",
-    cutoff: "13:00",
-    picking: "FEFO",
+    ...structuredClone(seed.initialGeneralSettings),
     occupancyWarningPct: 85,
     occupancyCriticalPct: 95,
     urgentExpiryDays: 7,
@@ -113,7 +111,8 @@ const initial = () => ({
       abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],
       alerts: ["Sin alertas", "Stock bajo mínimo"],
     },
-  } as WarehouseSettings,
+  },
+  legalProfile: structuredClone(seed.initialLegalProfile),
   defaultFloorConfig: structuredClone(seed.defaultFloorConfig) as FloorConfig,
   states: structuredClone(seed.states),
   movementTone: { ...seed.movementTone },
@@ -130,7 +129,7 @@ const initial = () => ({
   reportRotationByPeriod: { ...seed.reportRotationByPeriod } as Record<number, string>,
   warehouseBenchmarks: structuredClone(seed.warehouseBenchmarks),
   reportRecommendations: structuredClone(seed.reportRecommendations),
-  legalRequirementsSpec: { reference: seed.legalRequirementsSpec.reference, fields: structuredClone(seed.legalRequirementsSpec.fields) },
+  legalRequirementsSpec: structuredClone(seed.legalRequirementsSpec),
   roleDescriptions: structuredClone(seed.roleDescriptions),
   roleLevels: [...seed.roleLevels],
   rolePolicy: { ...seed.rolePolicy },
@@ -233,9 +232,11 @@ try {
           ? parsed.cycleCounts
           : snapshot.cycleCounts,
         people: Array.isArray(parsed.people) ? parsed.people : snapshot.people,
-        settings: parsed.settings
-          ? { ...snapshot.settings, ...parsed.settings, fefo: parsed.settings.fefo ?? (parsed.settings.picking === "FEFO") }
-          : snapshot.settings,
+        settings: restoreGeneralSettings(snapshot.settings, parsed.settings),
+        legalRequirementsSpec: structuredClone(seed.legalRequirementsSpec),
+        legalProfile: parsed.legalProfile?.organizationId === seed.initialLegalProfile.organizationId
+          ? { ...structuredClone(seed.initialLegalProfile), ...parsed.legalProfile }
+          : { ...structuredClone(seed.initialLegalProfile), legacyAddress: parsed.settings?.address ?? null },
         planSummary: parsed.planSummary
           ? { ...snapshot.planSummary, ...parsed.planSummary }
           : snapshot.planSummary,
@@ -285,7 +286,8 @@ function createDraft(current: WarehouseState): WarehouseState {
       discrepancies: c.discrepancies.map((d) => ({ ...d })),
     })),
     people: current.people.map((p) => ({ ...p, wh: [...p.wh] })),
-    settings: { ...current.settings },
+    settings: structuredClone(current.settings),
+    legalProfile: structuredClone(current.legalProfile),
     planSummary: { ...current.planSummary },
     scheduledExports: current.scheduledExports.map((e) => ({ ...e })),
     blockedLocations: [...current.blockedLocations],
@@ -308,6 +310,7 @@ function persistState(draft: WarehouseState) {
       JSON.stringify({
         updatedAt: draft.updatedAt,
         settings: draft.settings,
+        legalProfile: draft.legalProfile,
         blockedLocations: draft.blockedLocations,
       }),
     );
@@ -317,6 +320,19 @@ function persistState(draft: WarehouseState) {
 }
 
 const listeners = new Set<() => void>();
+
+export function canManageGeneralSettings(state: WarehouseState, auth = authConsumer.getSnapshot()) {
+  const permission = auth.organizationPermissions?.[auth.activeOrgId];
+  return auth.authenticated && auth.activeOrgId === state.legalProfile.organizationId
+    && auth.organizations.some((org) => org.id === auth.activeOrgId && org.available)
+    && permission?.manageGeneralSettings === true && !permission.readOnlySupport;
+}
+
+function authorizeGeneralSettings(state: WarehouseState, organizationId: string, expectedVersion: number) {
+  if (organizationId !== state.legalProfile.organizationId || !canManageGeneralSettings(state)) throw Error("No tienes permiso para gestionar los datos de esta organización.");
+  if (expectedVersion !== state.legalProfile.version) throw Error("Los datos han cambiado. Recarga la configuración antes de guardar.");
+  return authConsumer.getSnapshot().user.email;
+}
 
 export const warehouseConsumer = {
   getSnapshot: () => snapshot,
@@ -823,17 +839,31 @@ export const warehouseConsumer = {
     });
   },
 
-  async saveGeneralSettings(nextSettings: Partial<WarehouseState["settings"]>) {
+  async saveGeneralSettings(input: { organizationId: string; expectedVersion: number; settings: EditableGeneralSettings }) {
     await this.mutate((d) => {
-      const merged = { ...d.settings, ...nextSettings };
-      const validationError = seed.validateLegalFiscalData(merged);
-      if (validationError) throw Error(validationError);
-      d.settings = {
-        ...d.settings,
-        ...nextSettings,
-        picking: nextSettings.fefo !== undefined ? (nextSettings.fefo ? "FEFO" : "FIFO") : d.settings.picking,
-        taxId: nextSettings.taxId ? nextSettings.taxId.trim().toUpperCase() : d.settings.taxId,
-      };
+      const actor = authorizeGeneralSettings(d, input.organizationId, input.expectedVersion);
+      const next = validateGeneralSettings(input.settings, d.pickingMethods.map((method) => method.value));
+      const fields = Object.keys(next).filter((key) => JSON.stringify(next[key as keyof typeof next]) !== JSON.stringify(d.settings[key as keyof typeof next]));
+      const pendingBillingEmail = next.billingEmail === d.settings.billingEmail ? null : next.billingEmail;
+      if (!fields.length && d.legalProfile.pendingBillingEmail === pendingBillingEmail) return;
+      d.legalProfile.history.push({ version: d.legalProfile.version, actor, at: new Date().toISOString(), fields, previousSettings: structuredClone(d.settings) });
+      d.legalProfile.pendingBillingEmail = pendingBillingEmail;
+      d.settings = { ...d.settings, ...next, billingEmail: d.settings.billingEmail, fefo: d.pickingMethods.find((method) => method.value === next.picking)!.fefo };
+      d.legalProfile.version += 1;
+      d.legalProfile.effectiveAt = new Date().toISOString();
+      d.legalProfile.legacyAddress = null;
+    });
+  },
+
+  async requestLegalChange(input: { organizationId: string; expectedVersion: number; kind: "identity" | "privacy"; reason: string; proposedIdentity?: { legalName: string; taxId: string } }) {
+    await this.mutate((d) => {
+      const actor = authorizeGeneralSettings(d, input.organizationId, input.expectedVersion);
+      if (input.kind !== "identity" && input.kind !== "privacy") throw Error("Tipo de solicitud no admitido.");
+      const reason = validateRequestReason(input.reason);
+      const proposedIdentity = input.kind === "identity" && input.proposedIdentity ? validateFiscalIdentity(input.proposedIdentity) : undefined;
+      if (d.legalProfile.requests.some((request) => request.kind === input.kind && request.status === "pending")) throw Error("Ya existe una solicitud de este tipo pendiente de revisión.");
+      d.legalProfile.requests.push({ id: crypto.randomUUID(), organizationId: input.organizationId, actor, kind: input.kind, status: "pending", createdAt: new Date().toISOString(), reason, proposedIdentity });
+      d.legalProfile.version += 1;
     });
   },
 

@@ -175,15 +175,19 @@ describe("warehouse consumer transactions", () => {
     expect(snap.defaultFloorConfig.aislesCount).toBeGreaterThan(0);
   });
   it("preserves operational thresholds when saving general settings", async () => {
-    const originalSettings = warehouseConsumer.getSnapshot().settings;
+    const { settings: originalSettings, legalProfile } = warehouseConsumer.getSnapshot();
     await warehouseConsumer.saveGeneralSettings({
-      name: "Nuevo Nombre Operativo",
-      legalName: "Nuevo Nombre Operativo, S.L.",
-      taxId: "B86412530",
-      address: "Calle Innovación 12, 28001 Madrid",
-      cutoff: "15:00",
-      picking: "FEFO",
-      fefo: true,
+      organizationId: legalProfile.organizationId,
+      expectedVersion: legalProfile.version,
+      settings: {
+        name: "Nuevo Nombre Operativo",
+        fiscalAddress: originalSettings.fiscalAddress,
+        billingEmail: originalSettings.billingEmail,
+        billingContactName: originalSettings.billingContactName,
+        privacyContactEmail: originalSettings.privacyContactEmail,
+        cutoff: "15:00",
+        picking: "FEFO",
+      },
     });
     const updated = warehouseConsumer.getSnapshot().settings;
     expect(updated.name).toBe("Nuevo Nombre Operativo");

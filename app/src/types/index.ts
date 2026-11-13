@@ -243,16 +243,18 @@ export interface PlanSummary {
 }
 
 export interface LegalFieldSpec {
-  key: "name" | "legalName" | "taxId" | "address";
+  key: string;
   label: string;
-  placeholder: string;
-  helperText: string;
-  pattern?: string;
+  helperText?: string;
+  required: boolean;
+  maxLength: number;
+  readOnly?: boolean;
+  type?: "email";
 }
-
 
 export interface AuthState {
   authenticated: boolean;
+  organizationPermissions: Record<string, { manageGeneralSettings: boolean; readOnlySupport: boolean }>;
   user: import("@estiba/ui").ShellUser & { firstName: string; lastName: string };
   activeOrgId: string;
   organizations: import("@estiba/ui").ShellOrganization[];
