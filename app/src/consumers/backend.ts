@@ -121,7 +121,7 @@ export function recordMovement(
   if (draft.blockedLocations.includes(`${input.warehouse}:${item.loc}`))
     throw Error("La ubicación está bloqueada.");
   if (
-    (input.type === "Reubicación" || input.type === "Recepción") &&
+    (input.type === "Reubicación" || input.type === "Recepción" || (input.type === "Traspaso" && input.qty > 0)) &&
     draft.blockedLocations.includes(`${input.warehouse}:${input.destination}`)
   )
     throw Error("La ubicación de destino está bloqueada.");

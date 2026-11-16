@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Avatar, Badge, Icon, Logo, WarehouseBadge } from "@estiba/ui";
-import { authConsumer, useAuth } from "../consumers/auth";
+import { sessionConsumer, useSession } from "../consumers/sessions";
 
 export function OrganizationChooser() {
-  const { user, organizations, activeOrgId } = useAuth();
+  const { user, organizations, activeOrgId } = useSession();
   const navigate = useNavigate();
   const [notice, setNotice] = useState(
     "Selecciona una organización disponible para continuar.",
@@ -39,7 +39,7 @@ export function OrganizationChooser() {
                     );
                     return;
                   }
-                  void authConsumer.selectOrganization(org.id).then(() => {
+                  void sessionConsumer.selectOrganization(org.id).then(() => {
                     navigate("/");
                   });
                 }}

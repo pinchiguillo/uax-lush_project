@@ -7,7 +7,6 @@ import {
   selectMapFocus,
   selectFloorPlan,
   selectRackElevation,
-  buildFloorPlan,
 } from "../consumers/warehouse";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -32,7 +31,8 @@ export function WarehouseMap() {
     movements,
     abcClassBySku,
     settings,
-    defaultFloorConfig,
+    receipts,
+    shipments,
   } = useWarehouse();
   const [params, setParams] = useSearchParams();
   const selected = params.get("location");
@@ -66,7 +66,7 @@ export function WarehouseMap() {
 
   const warehouse = warehouses.find((warehouse) => warehouse.active !== false && warehouse.code === params.get("warehouse"))?.code ?? "";
   const floorPlan = useWarehouseSelector((state) => selectFloorPlan(state, warehouse));
-  const floorConfig = floorPlan ?? (warehouse && defaultFloorConfig ? buildFloorPlan(defaultFloorConfig) : null);
+  const floorConfig = floorPlan;
   const elevation = useWarehouseSelector((state) => selectRackElevation(state, warehouse, selected));
 
   const selectedCell = useWarehouseSelector((state) => selectMapFocus(state, warehouse, selected));
@@ -129,9 +129,25 @@ export function WarehouseMap() {
     setSelected(selected === code ? null : code);
   };
 
-  const colorForLocation = (loc: string) => {
-    if (blockedSet.has(`${warehouse}:${loc}`)) return "var(--occ-blocked)";
-    const at = stockByLocation.get(loc) || [];
+  const rackContents = useMemo(() => {
+    const racks = new Map<string, (InventoryItem & { warehouse: string })[]>();
+    for (const [location, contents] of stockByLocation) {
+      const rack = location.slice(0, location.lastIndexOf("-"));
+      racks.set(rack, [...(racks.get(rack) ?? []), ...contents]);
+    }
+    return racks;
+  }, [stockByLocation]);
+  const storageLocations = floorConfig?.aisles.flatMap((aisle) => aisle.locations) ?? [];
+  const pickingLocations = floorConfig?.picking.flatMap((row) => row.locations) ?? [];
+  const hasStock = (contents: InventoryItem[] = []) => contents.some((item) => item.disp + item.res > 0);
+  const occupiedRacks = storageLocations.filter((location) => hasStock(rackContents.get(location.slice(0, location.lastIndexOf("-"))))).length;
+  const occupiedPicking = pickingLocations.filter((location) => hasStock(stockByLocation.get(location))).length;
+  const warehouseReceipts = receipts.filter((receipt) => receipt.warehouse === warehouse);
+  const colorForLocation = (loc: string, rack = false) => {
+    const prefix = loc.slice(0, loc.lastIndexOf("-"));
+    const locked = blockedSet.has(`${warehouse}:${loc}`) || (rack && [...blockedSet].some((key) => key.startsWith(`${warehouse}:${prefix}-`)));
+    if (locked) return "var(--occ-blocked)";
+    const at = (rack ? rackContents.get(prefix) : stockByLocation.get(loc)) || [];
     if (mode === "abc") {
       const topSku = at[0]?.sku;
       const cls = topSku ? abcClassBySku[topSku] : undefined;
@@ -145,7 +161,7 @@ export function WarehouseMap() {
       return at.some((i) => i.disp < i.min)
         ? "var(--warning-solid)"
         : "var(--bg-muted)";
-    return at.some((i) => i.disp > 0) ? "var(--occ-mid)" : "var(--occ-empty)";
+    return hasStock(at) ? "var(--occ-mid)" : "var(--occ-empty)";
   };
 
   if (!warehouse || !floorConfig) return <>
@@ -215,11 +231,11 @@ export function WarehouseMap() {
               </div>
               <div className="floor-reception">
                 <span>
-                  Recepción <strong>{floorConfig.zones.receptionPct} %</strong>
+                  Recepción <strong>{warehouseReceipts.filter((receipt) => receipt.status !== "Confirmada").length} pendientes</strong>
                 </span>
                 <span>
                   Control de calidad{" "}
-                  <strong>{floorConfig.zones.qualityPct} %</strong>
+                  <strong>{warehouseReceipts.filter((receipt) => receipt.status === "Control de calidad").length} pendientes</strong>
                 </span>
               </div>
               <div className="floor-storage">
@@ -228,7 +244,7 @@ export function WarehouseMap() {
                     Almacenaje{" "}
                     <small className="muted">
                       pasillos {floorConfig.aisles[0]?.code}–{floorConfig.aisles.at(-1)?.code},{" "}
-                      {floorConfig.zones.storagePct} %
+                      {occupiedRacks}/{storageLocations.length} módulos con stock
                     </small>
                   </h3>
                   <div className="aisles">
@@ -238,27 +254,23 @@ export function WarehouseMap() {
                           {aisle.code}
                         </span>
                         <div className="rack">
-                          {Array.from(
-                            { length: floorConfig.racksPerAisle },
-                            (_, b) => {
-                              const code = `${aisle.code}-${String(b + 1).padStart(2, "0")}-C`;
-                              return (
-                                <button
-                                  key={code}
-                                  type="button"
-                                  title={code}
-                                  data-location={code}
-                                  aria-label={`Ubicación ${code}`}
-                                  aria-pressed={selectedCell === code}
-                                  className={`${selectedCell === code ? "selected" : ""} ${debouncedQ && !normalizeSearch(code).includes(normalizeSearch(debouncedQ)) ? "opacity-25" : ""}`}
-                                  style={{
-                                    background: colorForLocation(code),
-                                  }}
-                                  onClick={() => toggleSelect(code)}
-                                />
-                              );
-                            },
-                          )}
+                          {aisle.locations.map((code) => {
+                            return (
+                              <button
+                                key={code}
+                                type="button"
+                                title={code}
+                                data-location={code}
+                                aria-label={`Ubicación ${code}`}
+                                aria-pressed={selectedCell === code}
+                                className={`${selectedCell === code ? "selected" : ""} ${debouncedQ && !normalizeSearch(code).includes(normalizeSearch(debouncedQ)) ? "opacity-25" : ""}`}
+                                style={{
+                                  background: colorForLocation(code, true),
+                                }}
+                                onClick={() => toggleSelect(code)}
+                              />
+                            );
+                          })}
                         </div>
                       </div>
                     ))}
@@ -266,13 +278,13 @@ export function WarehouseMap() {
                 </div>
                 <div className="cold-zone">
                   <h3>Frío</h3>
-                  <p>{floorConfig.zones.coldPct} %</p>
+                  <p>{(stockByLocation.get(floorConfig.coldChamberCode) ?? []).reduce((total, item) => total + item.disp + item.res, 0)} uds</p>
                   <span>{floorConfig.coldChamberCode}</span>
                 </div>
               </div>
               <div className="floor-picking">
                 <h3>
-                  Picking <small>{floorConfig.zones.pickingPct} %</small>
+                  Picking <small>{occupiedPicking}/{pickingLocations.length} ubicaciones con stock</small>
                 </h3>
                 {floorConfig.picking.map((row) => (
                   <div key={row.code} className="picking-row">
@@ -296,7 +308,7 @@ export function WarehouseMap() {
                 ))}
               </div>
               <div className="floor-expedition">
-                Expedición <strong>{floorConfig.zones.expeditionPct} %</strong>
+                Expedición <strong>{shipments.filter((shipment) => shipment.warehouse === warehouse && shipment.status !== "Expedido").length} pendientes</strong>
               </div>
               <div className="dock-row">
                 {floorConfig.outboundDocks.map((c) => (

@@ -42,5 +42,4 @@ export const appRoutes: { path: string; element: ReactElement }[] = [
   { path: "/reports", element: withSuspense(<ReportsPage />) },
   { path: "/settings/people", element: withSuspense(<PermissionsPage />) },
   { path: "/organizations", element: withSuspense(<OrganizationChooserPage />) },
-  { path: "/login", element: withSuspense(<OrganizationChooserPage />) },
 ];

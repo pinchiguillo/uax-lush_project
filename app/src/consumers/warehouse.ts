@@ -1,6 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import * as seed from "./fixtures";
-import { authConsumer } from "./auth";
+import { sessionConsumer } from "./sessions";
 import { restoreGeneralSettings, validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
 import type { EditableGeneralSettings } from "./legal";
 export { LegalValidationError } from "./legal";
@@ -42,7 +42,6 @@ export {
 };
 
 const key = "estiba-warehouse-v2";
-const MAX_PERSISTED_ROWS = 2000;
 
 const initial = () => ({
   items: seed.warehouses.flatMap((w, index) =>
@@ -262,66 +261,17 @@ try {
 refreshExpiry(snapshot);
 
 function createDraft(current: WarehouseState): WarehouseState {
-  // Fast shallow-slice clone when datasets are huge (>2k rows), full clone for normal datasets.
-  const isLargeDataset =
-    current.items.length > MAX_PERSISTED_ROWS ||
-    current.movements.length > MAX_PERSISTED_ROWS;
-  if (!isLargeDataset) {
-    return structuredClone(current);
-  }
-  return {
-    ...current,
-    items: current.items.slice(),
-    warehouses: current.warehouses.map((w) => ({ ...w })),
-    movements: current.movements.slice(),
-    lots: current.lots.map((l) => ({ ...l })),
-    shipmentLines: structuredClone(current.shipmentLines),
-    receipts: current.receipts.map((r) => ({
-      ...r,
-      lines: r.lines.map((l) => ({ ...l })),
-    })),
-    shipments: current.shipments.map((s) => ({ ...s })),
-    cycleCounts: current.cycleCounts.map((c) => ({
-      ...c,
-      discrepancies: c.discrepancies.map((d) => ({ ...d })),
-    })),
-    people: current.people.map((p) => ({ ...p, wh: [...p.wh] })),
-    settings: structuredClone(current.settings),
-    legalProfile: structuredClone(current.legalProfile),
-    planSummary: { ...current.planSummary },
-    scheduledExports: current.scheduledExports.map((e) => ({ ...e })),
-    blockedLocations: [...current.blockedLocations],
-    transfersList: current.transfersList.map((t) => ({
-      ...t,
-      lines: t.lines?.map((l) => ({ ...l })),
-    })),
-  };
+  return structuredClone(current);
 }
 
 function persistState(draft: WarehouseState) {
   if (typeof localStorage === "undefined") return;
-  const isLargeDataset =
-    draft.items.length > MAX_PERSISTED_ROWS ||
-    draft.movements.length > MAX_PERSISTED_ROWS;
-  if (isLargeDataset) {
-    // Avoid 25 MB serialization on 40k/50k datasets while still writing metadata to localStorage.
-    localStorage.setItem(
-      key,
-      JSON.stringify({
-        updatedAt: draft.updatedAt,
-        settings: draft.settings,
-        legalProfile: draft.legalProfile,
-        blockedLocations: draft.blockedLocations,
-      }),
-    );
-    return;
-  }
   localStorage.setItem(key, JSON.stringify(draft));
 }
 
 const listeners = new Set<() => void>();
 
-export function canManageGeneralSettings(state: WarehouseState, auth = authConsumer.getSnapshot()) {
+export function canManageGeneralSettings(state: WarehouseState, auth = sessionConsumer.getSnapshot()) {
   const permission = auth.organizationPermissions?.[auth.activeOrgId];
   return auth.authenticated && auth.activeOrgId === state.legalProfile.organizationId
     && auth.organizations.some((org) => org.id === auth.activeOrgId && org.available)
@@ -331,7 +281,7 @@ export function canManageGeneralSettings(state: WarehouseState, auth = authConsu
 function authorizeGeneralSettings(state: WarehouseState, organizationId: string, expectedVersion: number) {
   if (organizationId !== state.legalProfile.organizationId || !canManageGeneralSettings(state)) throw Error("No tienes permiso para gestionar los datos de esta organización.");
   if (expectedVersion !== state.legalProfile.version) throw Error("Los datos han cambiado. Recarga la configuración antes de guardar.");
-  return authConsumer.getSnapshot().user.email;
+  return sessionConsumer.getSnapshot().user.email;
 }
 
 export const warehouseConsumer = {

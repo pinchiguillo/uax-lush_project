@@ -32,7 +32,6 @@ describe("Estiba routes", () => {
       "/reports",
       "/settings/people",
       "/organizations",
-      "/login",
     ];
     for (const path of routesToWarm) {
       renderToString(

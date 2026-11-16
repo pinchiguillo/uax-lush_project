@@ -32,8 +32,8 @@ test("General no expone datos fiscales a un rol sin permiso", async ({ page }) =
   await page.goto("/settings/people?tab=general");
   await page.evaluate(async () => {
     // Exercise the persisted mock session, not a UI-only disabled state.
-    const { authConsumer } = await import("/src/consumers/auth.ts");
-    const auth = authConsumer.getSnapshot();
+    const { sessionConsumer } = await import("/src/consumers/sessions.ts");
+    const auth = sessionConsumer.getSnapshot();
     localStorage.setItem("estiba-auth-v2", JSON.stringify({ ...auth, organizationPermissions: {} }));
   });
   await page.reload();

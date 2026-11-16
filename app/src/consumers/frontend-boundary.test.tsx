@@ -46,6 +46,23 @@ describe("frontend consumer boundary", () => {
     expect(selectFloorPlan(state, "unknown")).toBeNull();
   });
 
+  it("renders configured rack levels and recalculates occupied modules from stock", async () => {
+    const warehouse = initial.warehouses[0].code;
+    await warehouseConsumer.mutate((draft) => {
+      Object.assign(draft.floorConfigByWarehouse[warehouse], { aislesCount: 1, racksPerAisle: 2, storageLevel: "Z" });
+      draft.items = [{ ...draft.items[0], warehouse, loc: "01-01-A", disp: 0, res: 5 }];
+    });
+    const route = `/map?warehouse=${warehouse}`;
+    const occupied = render(<WarehouseMap />, route);
+    expect(occupied).toContain('data-location="01-01-Z"');
+    expect(occupied).not.toContain('data-location="01-01-C"');
+    expect(occupied.replaceAll("<!-- -->", "")).toContain("1/2 módulos con stock");
+    await warehouseConsumer.mutate((draft) => { draft.items[0].res = 0; });
+    expect(render(<WarehouseMap />, route).replaceAll("<!-- -->", "")).toContain("0/2 módulos con stock");
+    await warehouseConsumer.mutate((draft) => { delete draft.floorConfigByWarehouse[warehouse]; });
+    expect(render(<WarehouseMap />, route)).toContain("Sin plano disponible");
+  });
+
   it("updates report metrics and recommendations after a consumer publication", async () => {
     await warehouseConsumer.mutate((draft) => {
       draft.reportRecommendations = [{ id: "new", title: "Recomendación actualizada", detail: "Desde el consumer" }];

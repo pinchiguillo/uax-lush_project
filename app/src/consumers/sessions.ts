@@ -2,18 +2,18 @@ import { useSyncExternalStore } from "react";
 
 import type { AuthState } from "../types";
 import { initialAuthState } from "./fixtures/auth";
-const AUTH_STORAGE_KEY = "estiba-auth-v2";
+const SESSION_STORAGE_KEY = "estiba-auth-v2";
 
-let authSnapshot: AuthState = initialAuthState();
+let sessionSnapshot: AuthState = initialAuthState();
 try {
   const saved =
     typeof localStorage !== "undefined" &&
-    localStorage.getItem(AUTH_STORAGE_KEY);
+    localStorage.getItem(SESSION_STORAGE_KEY);
   if (saved) {
     const parsed = JSON.parse(saved);
     if (parsed && typeof parsed === "object" && parsed.user) {
-      authSnapshot = {
-        ...authSnapshot,
+      sessionSnapshot = {
+        ...sessionSnapshot,
         ...parsed,
         user: { ...parsed.user, firstName: parsed.user.firstName ?? parsed.user.name?.split(" ")[0] ?? "", lastName: parsed.user.lastName ?? parsed.user.name?.split(" ").slice(1).join(" ") ?? "" },
       };
@@ -23,64 +23,51 @@ try {
   /* Unreadable session storage falls back to default session. */
 }
 
-const authListeners = new Set<() => void>();
+const sessionListeners = new Set<() => void>();
 
-function publishAuth(next: AuthState) {
+function publishSession(next: AuthState) {
   try {
     if (typeof localStorage !== "undefined") {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
     }
   } catch {
     /* Ignore storage quota errors for auth session. */
   }
-  authSnapshot = next;
-  authListeners.forEach((listener) => listener());
+  sessionSnapshot = next;
+  sessionListeners.forEach((listener) => listener());
 }
 
-export const authConsumer = {
-  getSnapshot: () => authSnapshot,
+export const sessionConsumer = {
+  getSnapshot: () => sessionSnapshot,
   subscribe: (listener: () => void) => {
-    authListeners.add(listener);
+    sessionListeners.add(listener);
     return () => {
-      authListeners.delete(listener);
+      sessionListeners.delete(listener);
     };
   },
   async selectOrganization(orgId: string) {
     await Promise.resolve();
-    const org = authSnapshot.organizations.find((o) => o.id === orgId);
+    const org = sessionSnapshot.organizations.find((o) => o.id === orgId);
     if (!org) throw Error("Organización no encontrada.");
-    publishAuth({
-      ...authSnapshot,
+    publishSession({
+      ...sessionSnapshot,
       activeOrgId: org.id,
     });
     return org;
   },
-  async login(email?: string) {
-    await Promise.resolve();
-    publishAuth({
-      ...authSnapshot,
-      authenticated: true,
-      user: email
-        ? {
-            ...authSnapshot.user,
-            email,
-          }
-        : authSnapshot.user,
-    });
-  },
   async logout() {
     await Promise.resolve();
-    publishAuth({
-      ...authSnapshot,
+    publishSession({
+      ...sessionSnapshot,
       authenticated: false,
     });
   },
 };
 
-export function useAuth() {
+export function useSession() {
   return useSyncExternalStore(
-    authConsumer.subscribe,
-    authConsumer.getSnapshot,
-    authConsumer.getSnapshot,
+    sessionConsumer.subscribe,
+    sessionConsumer.getSnapshot,
+    sessionConsumer.getSnapshot,
   );
 }

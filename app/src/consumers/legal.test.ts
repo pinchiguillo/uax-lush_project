@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { authConsumer } from "./auth";
+import { sessionConsumer } from "./sessions";
 import { warehouseConsumer } from "./warehouse";
 import { LegalValidationError, normalizeTaxId, restoreGeneralSettings, taxIdError, validateFiscalIdentity, validateGeneralSettings } from "./legal";
 import type { EditableGeneralSettings } from "./legal";
 
 const initial = structuredClone(warehouseConsumer.getSnapshot());
-const initialAuth = structuredClone(authConsumer.getSnapshot());
+const initialAuth = structuredClone(sessionConsumer.getSnapshot());
 const editable = (): EditableGeneralSettings => {
   const { name, fiscalAddress, billingEmail, billingContactName, privacyContactEmail, cutoff, picking } = structuredClone(initial.settings);
   return { name, fiscalAddress, billingEmail, billingContactName, privacyContactEmail, cutoff, picking };
@@ -81,7 +81,7 @@ describe("mutaciones de General", () => {
       { organizationPermissions: { norvia: { manageGeneralSettings: false, readOnlySupport: false } } },
       { organizationPermissions: { norvia: { manageGeneralSettings: true, readOnlySupport: true } } },
     ]) {
-      vi.spyOn(authConsumer, "getSnapshot").mockReturnValue({ ...initialAuth, ...patch });
+      vi.spyOn(sessionConsumer, "getSnapshot").mockReturnValue({ ...initialAuth, ...patch });
       await expect(save()).rejects.toThrow("permiso");
       vi.restoreAllMocks();
     }

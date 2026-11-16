@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Badge, Button, Panel } from "@estiba/ui";
-import { useAuth } from "../consumers/auth";
+import { useSession } from "../consumers/sessions";
 import {
   canManageGeneralSettings, LegalValidationError, useWarehouse, warehouseConsumer,
 } from "../consumers/warehouse";
@@ -8,7 +8,7 @@ import type { FieldErrors, GeneralSettings as Settings } from "../consumers/ware
 
 export function GeneralSettings() {
   const state = useWarehouse();
-  const auth = useAuth();
+  const auth = useSession();
   if (!canManageGeneralSettings(state, auth)) return <Panel title="General"><p className="p-6">Solo Administración de esta organización puede consultar y gestionar sus datos fiscales.</p></Panel>;
   // Changing tenants must discard the previous organization's form and errors.
   return <GeneralSettingsForm key={state.legalProfile.organizationId} />;

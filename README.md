@@ -49,7 +49,8 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
 
 ### Tests
 
-`make tests` construye la etapa `test` de cada proyecto y la ejecuta en un contenedor:
+`make tests` ejecuta lint, build y Vitest de App con Node en el host. Los demás
+proyectos construyen su etapa `test` y la ejecutan en un contenedor:
 
 - **Vite** (`app`, `backoffice`): lint, build y Vitest. Cada app tiene un test de
   render (`src/App.test.tsx`) y un smoke test contra el servidor (`tests/smoke.test.ts`).
@@ -63,9 +64,11 @@ fallen. Si ya estaba levantado, solo ejecuta los tests. Los contenedores usan
 
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
-- **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
-  Las apps Vite son nginx sin privilegios (puerto 8080, fallback de SPA) con los
-  estáticos de `dist`. El backend es gunicorn como usuario sin privilegios, con
+- **`make build`**: genera los estáticos de App en `app/dist`, sin Docker ni nginx.
+  Su alojamiento se configura por separado; `make push` no publica estos estáticos.
+  Construye la etapa `prod` de Backoffice y Backend como `lush-<servicio>:RELEASE`.
+  Backoffice usa nginx sin privilegios (puerto 8080, fallback de SPA).
+  El backend es gunicorn como usuario sin privilegios, con
   healthcheck sobre `/health`.
 - **`make audit`**: `npm audit --omit=dev --audit-level=high` en las apps y `pip-audit`
   sobre `requirements.txt` del backend, todo en contenedores. Falla con
@@ -163,7 +166,7 @@ define los campos fiscales, validación del NIF, facturación, privacidad y perm
 de edición para la pestaña General de Configuración.
 
 ```
-app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
+app/                  frontend Vite (estáticos en dist, sin Dockerfile)
 backoffice/           frontend Vite de back office (misma estructura)
 backend/              API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción

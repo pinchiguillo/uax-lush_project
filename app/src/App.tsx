@@ -1,18 +1,18 @@
 import { BrandProvider, ThemeProvider } from "@estiba/ui";
 import { useWarehouse } from "./consumers/warehouse";
-import { authConsumer, useAuth } from "./consumers/auth";
+import { sessionConsumer, useSession } from "./consumers/sessions";
 import { Routes, Route, Link } from "react-router-dom";
 import { Shell, PageHeader, Empty, Panel } from "@estiba/ui";
 import { appRoutes } from "./routes";
 
 export default function App() {
-  const { brand } = useAuth();
+  const { brand } = useSession();
   return <BrandProvider brand={brand}><ThemeProvider><AppContent /></ThemeProvider></BrandProvider>;
 }
 
 function AppContent() {
   const { warehouses } = useWarehouse();
-  const { user, organizations, activeOrgId } = useAuth();
+  const { user, organizations, activeOrgId } = useSession();
   const activeOrganization = organizations.find((org) => org.id === activeOrgId);
   const activeWarehouseCodes = warehouses
     .filter((w) => w.active !== false)
@@ -25,10 +25,10 @@ function AppContent() {
       user={user}
       organizations={organizations}
       onSelectOrganization={(org) => {
-        void authConsumer.selectOrganization(org.id);
+        void sessionConsumer.selectOrganization(org.id);
       }}
       onLogout={() => {
-        void authConsumer.logout();
+        void sessionConsumer.logout();
       }}
     >
       <Routes>
