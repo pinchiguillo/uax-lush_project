@@ -103,6 +103,39 @@ else:
     }
 
 
+# Cache
+# https://docs.djangoproject.com/en/6.1/topics/cache/
+
+# Redis (Valkey) si hay REDIS_URL: compose usa redis:// con contraseña y producción,
+# ElastiCache con rediss:// (TLS) y el token. ElastiCache tiene que ir con el modo
+# clúster desactivado: RedisCache no habla Redis Cluster (ni, por tanto, Serverless).
+# Sin REDIS_URL (tests, manage.py fuera de Docker), memoria del proceso.
+if os.environ.get('REDIS_URL'):
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': os.environ['REDIS_URL'],
+            'KEY_PREFIX': 'lush',
+            # Timeouts cortos: si Redis no responde, falla rápido en vez de bloquear al worker.
+            'OPTIONS': {
+                'socket_connect_timeout': 2,
+                'socket_timeout': 2,
+                'health_check_interval': 30,
+            },
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        }
+    }
+
+# Sesiones leídas de la caché y respaldadas en la base: evitan una query por petición
+# autenticada y sobreviven a un vaciado o failover de Redis (el Valkey local no persiste).
+SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db'
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
