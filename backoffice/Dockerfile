@@ -11,6 +11,7 @@ COPY . .
 CMD ["sh", "-c", "npm run lint && npm run build && npm test"]
 
 FROM deps AS build
+ARG VITE_APP_URL
 COPY . .
 RUN npm run build
 

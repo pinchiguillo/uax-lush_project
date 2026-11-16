@@ -1,0 +1,161 @@
+.page-ficha {
+  /* Tablas con desplazamiento horizontal: región enfocable para teclado */
+  .ficha-scroll {
+    overflow-x: auto;
+  }
+  .ficha-scroll:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    /* Contorno interior: las tarjetas con overflow:hidden recortarían uno exterior */
+    outline-offset: -2px;
+  }
+  /* Primera celda de fila como th scope=row: sin el aspecto de cabecera de columna */
+  .es-table tbody th.ficha-row-head {
+    position: static;
+    height: 56px;
+    padding: 0 var(--space-3);
+    border-bottom: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    font-size: inherit;
+    line-height: inherit;
+    font-weight: 400;
+    text-align: left;
+    white-space: normal;
+    vertical-align: middle;
+  }
+  .es-table tbody tr:last-child th.ficha-row-head {
+    border-bottom: 0;
+  }
+  .es-table tbody tr:hover th.ficha-row-head {
+    background: var(--bg-app);
+  }
+  .ficha-table--wide {
+    min-width: 620px;
+  }
+  .ficha-table--narrow {
+    min-width: 560px;
+  }
+
+  .ficha {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 24px;
+    align-items: start;
+  }
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+  }
+  .bo-dl {
+    display: grid;
+    grid-template-columns: 120px minmax(0, 1fr);
+    gap: 10px 12px;
+    margin: 0;
+    padding: 16px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .bo-dl dt {
+    color: var(--ink-tertiary);
+    font-weight: 500;
+  }
+  .bo-dl dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+  }
+  @media (max-width: 520px) {
+    .bo-dl {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2px 0;
+    }
+    .bo-dl dd {
+      margin-bottom: 8px;
+    }
+  }
+  .bo-use {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .bo-use__row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .bo-feed {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 6px 0;
+    list-style: none;
+  }
+  .bo-feed li {
+    display: flex;
+    gap: 12px;
+    padding: 10px 16px;
+  }
+  .bo-feed__body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .bo-notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .bo-note {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .bo-note:last-child {
+    border-bottom: 0;
+  }
+  @media (max-width: 1180px) {
+    .ficha {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .bo-manage {
+    position: relative;
+  }
+  .bo-manage-menu {
+    position: absolute;
+    right: 0;
+    top: 44px;
+    z-index: 40;
+    width: min(280px, calc(100vw - 32px));
+    min-width: 0;
+  }
+  @media (max-width: 720px) {
+    .bo-head-actions {
+      width: 100%;
+      position: relative;
+    }
+    /* El menú se ancla a la barra completa, no al botón, para no salirse
+       del viewport cuando el botón salta a una segunda línea (reflow). */
+    .bo-manage {
+      position: static;
+    }
+    .bo-manage-menu {
+      left: 0;
+      right: auto;
+      top: calc(100% + 4px);
+      max-width: 100%;
+    }
+  }
+}
+
+.shell:has(.page-support-setup) {
+  height: 100vh;
+  overflow: hidden;
+}
