@@ -1,14 +1,14 @@
 # lush_project
 
-Monorepo con tres frontends Vite (React + TypeScript), una API Django + DRF e
+Monorepo con dos frontends Vite (React + TypeScript), una API Django + DRF e
 infraestructura (compose de desarrollo y Terraform). El detalle está en
 [README.md](README.md); aquí solo lo que el agente necesita tener a mano.
 
 ## Estructura
 
-- `app/`, `auth/` y `backoffice/`: frontends Vite.
+- `app/` y `backoffice/`: frontends Vite.
 - `backend/`: API Django + DRF (la usan app, auth y backoffice).
-- `infrastructure/`: `docker-compose.yml` de desarrollo y `terraform/` de producción.
+- `infrastructure/`: `compose.yml` de desarrollo y `terraform/` de producción.
 - `Makefile`: punto de entrada de todos los flujos. Usa siempre `make`, no comandos sueltos.
 - `VERSION`: versión de las imágenes (`RELEASE`).
 
@@ -17,9 +17,10 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 | Comando | Para qué sirve |
 | --- | --- |
 | `make install` | Crea los `.env` que falten (sin pisar los existentes) e instala dependencias con `npm ci`. |
-| `make up` | Levanta API y Postgres en Docker y las apps Vite en segundo plano (logs en `.logs/`). |
-| `make down` | Baja todo. Los datos de Postgres se conservan. |
+| `make up` | Levanta gateway, API, Postgres, Redis, MinIO y cognito-local en Docker y las apps Vite en segundo plano (logs en `.logs/`). |
+| `make down` | Baja todo. Los datos de Postgres y MinIO se conservan. |
 | `make urls` | Lista las URLs de los servicios. |
+| `make health` | Healthchecks de Docker de cada servicio y petición a cada URL publicada; falla si algo no está sano. |
 | `make update` | Para el stack, actualiza repos o dependencias y lo vuelve a levantar si estaba levantado. |
 | `make tests` | Tests en contenedores. Levanta el stack si no está y lo apaga al acabar. |
 | `make build` | Construye las imágenes de producción (etapa `prod`) como `lush-<servicio>:RELEASE`. |
@@ -33,9 +34,11 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 
 - `5190`: app (Vite, en el host).
 - `5191`: backoffice (Vite, en el host).
-- `5192`: auth (Vite, en el host).
-- `8100`: API (Docker).
-- Postgres no publica ningún puerto: solo lo alcanza la API por la red interna.
+- `8100`: API (Docker, a través del gateway nginx).
+- `9100` y `9101`: MinIO, API S3 y consola (Docker). Hace de Cloudflare R2.
+- `9102`: cognito-local, emulador de Cognito (Docker).
+- Postgres y Redis no publican ningún puerto: solo los alcanza la API por la red interna `data`.
+  El gateway es la única entrada a la API y no está en esa red.
 
 Los puertos se pueden cambiar en el `.env` de la raíz (plantilla en `example.env`).
 

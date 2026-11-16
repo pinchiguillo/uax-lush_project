@@ -7,33 +7,40 @@ $(shell [ -f example.env ] && cp example.env .env)
 endif
 -include .env
 APP_PORT ?= 5190
-AUTH_PORT ?= 5192
 BACKOFFICE_PORT ?= 5191
 BACKOFFICE_API_PORT ?= 8100
+MINIO_PORT ?= 9100
+MINIO_CONSOLE_PORT ?= 9101
+COGNITO_LOCAL_PORT ?= 9102
 
 # Servicios del host (npm run dev) en formato nombre:directorio:puerto.
-HOST_SERVICES := app:app:$(APP_PORT) auth:auth:$(AUTH_PORT) backoffice:backoffice:$(BACKOFFICE_PORT)
-# La API corre en Docker (infrastructure/docker-compose.yml), junto a Postgres.
+HOST_SERVICES := app:app:$(APP_PORT) backoffice:backoffice:$(BACKOFFICE_PORT)
+# La API corre en Docker (infrastructure/compose.yml) detrás del gateway nginx,
+# que es lo que escucha en este puerto.
 API_SERVICE := backend:backend:$(BACKOFFICE_API_PORT)
 SERVICES := $(HOST_SERVICES) $(API_SERVICE)
 HOST_DIRS := $(sort $(foreach s,$(HOST_SERVICES),$(word 2,$(subst :, ,$(s)))))
 # infrastructure/ también tiene .env (compose), así que entra en install y update.
 DIRS := $(sort $(foreach s,$(SERVICES),$(word 2,$(subst :, ,$(s)))) infrastructure)
-SERVICE_PORTS := $(foreach s,$(SERVICES),$(word 3,$(subst :, ,$(s))))
+# MinIO y cognito-local también ocupan puertos del host, aunque no sean servicios
+# con tests.
+SERVICE_PORTS := $(foreach s,$(SERVICES),$(word 3,$(subst :, ,$(s)))) $(MINIO_PORT) $(MINIO_CONSOLE_PORT) $(COGNITO_LOCAL_PORT)
 
 # Dos servicios en el mismo puerto no pueden arrancar: se avisa al leer el Makefile.
 ifneq ($(words $(sort $(SERVICE_PORTS))),$(words $(SERVICE_PORTS)))
 $(error Puertos repetidos en la configuración: $(SERVICE_PORTS). Revisa .env)
 endif
 
-# Stack de Docker: API y Postgres. Postgres no publica puertos; solo lo alcanza la
-# API por la red interna. La API se publica en BACKOFFICE_API_PORT.
-COMPOSE_FILE := infrastructure/docker-compose.yml
+# Stack de Docker: gateway, API, Postgres, Redis, MinIO y cognito-local. Publican en
+# 127.0.0.1 el gateway (la API), MinIO y cognito-local; Postgres y Redis solo los
+# alcanza la API.
+COMPOSE_FILE := infrastructure/compose.yml
 COMPOSE := docker compose -f $(COMPOSE_FILE)
-# ps, logs y down no usan la contraseña, pero compose valida el fichero entero al
-# interpolarlo. Con un valor de relleno funcionan aunque infrastructure/.env ya no exista.
-COMPOSE_NOSECRET = POSTGRES_PASSWORD=$${POSTGRES_PASSWORD:-unused} $(COMPOSE)
+# ps, logs y down no usan las contraseñas, pero compose valida el fichero entero al
+# interpolarlo. Con valores de relleno funcionan aunque infrastructure/.env ya no exista.
+COMPOSE_NOSECRET = POSTGRES_PASSWORD=$${POSTGRES_PASSWORD:-unused} REDIS_PASSWORD=$${REDIS_PASSWORD:-unused} MINIO_ROOT_PASSWORD=$${MINIO_ROOT_PASSWORD:-unused} $(COMPOSE)
 export API_PORT := $(BACKOFFICE_API_PORT)
+export MINIO_PORT MINIO_CONSOLE_PORT COGNITO_LOCAL_PORT
 
 # Publicación. RELEASE es el tag de las imágenes y sale del fichero VERSION, que va
 # al repo: con := y después de incluir .env, ningún .env local lo tapa, y
@@ -52,9 +59,27 @@ TF_STATE_BUCKET ?=
 TF_DIR := infrastructure/terraform
 TF := terraform -chdir=$(TF_DIR)
 
-.PHONY: install up down clear update urls tests build audit push publish deploy check-images tf-init check-state-bucket
+.PHONY: install up down clear update urls health tests build audit push publish deploy check-images tf-init check-state-bucket infra-env
 
-install: ## Crea los .env que falten y las dependencias (npm ci)
+# Contraseñas de infrastructure/.env que se generan solas si faltan o están vacías.
+# POSTGRES_PASSWORD no: Postgres solo la lee al crear el volumen, y cambiarla dejaría
+# la API sin acceso a un pgdata existente. Redis no persiste y MinIO lee la suya en
+# cada arranque, así que estas sí se pueden generar.
+GENERATED_SECRETS := REDIS_PASSWORD MINIO_ROOT_PASSWORD
+INFRA_ENV := infrastructure/.env
+
+# Crea infrastructure/.env si falta y rellena las contraseñas generables. Nunca
+# cambia un valor que ya exista.
+infra-env:
+	@f=$(INFRA_ENV); [ -f $$f ] || { cp infrastructure/example.env $$f && echo "Creado $$f desde example.env"; }; \
+	for v in $(GENERATED_SECRETS); do grep -q "^$$v=." $$f && continue; \
+		pw=$$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 32); \
+		if grep -q "^$$v=" $$f; then sed -i "s|^$$v=.*|$$v=$$pw|" $$f; \
+		else [ -z "$$(tail -c 1 $$f)" ] || echo >> $$f; echo "$$v=$$pw" >> $$f; fi; \
+		echo "Generada $$v en $$f"; \
+	done
+
+install: infra-env ## Crea los .env que falten y las dependencias (npm ci)
 	@# Nunca pisa un .env existente. El de la raíz ya se crea al leer el Makefile; esta línea lo deja explícito.
 	@[ -f .env ] || { [ -f example.env ] && cp example.env .env && echo "Creado .env desde example.env"; }; true
 	@for d in $(DIRS); do [ -f $$d/.env ] || for ex in .env.example example.env env.example; do \
@@ -68,9 +93,10 @@ define start_svc
 (cd $(1) && { set -m; npm run dev -- --port $(2) --strictPort < /dev/null > $(CURDIR)/.logs/$(3).log 2>&1 & echo $$! > $(CURDIR)/.logs/$(3).pid; });
 endef
 
-up: ## Levanta API y Postgres (Docker) y las apps Vite en segundo plano (logs en .logs/)
+up: infra-env ## Levanta gateway, API, Postgres, Redis, MinIO y cognito-local (Docker) y las apps Vite en segundo plano (logs en .logs/)
 	@# Antes de arrancar nada: los puertos de los servicios del host tienen que estar
-	@# libres; el de la API solo si el stack de Docker no está ya levantado.
+	@# libres; los de Docker (API, MinIO, cognito-local) solo si su contenedor no está
+	@# ya levantado. Si no, compose deja el stack a medias al fallar el bind.
 	@api_up=; $(COMPOSE_NOSECRET) ps -q api 2>/dev/null | grep -q . && api_up=1; \
 	busy=; for r in $(HOST_SERVICES) $(API_SERVICE); do IFS=: read n d p <<< "$$r"; \
 		if [ "$$n" = backend ] && [ -n "$$api_up" ]; then continue; fi; \
@@ -78,8 +104,13 @@ up: ## Levanta API y Postgres (Docker) y las apps Vite en segundo plano (logs en
 		curl -s -m 1 -o /dev/null http://localhost:$$p/; c=$$?; \
 		[ $$c -eq 7 ] || busy="$$busy $$n:$$p"; \
 	done; \
+	for r in minio:$(MINIO_PORT) minio:$(MINIO_CONSOLE_PORT) cognito-local:$(COGNITO_LOCAL_PORT); do IFS=: read n p <<< "$$r"; \
+		$(COMPOSE_NOSECRET) ps -q $$n 2>/dev/null | grep -q . && continue; \
+		curl -s -m 1 -o /dev/null http://localhost:$$p/; c=$$?; \
+		[ $$c -eq 7 ] || busy="$$busy $$n:$$p"; \
+	done; \
 	if [ -n "$$busy" ]; then echo "Puerto ocupado por otro proceso:$$busy. Cámbialo en .env y vuelve a probar."; exit 1; fi
-	@$(COMPOSE) up -d --build --wait || { echo "El stack de Docker no está sano. Últimas líneas de la API:"; $(COMPOSE_NOSECRET) logs --tail 30 api; exit 1; }
+	@$(COMPOSE) up -d --build --wait || { echo "El stack de Docker no está sano. Últimas líneas de la API:"; $(COMPOSE_NOSECRET) logs --tail 30 api gateway; exit 1; }
 	@for d in $(HOST_DIRS); do if [ -f $$d/package.json ] && [ ! -d $$d/node_modules ]; then (cd $$d && npm ci) || exit 1; fi; done
 	@mkdir -p .logs
 	@for r in $(HOST_SERVICES); do IFS=: read n d p <<< "$$r"; \
@@ -99,9 +130,39 @@ up: ## Levanta API y Postgres (Docker) y las apps Vite en segundo plano (logs en
 
 urls: ## Lista las URLs de los servicios
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; echo "$$n: http://localhost:$$p"; done
-	@echo "postgres: sin puerto publicado (solo red interna de Docker)"
+	@echo "minio (S3, como R2): http://localhost:$(MINIO_PORT)"
+	@echo "minio (consola): http://localhost:$(MINIO_CONSOLE_PORT)"
+	@echo "cognito-local: http://localhost:$(COGNITO_LOCAL_PORT) (pool local_lush, cuenta de prueba en infrastructure/cognito-local/README.md)"
+	@echo "postgres, redis: sin puerto publicado (solo red interna de Docker, los alcanza la API)"
 
-down: ## Baja la API, Postgres (Docker) y las apps Vite. Los datos de Postgres se conservan
+# Dos niveles: el healthcheck de Docker de cada servicio (Postgres y Redis no tienen
+# otro, no publican puerto) y una petición real a cada URL publicada, que además
+# prueba el camino desde el host (gateway, binds en 127.0.0.1, apps Vite).
+health: ## Comprueba la salud del stack: healthchecks de Docker y URLs publicadas
+	@fail=; \
+	echo "== Docker"; \
+	for s in gateway api postgres redis minio cognito-local; do \
+		h=$$($(COMPOSE_NOSECRET) ps --format '{{.Health}}' $$s 2>/dev/null); \
+		if [ "$$h" = healthy ]; then printf '  %-15s ok\n' $$s; \
+		else printf '  %-15s %s\n' $$s "$${h:-parado}"; fail=1; fi; \
+	done; \
+	st=$$($(COMPOSE_NOSECRET) ps -a --format '{{.State}} {{.ExitCode}}' minio-init 2>/dev/null); \
+	if [ "$$st" = "exited 0" ]; then printf '  %-15s ok (bucket creado)\n' minio-init; \
+	else printf '  %-15s %s\n' minio-init "$${st:-no ejecutado}"; fail=1; fi; \
+	echo "== URLs"; \
+	for r in $(foreach s,$(HOST_SERVICES),$(word 1,$(subst :, ,$(s))):http://localhost:$(word 3,$(subst :, ,$(s)))/) \
+		backend:http://localhost:$(BACKOFFICE_API_PORT)/health \
+		minio:http://localhost:$(MINIO_PORT)/minio/health/live \
+		minio-consola:http://localhost:$(MINIO_CONSOLE_PORT)/ \
+		cognito-local:http://localhost:$(COGNITO_LOCAL_PORT)/health; do \
+		n=$${r%%:*}; u=$${r#*:}; \
+		c=$$(curl -s -m 3 -o /dev/null -w '%{http_code}' $$u); \
+		if [ "$$c" = 200 ]; then printf '  %-15s ok   %s\n' $$n $$u; \
+		else printf '  %-15s %s  %s\n' $$n "$$( [ "$$c" = 000 ] && echo 'sin respuesta' || echo "HTTP $$c")" $$u; fail=1; fi; \
+	done; \
+	[ -z "$$fail" ] || { echo "Hay servicios con problemas (make up para levantarlos; logs: docker compose -f $(COMPOSE_FILE) logs <servicio>)"; exit 1; }
+
+down: ## Baja el stack de Docker y las apps Vite. Los datos de Postgres, MinIO y cognito-local se conservan
 	@for f in .logs/*.pid; do [ -f $$f ] && kill -- -$$(cat $$f) 2>/dev/null; rm -f $$f; done; true
 	@$(COMPOSE_NOSECRET) down || exit 1
 
@@ -151,12 +212,8 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 	started=; [ -n "$$any" ] || started=1; \
 	status=0; \
 	for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		if [ -f $$d/Dockerfile ]; then \
-			docker build -q --target test -t lush-$$n-test $$d >/dev/null || { status=1; break; }; \
-			docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
-		elif [ -f $$d/package.json ]; then \
-			(cd $$d && npm run lint && npm run build && npm test) || { status=1; break; }; \
-		fi; \
+		docker build -q --target test -t lush-$$n-test $$d >/dev/null || { status=1; break; }; \
+		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
 	done; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status
@@ -170,9 +227,7 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 # Imágenes de producción de los tres proyectos, etiquetadas lush-<servicio>:RELEASE.
 build: ## Construye las imágenes de producción (etapa prod) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		if [ -f $$d/Dockerfile ]; then \
-			docker build --platform $(PLATFORM) --target prod -t lush-$$n:$(RELEASE) $$d || exit 1; \
-		fi; \
+		docker build --platform $(PLATFORM) --target prod -t lush-$$n:$(RELEASE) $$d || exit 1; \
 	done
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
@@ -181,12 +236,8 @@ build: ## Construye las imágenes de producción (etapa prod) en contenedores
 audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
 		if [ -f $$d/package.json ]; then \
-			if [ -f $$d/Dockerfile ]; then \
-				docker build -q --target test -t lush-$$n-test $$d >/dev/null || exit 1; \
-				docker run --rm --entrypoint npm lush-$$n-test audit --omit=dev --audit-level=high || exit 1; \
-			else \
-				(cd $$d && npm audit --omit=dev --audit-level=high) || exit 1; \
-			fi; \
+			docker build -q --target test -t lush-$$n-test $$d >/dev/null || exit 1; \
+			docker run --rm --entrypoint npm lush-$$n-test audit --omit=dev --audit-level=high || exit 1; \
 		fi; \
 		if [ -f $$d/manage.py ]; then \
 			docker run --rm -v "$$PWD/$$d/requirements.txt":/work/requirements.txt:ro python:3.14-slim \
