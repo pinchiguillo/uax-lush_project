@@ -1,0 +1,26 @@
+{
+  "Clients": {
+    "lushlocalclient00001": {
+      "ClientId": "lushlocalclient00001",
+      "ClientName": "lush-local",
+      "UserPoolId": "local_lush",
+      "ExplicitAuthFlows": [
+        "ALLOW_USER_PASSWORD_AUTH",
+        "ALLOW_REFRESH_TOKEN_AUTH"
+      ],
+      "PreventUserExistenceErrors": "ENABLED",
+      "ReadAttributes": ["email", "email_verified", "name"],
+      "WriteAttributes": ["email", "name"],
+      "TokenValidityUnits": {
+        "AccessToken": "hours",
+        "IdToken": "hours",
+        "RefreshToken": "days"
+      },
+      "AccessTokenValidity": 1,
+      "IdTokenValidity": 1,
+      "RefreshTokenValidity": 30,
+      "CreationDate": "2026-11-16T00:00:00.000Z",
+      "LastModifiedDate": "2026-11-16T00:00:00.000Z"
+    }
+  }
+}

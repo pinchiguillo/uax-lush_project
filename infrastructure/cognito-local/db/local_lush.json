@@ -1,0 +1,51 @@
+{
+  "Options": {
+    "Id": "local_lush",
+    "Name": "lush-local",
+    "Arn": "arn:aws:cognito-idp:local:local:userpool/local_lush",
+    "UsernameAttributes": ["email"],
+    "AutoVerifiedAttributes": ["email"],
+    "MfaConfiguration": "OFF",
+    "Policies": {
+      "PasswordPolicy": {
+        "MinimumLength": 8,
+        "RequireUppercase": false,
+        "RequireLowercase": true,
+        "RequireNumbers": true,
+        "RequireSymbols": false,
+        "TemporaryPasswordValidityDays": 7
+      }
+    },
+    "SchemaAttributes": [
+      { "Name": "sub", "AttributeDataType": "String", "DeveloperOnlyAttribute": false, "Mutable": false, "Required": true, "StringAttributeConstraints": { "MinLength": "1", "MaxLength": "2048" } },
+      { "Name": "name", "AttributeDataType": "String", "DeveloperOnlyAttribute": false, "Mutable": true, "Required": false, "StringAttributeConstraints": { "MinLength": "0", "MaxLength": "256" } },
+      { "Name": "email", "AttributeDataType": "String", "DeveloperOnlyAttribute": false, "Mutable": true, "Required": false, "StringAttributeConstraints": { "MinLength": "0", "MaxLength": "2048" } },
+      { "Name": "email_verified", "AttributeDataType": "Boolean", "DeveloperOnlyAttribute": false, "Mutable": true, "Required": false },
+      { "Name": "updated_at", "AttributeDataType": "Number", "DeveloperOnlyAttribute": false, "Mutable": true, "Required": false, "NumberAttributeConstraints": { "MinValue": "0" } }
+    ],
+    "LambdaConfig": {},
+    "AdminCreateUserConfig": {
+      "AllowAdminCreateUserOnly": false,
+      "UnusedAccountValidityDays": 7
+    },
+    "CreationDate": "2026-11-16T00:00:00.000Z",
+    "LastModifiedDate": "2026-11-16T00:00:00.000Z"
+  },
+  "Users": {
+    "c1a0de00-0000-4000-8000-000000000001": {
+      "Username": "c1a0de00-0000-4000-8000-000000000001",
+      "Password": "claude@1",
+      "Enabled": true,
+      "UserStatus": "CONFIRMED",
+      "Attributes": [
+        { "Name": "sub", "Value": "c1a0de00-0000-4000-8000-000000000001" },
+        { "Name": "email", "Value": "claude@lush.test" },
+        { "Name": "email_verified", "Value": "true" },
+        { "Name": "name", "Value": "Claude Pruebas" }
+      ],
+      "RefreshTokens": [],
+      "UserCreateDate": "2026-11-16T00:00:00.000Z",
+      "UserLastModifiedDate": "2026-11-16T00:00:00.000Z"
+    }
+  }
+}
