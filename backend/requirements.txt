@@ -3,6 +3,7 @@ djangorestframework==3.18.3
 gunicorn==26.2.0
 psycopg[binary]==3.3.6
 # Validación de los JWT de Cognito (firma RS256 contra el JWKS). El extra [crypto] trae
-# cryptography; se pina para el build reproducible. PyJWT < 2.13 tiene CVE-2026-48526.
+# cryptography; se pina para el build reproducible. PyJWT < 2.13 tiene CVE-2026-48526;
+# cryptography < 50.0.0 tiene PYSEC-2026-3552/3553/3554 (lo marca pip-audit).
 PyJWT[crypto]==2.15.1
-cryptography==48.0.1
+cryptography==50.0.0
