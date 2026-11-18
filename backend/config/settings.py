@@ -147,8 +147,12 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
-    # Sesión con cookie, como dice el ADR-011. Si Auth (#22) elige otro método, se cambia aquí.
+    # ADR-011 (revisado en #54): la API acepta el token de Cognito directamente (Bearer), sin
+    # estado de sesión, porque el front usa Amplify y las tareas de Fargate escalan mejor sin
+    # sesión compartida. Se mantiene SessionAuthentication para el admin de Django, que sí usa
+    # sesión y cookie; se prueba Cognito primero para que un 401 lleve `WWW-Authenticate: Bearer`.
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        'accounts.authentication.CognitoAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     # Cerrado por defecto: un endpoint nuevo exige usuario autenticado salvo que diga lo contrario.
@@ -160,6 +164,21 @@ REST_FRAMEWORK = {
 
 # Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
 APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
+
+
+# Cognito
+# El mismo código vale para cognito-local y para el pool real: solo cambian estas variables.
+# En el stack de desarrollo las inyecta infrastructure/compose.yml (valores de cognito-local).
+COGNITO = {
+    # URL del JWKS con las claves públicas para verificar la firma (por la red interna en dev).
+    'JWKS_URL': os.environ.get('COGNITO_JWKS_URL', ''),
+    # `iss` que deben traer los tokens: la URL publicada del pool.
+    'ISSUER': os.environ.get('COGNITO_ISSUER', ''),
+    # Cliente de la app: `client_id` en el access token, `aud` en el id token.
+    'APP_CLIENT_ID': os.environ.get('COGNITO_APP_CLIENT_ID', ''),
+    # Segundos que se cachea el JWKS; un `kid` desconocido lo recarga antes de caducar.
+    'JWKS_CACHE_TTL': int(os.environ.get('COGNITO_JWKS_CACHE_TTL', '3600')),
+}
 
 
 # Email
