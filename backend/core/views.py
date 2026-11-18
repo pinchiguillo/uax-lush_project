@@ -13,8 +13,6 @@ def health(request):
         with connection.cursor() as cursor:
             cursor.execute('SELECT 1')
     except DatabaseError:
-        # Se cierra para no reutilizar una conexión rota en la siguiente comprobación.
-        connection.close()
         # 503 para que el balanceador y Docker saquen la tarea; sin detalles del error.
         return Response({'status': 'error', 'database': 'unavailable'}, status=503)
     return Response({'status': 'ok'})
