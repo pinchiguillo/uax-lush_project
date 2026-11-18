@@ -122,6 +122,30 @@ A la API solo se llega por el gateway. Dos redes:
   sale a internet, como en producción con el NAT. Recibe `POSTGRES_*`, `REDIS_URL`, `S3_*` y `COGNITO_*`
   (Django todavía no usa las tres últimas).
 - `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
+
+#### Conexión de la API con Postgres
+
+Django usa Postgres si existe `POSTGRES_HOST` y SQLite si no (solo para correr sin Docker).
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `POSTGRES_HOST` | (vacía: SQLite) | Servidor. En el compose, `postgres`; en producción, el endpoint de RDS |
+| `POSTGRES_PORT` | `5432` | Puerto |
+| `POSTGRES_DB` | `backoffice` | Nombre de la base de datos |
+| `POSTGRES_USER` | `backoffice` | Usuario |
+| `POSTGRES_PASSWORD` | (obligatoria en el compose) | Contraseña |
+| `POSTGRES_SSLMODE` | `prefer` | TLS. `prefer` en local; `require` o `verify-full` en producción |
+
+- `/health` hace un `SELECT 1`: responde `200` con `{"status": "ok"}` y, si la base de datos
+  no contesta, `503` con `{"status": "error", "database": "unavailable"}` (sin detalles del
+  error). El healthcheck de Docker y el del balanceador sacan así una tarea sin base de datos.
+- `connect_timeout` es de 5 s, para que una base de datos que no responde no deje colgado a `/health`.
+- `CONN_MAX_AGE=60`: conexiones persistentes de 60 s. Con 3 workers por tarea de ECS
+  evitan un handshake (y TLS) por petición sin acercarse al límite de conexiones de RDS, y
+  son lo bastante cortas para que un reinicio o failover de RDS no deje conexiones muertas
+  durante mucho tiempo.
+- `CONN_HEALTH_CHECKS=True`: antes de reutilizar una conexión se comprueba que sigue viva;
+  si RDS la cortó, Django abre otra en vez de devolver un 500.
 - `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
   (Valkey), con `rediss://` y token en `REDIS_URL`.
 - `minio`: almacenamiento S3 con volumen propio (`miniodata`), como sustituto de

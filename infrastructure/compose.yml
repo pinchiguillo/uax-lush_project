@@ -39,6 +39,7 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-backoffice}
       POSTGRES_USER: ${POSTGRES_USER:-backoffice}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en infrastructure/.env}
+      POSTGRES_SSLMODE: ${POSTGRES_SSLMODE:-prefer}
       # Mismo formato que ElastiCache, que en producción usa rediss:// (TLS) y token.
       REDIS_URL: redis://:${REDIS_PASSWORD:?Define REDIS_PASSWORD en infrastructure/.env}@redis:6379/0
       # Almacenamiento compatible con S3. En producción, el endpoint de R2

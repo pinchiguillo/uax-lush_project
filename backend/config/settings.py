@@ -90,7 +90,20 @@ if os.environ.get('POSTGRES_HOST'):
             'NAME': os.environ.get('POSTGRES_DB', 'backoffice'),
             'USER': os.environ.get('POSTGRES_USER', 'backoffice'),
             'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+            # TLS: 'prefer' en local (el Postgres del compose no lo ofrece). En producción,
+            # 'require' o 'verify-full' (este último con el certificado raíz de RDS).
+            'OPTIONS': {
+                'sslmode': os.environ.get('POSTGRES_SSLMODE', 'prefer'),
+                # Sin esto, un Postgres que no contesta deja colgado a /health.
+                'connect_timeout': 5,
+            },
+            # Conexiones persistentes de 60 s: con 3 workers de gunicorn por tarea de ECS
+            # evitan un handshake (y TLS) por petición sin acercarse al límite de
+            # conexiones de RDS. Se queda corto a propósito: así RDS puede reiniciarse o
+            # hacer failover sin que la API arrastre conexiones muertas mucho tiempo.
             'CONN_MAX_AGE': 60,
+            # Antes de reutilizar una conexión se comprueba que sigue viva; si RDS la
+            # cortó, Django abre otra en vez de devolver un 500.
             'CONN_HEALTH_CHECKS': True,
         }
     }
