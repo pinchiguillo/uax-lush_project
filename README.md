@@ -69,6 +69,67 @@ está levantado entero, `make tests` lo levanta, ejecuta los tests y lo apaga au
 fallen. Si ya estaba levantado, solo ejecuta los tests. Los contenedores usan
 `--network host`, así que el flujo está pensado para Linux.
 
+## Autenticación: Cognito (Bearer)
+
+La API autentica cada petición con el token de Cognito (ADR-011, revisado en #54). El
+mismo código vale para cognito-local en desarrollo y para el pool real en producción:
+solo cambian las variables de entorno.
+
+### El cambio del ADR-011
+
+El ADR-011 elegía `SessionAuthentication` (sesión con cookie). En #54 se revisa: la API
+acepta el token de Cognito **directamente como Bearer**, sin sesión. El motivo es que el
+front usa Amplify (que ya adjunta el token) y que las tareas de Fargate escalan mejor sin
+sesión compartida, y así se evita el baile de CSRF de una SPA. Se mantiene
+`SessionAuthentication` para el admin de Django, que sí usa sesión y cookie; se prueba
+Cognito primero para que un 401 lleve `WWW-Authenticate: Bearer`. (La decisión se refleja
+también en el comentario de `backend/config/settings.py`.)
+
+### Variables
+
+En desarrollo las inyecta `infrastructure/compose.yml` con los valores de cognito-local;
+en producción apuntan al pool real.
+
+| Variable | Para qué |
+|---|---|
+| `COGNITO_ISSUER` | `iss` que deben traer los tokens (la URL publicada del pool). |
+| `COGNITO_APP_CLIENT_ID` | Cliente de la app: `client_id` del access token, `aud` del id token. |
+| `COGNITO_JWKS_URL` | JWKS con las claves públicas para verificar la firma. |
+| `COGNITO_JWKS_CACHE_TTL` | Segundos que se cachea el JWKS (3600 por defecto). |
+
+### Flujo
+
+El cliente manda `Authorization: Bearer <access token>`. La API
+(`accounts/authentication.py` → `accounts/cognito.py`):
+
+1. Verifica la firma **RS256** contra el JWKS. El JWKS se cachea en memoria y se recarga si
+   llega un `kid` desconocido o si caduca el TTL.
+2. Comprueba `iss` (`COGNITO_ISSUER`), el cliente (`client_id`/`aud` = `COGNITO_APP_CLIENT_ID`),
+   la caducidad y el `token_use` (`access` o `id`).
+3. Enlaza la identidad (`iss` + `sub`) con un `accounts.User`, y lo crea la primera vez.
+   **Nunca** se enlaza por el correo: dos pools pueden repetir correo, el par issuer+sub no.
+
+Un token inválido, caducado o de otro pool devuelve **401** con el formato de error de la
+API (`{"detail": "<motivo>"}`) y la cabecera `WWW-Authenticate: Bearer`.
+
+### Cómo probarlo en local
+
+- **Automático (sin Docker):** `make tests` ejecuta `backend/accounts/test_cognito.py`, que
+  genera una clave RSA, la publica como JWKS simulado y firma los tokens en el propio test.
+  Cubre la caché, la validación, el enlace y el 401. No necesita cognito-local.
+- **Manual contra cognito-local** (con `make up`): pide un token a cognito-local con la
+  cuenta de prueba `claude@lush.test` y llama a la API por el gateway:
+
+  ```sh
+  TOKEN=$(curl -s http://localhost:9102/ \
+    -H 'Content-Type: application/x-amz-json-1.1' \
+    -H 'X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth' \
+    -d '{"AuthFlow":"USER_PASSWORD_AUTH","ClientId":"lushlocalclient00001","AuthParameters":{"USERNAME":"claude@lush.test","PASSWORD":"claude@1"}}' \
+    | python3 -c 'import sys, json; print(json.load(sys.stdin)["AuthenticationResult"]["AccessToken"])')
+
+  curl -s http://localhost:8100/api/categories -H "Authorization: Bearer $TOKEN"
+  ```
+
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
