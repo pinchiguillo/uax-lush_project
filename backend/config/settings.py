@@ -90,12 +90,14 @@ if os.environ.get('POSTGRES_HOST'):
             'NAME': os.environ.get('POSTGRES_DB', 'backoffice'),
             'USER': os.environ.get('POSTGRES_USER', 'backoffice'),
             'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
-            # TLS: 'prefer' en local (el Postgres del compose no lo ofrece). En producción,
-            # 'require' o 'verify-full' (este último con el certificado raíz de RDS).
+            # TLS: 'prefer' en local (el Postgres del compose no lo ofrece) y 'require'
+            # contra RDS. 'verify-full' exigiría empaquetar el certificado raíz de RDS y
+            # pasar 'sslrootcert'; todavía no está, así que de momento solo 'require'.
             'OPTIONS': {
                 'sslmode': os.environ.get('POSTGRES_SSLMODE', 'prefer'),
-                # Sin esto, un Postgres que no contesta deja colgado a /health.
-                'connect_timeout': 5,
+                # Por debajo del timeout del healthcheck (2 s): un Postgres que no
+                # contesta no debe dejar colgada la comprobación.
+                'connect_timeout': 2,
             },
             # Conexiones persistentes de 60 s: con 3 workers de gunicorn por tarea de ECS
             # evitan un handshake (y TLS) por petición sin acercarse al límite de
