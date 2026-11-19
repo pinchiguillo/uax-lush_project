@@ -85,38 +85,61 @@ sesión compartida, y así se evita el baile de CSRF de una SPA. Se mantiene
 Cognito primero para que un 401 lleve `WWW-Authenticate: Bearer`. (La decisión se refleja
 también en el comentario de `backend/config/settings.py`.)
 
+El ADR-011 no está en este repositorio (vive en la documentación del proyecto): conviene
+actualizarlo allí con esta revisión y con la ventana de revocación (ver más abajo).
+
 ### Variables
 
 En desarrollo las inyecta `infrastructure/compose.yml` con los valores de cognito-local;
-en producción apuntan al pool real.
+en producción apuntan al pool real y las pasa Terraform (`cognito_*` en `variables.tf`). Las
+tres son obligatorias sin `DEBUG`: si falta alguna, la tarea falla al arrancar
+(`ImproperlyConfigured`) en vez de dar 401 en silencio.
 
 | Variable | Para qué |
 |---|---|
 | `COGNITO_ISSUER` | `iss` que deben traer los tokens (la URL publicada del pool). |
 | `COGNITO_APP_CLIENT_ID` | Cliente de la app: `client_id` del access token, `aud` del id token. |
 | `COGNITO_JWKS_URL` | JWKS con las claves públicas para verificar la firma. |
-| `COGNITO_JWKS_CACHE_TTL` | Segundos que se cachea el JWKS (3600 por defecto). |
 
 ### Flujo
 
 El cliente manda `Authorization: Bearer <access token>`. La API
 (`accounts/authentication.py` → `accounts/cognito.py`):
 
-1. Verifica la firma **RS256** contra el JWKS. El JWKS se cachea en memoria y se recarga si
-   llega un `kid` desconocido o si caduca el TTL.
+1. Verifica la firma **RS256** contra el JWKS con `jwt.PyJWKClient`. El JWKS se cachea en
+   memoria; un `kid` desconocido fuerza como mucho una recarga cada 30 s (cooldown), así que un
+   token con un `kid` inventado no dispara una descarga por petición. Las claves ya usadas se
+   conservan, de modo que una caída puntual del JWKS no afecta a los tokens con `kid` conocido.
 2. Comprueba `iss` (`COGNITO_ISSUER`), el cliente (`client_id`/`aud` = `COGNITO_APP_CLIENT_ID`),
-   la caducidad y el `token_use` (`access` o `id`).
+   la caducidad (con un margen de reloj de 30 s) y el `token_use` (`access` o `id`).
 3. Enlaza la identidad (`iss` + `sub`) con un `accounts.User`, y lo crea la primera vez.
    **Nunca** se enlaza por el correo: dos pools pueden repetir correo, el par issuer+sub no.
 
 Un token inválido, caducado o de otro pool devuelve **401** con el formato de error de la
-API (`{"detail": "<motivo>"}`) y la cabecera `WWW-Authenticate: Bearer`.
+API (`{"detail": "<motivo>"}`) y la cabecera `WWW-Authenticate: Bearer`. Si el JWKS no se
+puede cargar (fallo de red), la API responde **503**, no 401: es un fallo pasajero, no un token
+malo. `/health` y `/version` son públicos y no pasan por esta autenticación.
+
+**Revocación:** un access o id token sigue valiendo hasta su `exp` aunque se haga
+`GlobalSignOut` o `RevokeToken` (el id token no se puede revocar). Es aceptable porque los
+tokens de Cognito son de corta duración; la ventana es la vida del access token configurada en
+el pool. Si hiciera falta revocar al instante, habría que consultar Cognito en cada petición.
 
 ### Cómo probarlo en local
 
 - **Automático (sin Docker):** `make tests` ejecuta `backend/accounts/test_cognito.py`, que
   genera una clave RSA, la publica como JWKS simulado y firma los tokens en el propio test.
-  Cubre la caché, la validación, el enlace y el 401. No necesita cognito-local.
+  Cubre la caché del JWKS (cooldown y recargas), la validación, el enlace y el 401/503. No
+  necesita cognito-local.
+- **Integración contra cognito-local:** `backend/accounts/test_cognito_live.py` pide un access
+  token real a cognito-local y lo valida, para confirmar que el `iss` y el `client_id`
+  configurados coinciden con lo que emite. Se omite salvo dentro del contenedor de la API, donde
+  están las `COGNITO_*`:
+
+  ```sh
+  make up
+  docker compose -f infrastructure/compose.yml exec api python manage.py test --noinput
+  ```
 - **Manual contra cognito-local** (con `make up`): pide un token a cognito-local con la
   cuenta de prueba `claude@lush.test` y llama a la API por el gateway:
 
