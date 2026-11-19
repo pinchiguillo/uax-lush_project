@@ -131,10 +131,6 @@ else:
         }
     }
 
-# Sesiones leídas de la caché y respaldadas en la base: evitan una query por petición
-# autenticada y sobreviven a un vaciado o failover de Redis (el Valkey local no persiste).
-SESSION_ENGINE = 'django.contrib.sessions.backends.cached_db'
-
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators

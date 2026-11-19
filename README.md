@@ -125,8 +125,8 @@ A la API solo se llega por el gateway. Dos redes:
   (Django todavía no usa las tres últimas).
 - `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
 - `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
-  (Valkey), con `rediss://` y token en `REDIS_URL`. Django lo usa como caché (`CACHES`)
-  y para las sesiones (`cached_db`: se leen de Redis y se guardan también en Postgres).
+  (Valkey), con `rediss://` y token en `REDIS_URL`. Django lo usa solo como caché (`CACHES`);
+  las sesiones siguen en Postgres, así que una caída de Redis no las afecta.
   Sin `REDIS_URL`, la caché es la memoria del proceso. ElastiCache tiene que ir con el
   modo clúster desactivado (la caché de Django no habla Redis Cluster, así que Serverless
   no sirve), y el token va url-encoded dentro de la URL.
