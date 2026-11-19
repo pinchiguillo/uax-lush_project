@@ -20,7 +20,8 @@ desplegar, además, la CLI de AWS y Terraform.
 | `minio` | solo en `infrastructure/` | MinIO (como R2) | 9100 (S3), 9101 (consola) | `MINIO_PORT`, `MINIO_CONSOLE_PORT` |
 | `cognito-local` | solo en `infrastructure/` | Emulador de Cognito | 9102 | `COGNITO_LOCAL_PORT` |
 
-La API expone `GET /health` (estado) y `GET /version` (versión, de `APP_VERSION`), públicos los dos.
+La API expone `GET /health` (estado ligero), `GET /health/deep` (estado con la base de datos) y
+`GET /version` (versión, de `APP_VERSION`), públicos los tres.
 Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
 iniciada, se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
 escribe el sistema (stock, movimientos, alertas, eventos de salida, usuarios y auditoría) son de
@@ -122,6 +123,14 @@ A la API solo se llega por el gateway. Dos redes:
   sale a internet, como en producción con el NAT. Recibe `POSTGRES_*`, `REDIS_URL`, `S3_*` y `COGNITO_*`
   (Django todavía no usa las tres últimas).
 - `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
+- `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
+  (Valkey), con `rediss://` y token en `REDIS_URL`.
+- `minio`: almacenamiento S3 con volumen propio (`miniodata`), como sustituto de
+  Cloudflare R2, publicado en `127.0.0.1:MINIO_PORT` (S3) y `MINIO_CONSOLE_PORT` (consola). `minio-init` crea el bucket `S3_BUCKET` al levantar y lo deja de
+  lectura pública por objeto, sin listado, como un bucket público de R2. La API sube
+  por `S3_ENDPOINT_URL` (interno) y los objetos públicos se sirven en `S3_PUBLIC_URL`.
+- `cognito-local`: emulador del user pool, publicado en `127.0.0.1:COGNITO_LOCAL_PORT`,
+  con el pool `local_lush` y una cuenta de prueba sembrados. Detalles en `infrastructure/cognito-local/README.md`.
 
 #### Conexión de la API con Postgres
 
@@ -134,26 +143,23 @@ Django usa Postgres si existe `POSTGRES_HOST` y SQLite si no (solo para correr s
 | `POSTGRES_DB` | `backoffice` | Nombre de la base de datos |
 | `POSTGRES_USER` | `backoffice` | Usuario |
 | `POSTGRES_PASSWORD` | (obligatoria en el compose) | Contraseña |
-| `POSTGRES_SSLMODE` | `prefer` | TLS. `prefer` en local; `require` o `verify-full` en producción |
+| `POSTGRES_SSLMODE` | `prefer` | TLS. `prefer` en local; `require` en producción (`verify-full` necesitaría el certificado raíz de RDS) |
 
-- `/health` hace un `SELECT 1`: responde `200` con `{"status": "ok"}` y, si la base de datos
-  no contesta, `503` con `{"status": "error", "database": "unavailable"}` (sin detalles del
-  error). El healthcheck de Docker y el del balanceador sacan así una tarea sin base de datos.
-- `connect_timeout` es de 5 s, para que una base de datos que no responde no deje colgado a `/health`.
+- `/health` es ligero y no toca la base de datos: responde `200` con `{"status": "ok"}`. Lo
+  consultan el balanceador y el healthcheck de la imagen, así que un failover o reinicio de RDS
+  no saca todas las tareas a la vez. `/health/deep` sí hace un `SELECT 1` y responde `503` con
+  `{"status": "error", "checks": {"database": "error"}}` si la base de datos no contesta (sin
+  detalles del error); es para monitorización, no para el balanceador.
+- En ECS la task definition no define `healthCheck`, así que ECS ignora el `HEALTHCHECK` de la
+  imagen y solo cuenta el del ALB; el de la imagen sirve en local (compose) y con `docker run`.
+- `connect_timeout` es de 2 s, por debajo del timeout del healthcheck, para que una base de
+  datos que no responde no deje colgada la comprobación.
 - `CONN_MAX_AGE=60`: conexiones persistentes de 60 s. Con 3 workers por tarea de ECS
   evitan un handshake (y TLS) por petición sin acercarse al límite de conexiones de RDS, y
   son lo bastante cortas para que un reinicio o failover de RDS no deje conexiones muertas
   durante mucho tiempo.
 - `CONN_HEALTH_CHECKS=True`: antes de reutilizar una conexión se comprueba que sigue viva;
   si RDS la cortó, Django abre otra en vez de devolver un 500.
-- `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
-  (Valkey), con `rediss://` y token en `REDIS_URL`.
-- `minio`: almacenamiento S3 con volumen propio (`miniodata`), como sustituto de
-  Cloudflare R2, publicado en `127.0.0.1:MINIO_PORT` (S3) y `MINIO_CONSOLE_PORT` (consola). `minio-init` crea el bucket `S3_BUCKET` al levantar y lo deja de
-  lectura pública por objeto, sin listado, como un bucket público de R2. La API sube
-  por `S3_ENDPOINT_URL` (interno) y los objetos públicos se sirven en `S3_PUBLIC_URL`.
-- `cognito-local`: emulador del user pool, publicado en `127.0.0.1:COGNITO_LOCAL_PORT`,
-  con el pool `local_lush` y una cuenta de prueba sembrados. Detalles en `infrastructure/cognito-local/README.md`.
 
 `make up` lo levanta junto a las apps, y `make down` lo baja. `make install` crea
 `infrastructure/.env` desde `infrastructure/example.env`: revisa las contraseñas
