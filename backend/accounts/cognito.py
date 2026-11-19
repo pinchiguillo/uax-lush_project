@@ -1,21 +1,21 @@
 """Validación de los JWT de Cognito y enlace con los usuarios.
 
 La API acepta el token de Cognito directamente (Bearer, ADR-011). Aquí está todo lo que
-no depende de HTTP: descargar y cachear el JWKS, verificar la firma y las claims, y
-enlazar la identidad (issuer + sub) con un `accounts.User`. La capa HTTP vive en
-``authentication.py``.
+no depende de HTTP: verificar la firma y las claims con PyJWT, y enlazar la identidad
+(issuer + sub) con un `accounts.User`. La capa HTTP vive en ``authentication.py``.
+
+El JWKS lo gestiona `jwt.PyJWKClient`: cachea el set, limita las recargas forzadas con un
+cooldown (un `kid` inventado no dispara una descarga por petición) y, con `cache_keys`,
+conserva las claves ya usadas aunque el JWKS caiga.
 """
 from __future__ import annotations
 
-import json
 import threading
-import time
-import urllib.request
+from uuid import uuid4
 
 import jwt
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from jwt.algorithms import RSAAlgorithm
 
 from .models import CognitoIdentity, User
 
@@ -24,82 +24,54 @@ class CognitoError(Exception):
     """Un token que no pasa la validación. El mensaje es claro y sale tal cual en el 401."""
 
 
+class CognitoUnavailable(Exception):
+    """No se pudo cargar el JWKS (fallo de red). La capa HTTP lo traduce en un 503, no un 401."""
+
+
 # El cliente de la app va en `client_id` en el access token y en `aud` en el id token;
 # así que el claim a comprobar depende del `token_use`. Cualquier otro valor se rechaza.
 _CLIENT_CLAIM = {"access": "client_id", "id": "aud"}
 
-
-def _fetch_jwks(url: str) -> dict:
-    # urllib del stdlib: no hace falta `requests` solo para un GET del JWKS.
-    try:
-        with urllib.request.urlopen(url, timeout=5) as response:
-            return json.loads(response.read())
-    except (OSError, ValueError) as error:
-        raise CognitoError("Unable to load the Cognito signing keys.") from error
+# Margen de reloj: PyJWT rechaza un `iat` en el futuro, y la tarea puede ir un segundo por
+# detrás de Cognito. 30 s cubre el desfase sin alargar de forma apreciable la vida del token.
+_LEEWAY = 30
 
 
-class JwksCache:
-    """Cachea el JWKS en memoria y lo recarga si llega un `kid` que no conoce o si caduca.
-
-    Una instancia por proceso: el JWKS es pequeño y público, así que no merece un almacén
-    compartido. `fetch` y `clock` se inyectan en los tests.
-    """
-
-    def __init__(self, url: str, ttl: int, fetch=_fetch_jwks, clock=time.monotonic):
-        self._url = url
-        self._ttl = ttl
-        self._fetch = fetch
-        self._clock = clock
-        self._lock = threading.Lock()
-        self._keys: dict[str, object] = {}
-        self._loaded_at = 0.0
-
-    def get_key(self, kid: str):
-        with self._lock:
-            fresh = self._keys and (self._clock() - self._loaded_at) < self._ttl
-            if kid in self._keys and fresh:
-                return self._keys[kid]
-            # `kid` desconocido o caché caducada: se recarga una vez y se vuelve a mirar.
-            self._reload()
-            if kid not in self._keys:
-                raise CognitoError("Signing key not found for the token.")
-            return self._keys[kid]
-
-    def _reload(self):
-        jwks = self._fetch(self._url)
-        keys = {}
-        for key in jwks.get("keys", []):
-            kid = key.get("kid")
-            if kid:
-                keys[kid] = RSAAlgorithm.from_jwk(json.dumps(key))
-        self._keys = keys
-        self._loaded_at = self._clock()
+_jwks_client: jwt.PyJWKClient | None = None
+_jwks_lock = threading.Lock()
 
 
-_cache: JwksCache | None = None
-_cache_lock = threading.Lock()
+def build_jwks_client() -> jwt.PyJWKClient:
+    """Cliente de JWKS de PyJWT. Uno por proceso; lleva su propio lock, caché y cooldown."""
+    return jwt.PyJWKClient(
+        settings.COGNITO["JWKS_URL"],
+        # Conserva las claves ya usadas: una caída del JWKS no afecta a un `kid` conocido.
+        cache_keys=True,
+        timeout=5,
+        # cooldown_duration=30 (por defecto): como mucho una recarga forzada cada 30 s, así un
+        # `kid` inventado no dispara una descarga por petición.
+    )
 
 
-def _get_cache() -> JwksCache:
-    global _cache
-    with _cache_lock:
-        if _cache is None:
-            conf = settings.COGNITO
-            _cache = JwksCache(conf["JWKS_URL"], conf["JWKS_CACHE_TTL"])
-        return _cache
+def _get_jwks_client() -> jwt.PyJWKClient:
+    global _jwks_client
+    with _jwks_lock:
+        if _jwks_client is None:
+            _jwks_client = build_jwks_client()
+        return _jwks_client
 
 
-def set_cache(cache: JwksCache | None):
-    """Instala (o olvida, con None) la caché del proceso. Lo usan los tests."""
-    global _cache
-    with _cache_lock:
-        _cache = cache
+def set_jwks_client(client: jwt.PyJWKClient | None) -> None:
+    """Instala (o olvida, con None) el cliente del proceso. Lo usan los tests."""
+    global _jwks_client
+    with _jwks_lock:
+        _jwks_client = client
 
 
-def validate_token(token: str, cache: JwksCache | None = None) -> dict:
+def validate_token(token: str, jwks_client: jwt.PyJWKClient | None = None) -> dict:
     """Devuelve las claims de un token válido o levanta CognitoError con un motivo claro."""
     conf = settings.COGNITO
-    cache = cache or _get_cache()
+    client = jwks_client or _get_jwks_client()
     try:
         kid = jwt.get_unverified_header(token).get("kid")
     except jwt.InvalidTokenError as error:
@@ -107,13 +79,21 @@ def validate_token(token: str, cache: JwksCache | None = None) -> dict:
     if not kid:
         raise CognitoError("The token has no key id.")
 
-    key = cache.get_key(kid)
+    try:
+        signing_key = client.get_signing_key(kid)
+    except jwt.PyJWKClientConnectionError as error:
+        # Fallo de red hacia el JWKS: no es culpa del token, así que no es un 401.
+        raise CognitoUnavailable("Unable to load the Cognito signing keys.") from error
+    except jwt.PyJWKClientError as error:
+        raise CognitoError("Signing key not found for the token.") from error
+
     try:
         claims = jwt.decode(
             token,
-            key,
+            signing_key.key,
             algorithms=["RS256"],  # solo RS256: cierra la puerta a `none` y a la confusión HS256.
             issuer=conf["ISSUER"],
+            leeway=_LEEWAY,
             # El access token no trae `aud`; el cliente se comprueba a mano según `token_use`.
             options={"require": ["exp", "iat", "iss", "sub"], "verify_aud": False},
         )
@@ -142,22 +122,34 @@ def get_or_link_user(claims: dict) -> User:
     identity = CognitoIdentity.objects.select_related("user").filter(issuer=issuer, sub=sub).first()
     if identity is not None:
         return identity.user
-    try:
-        with transaction.atomic():
-            user = User.objects.create(username=_unique_username(claims, sub))
-            user.set_unusable_password()  # entra solo por Cognito; no tiene contraseña local.
-            user.save(update_fields=["password"])
-            CognitoIdentity.objects.create(user=user, issuer=issuer, sub=sub)
-    except IntegrityError:
-        # Carrera: otra petición creó la identidad a la vez. Se usa la que ganó.
-        return CognitoIdentity.objects.select_related("user").get(issuer=issuer, sub=sub).user
-    return user
+
+    # Se prueban varios nombres: el "bonito" y, si choca con otro usuario, sufijos únicos.
+    for username in _username_candidates(claims, sub):
+        try:
+            with transaction.atomic():
+                user = User.objects.create(username=username)
+                user.set_unusable_password()  # entra solo por Cognito; no tiene contraseña local.
+                user.save(update_fields=["password"])
+                CognitoIdentity.objects.create(user=user, issuer=issuer, sub=sub)
+            return user
+        except IntegrityError:
+            # Un IntegrityError puede ser una carrera (otra petición creó esta identidad) o un
+            # choque de username. Si la identidad ya está, se usa; si no, fue el username: se
+            # prueba el siguiente candidato.
+            identity = CognitoIdentity.objects.select_related("user").filter(issuer=issuer, sub=sub).first()
+            if identity is not None:
+                return identity.user
+    # Inalcanzable en la práctica: los sufijos aleatorios agotados sin encontrar hueco.
+    raise CognitoError("Could not assign a username to the identity.")
 
 
-def _unique_username(claims: dict, sub: str) -> str:
+def _username_candidates(claims: dict, sub: str):
     base = (claims.get("username") or claims.get("cognito:username") or sub)[:150]
-    if not User.objects.filter(username=base).exists():
-        return base
-    # Choca con otro usuario: el sub lo hace único (y es estable para esta identidad).
+    yield base
+    # Choque de username: el sub lo hace único (y es estable para esta identidad).
     suffix = sub[:8]
-    return f"{base[:150 - len(suffix) - 1]}-{suffix}"
+    yield f"{base[:150 - len(suffix) - 1]}-{suffix}"
+    # Último recurso (si hasta el sufijo del sub choca): sufijos aleatorios cortos.
+    for _ in range(5):
+        token = uuid4().hex[:12]
+        yield f"{base[:150 - len(token) - 1]}-{token}"

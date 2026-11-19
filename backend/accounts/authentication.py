@@ -1,7 +1,15 @@
 """Autenticación de la API con los tokens de Cognito (Bearer, ADR-011)."""
-from rest_framework import authentication, exceptions
+from rest_framework import authentication, exceptions, status
 
 from . import cognito
+
+
+class ServiceUnavailable(exceptions.APIException):
+    """503: fallo de infraestructura (el JWKS no se pudo cargar), no un token inválido."""
+
+    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    default_detail = "The authentication service is temporarily unavailable."
+    default_code = "service_unavailable"
 
 
 class CognitoAuthentication(authentication.BaseAuthentication):
@@ -25,6 +33,9 @@ class CognitoAuthentication(authentication.BaseAuthentication):
 
         try:
             claims = cognito.validate_token(parts[1])
+        except cognito.CognitoUnavailable as error:
+            # No se pudo cargar el JWKS: un 401 diría "token malo"; esto es un fallo pasajero.
+            raise ServiceUnavailable() from error
         except cognito.CognitoError as error:
             raise exceptions.AuthenticationFailed(str(error))
 
