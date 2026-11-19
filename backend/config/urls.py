@@ -20,6 +20,7 @@ from core import views
 
 urlpatterns = [
     path('health', views.health, name='health'),
+    path('health/deep', views.health_deep, name='health-deep'),
     path('version', views.version, name='version'),
     path('api/', include('accounts.urls')),
     path('api/', include('catalog.urls')),
