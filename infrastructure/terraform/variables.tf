@@ -119,3 +119,26 @@ variable "max_capacity" {
   type    = number
   default = 6
 }
+
+# --- Cognito (Bearer) ---
+# El user pool no lo gestiona este Terraform (va con Amplify). Estas tres conectan la API con
+# el pool real; vacías, la tarea falla al arrancar (ImproperlyConfigured) en vez de dar 401 en
+# silencio, así que hay que ponerlas para un despliegue funcional.
+
+variable "cognito_issuer" {
+  description = "iss de los tokens: la URL del pool de Cognito (COGNITO_ISSUER)."
+  type        = string
+  default     = ""
+}
+
+variable "cognito_app_client_id" {
+  description = "ID del cliente de la app en Cognito (COGNITO_APP_CLIENT_ID)."
+  type        = string
+  default     = ""
+}
+
+variable "cognito_jwks_url" {
+  description = "URL del JWKS del pool de Cognito (COGNITO_JWKS_URL)."
+  type        = string
+  default     = ""
+}

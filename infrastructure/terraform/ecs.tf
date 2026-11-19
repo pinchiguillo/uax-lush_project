@@ -104,6 +104,10 @@ resource "aws_ecs_task_definition" "backend" {
       { name = "POSTGRES_PORT", value = tostring(aws_db_instance.postgres.port) },
       { name = "POSTGRES_DB", value = var.db_name },
       { name = "POSTGRES_USER", value = var.db_username },
+      # Cognito (Bearer). Vacías, la tarea falla al arrancar (fail closed): ver variables.tf.
+      { name = "COGNITO_ISSUER", value = var.cognito_issuer },
+      { name = "COGNITO_APP_CLIENT_ID", value = var.cognito_app_client_id },
+      { name = "COGNITO_JWKS_URL", value = var.cognito_jwks_url },
       # /version devuelve la release desplegada (VERSION, vía make deploy).
       { name = "APP_VERSION", value = var.image_tag },
     ]

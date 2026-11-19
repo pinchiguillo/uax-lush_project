@@ -176,9 +176,12 @@ COGNITO = {
     'ISSUER': os.environ.get('COGNITO_ISSUER', ''),
     # Cliente de la app: `client_id` en el access token, `aud` en el id token.
     'APP_CLIENT_ID': os.environ.get('COGNITO_APP_CLIENT_ID', ''),
-    # Segundos que se cachea el JWKS; un `kid` desconocido lo recarga antes de caducar.
-    'JWKS_CACHE_TTL': int(os.environ.get('COGNITO_JWKS_CACHE_TTL', '3600')),
 }
+
+# Falla pronto, como con DJANGO_SECRET_KEY: sin estas tres variables todo Bearer daría 401
+# en silencio. En DEBUG se dejan vacías para poder arrancar sin Cognito.
+if not DEBUG and not all((COGNITO['JWKS_URL'], COGNITO['ISSUER'], COGNITO['APP_CLIENT_ID'])):
+    raise ImproperlyConfigured('Faltan variables COGNITO_* (JWKS_URL, ISSUER, APP_CLIENT_ID): sin DEBUG son obligatorias.')
 
 
 # Email
