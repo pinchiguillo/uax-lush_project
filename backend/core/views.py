@@ -1,6 +1,7 @@
 import logging
 
 from django.conf import settings
+from django.core.cache import cache
 from django.db import connection
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
@@ -20,14 +21,14 @@ def health(request):
     return Response({'status': 'ok'})
 
 
-# Comprueba las dependencias. No lo usan ni el ALB ni compose: si la base de datos
-# cayera, sacarían todas las tareas aunque la API aún pueda servir desde la caché.
+# Comprueba las dependencias. No lo usan ni el ALB ni compose: si Redis cayera, sacarían
+# todas las tareas del balanceador aunque la API pueda seguir sirviendo desde Postgres.
 # Es para monitorización. Solo dice qué falla, sin el detalle del error.
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def health_deep(request):
-    checks = {'database': _check(_check_database)}
+    checks = {'database': _check(_check_database), 'cache': _check(_check_cache)}
     ok = all(value == 'ok' for value in checks.values())
     return Response({'status': 'ok' if ok else 'error', 'checks': checks}, status=200 if ok else 503)
 
@@ -45,6 +46,13 @@ def _check(probe):
 def _check_database():
     with connection.cursor() as cursor:
         cursor.execute('SELECT 1')
+
+
+def _check_cache():
+    # Ida y vuelta: un PING no detecta un Redis que acepta conexiones pero no escribe.
+    cache.set('health:deep', 1, 10)
+    if cache.get('health:deep') != 1:
+        raise RuntimeError('la caché no devuelve lo escrito')
 
 
 @api_view(['GET'])
