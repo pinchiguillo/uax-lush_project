@@ -153,8 +153,8 @@ Django usa Postgres si existe `POSTGRES_HOST` y SQLite si no (solo para correr s
 - `/health` es ligero y no toca la base de datos: responde `200` con `{"status": "ok"}`. Lo
   consultan el balanceador y el healthcheck de la imagen, así que un failover o reinicio de RDS
   no saca todas las tareas a la vez. `/health/deep` sí hace un `SELECT 1` y responde `503` con
-  `{"status": "error", "checks": {"database": "error"}}` si la base de datos no contesta (sin
-  detalles del error); es para monitorización, no para el balanceador.
+  `{"status": "error", "checks": {"database": "error", "cache": "ok"}}` si la base de datos no
+  contesta (sin detalles del error); es para monitorización, no para el balanceador.
 - En ECS la task definition no define `healthCheck`, así que ECS ignora el `HEALTHCHECK` de la
   imagen y solo cuenta el del ALB; el de la imagen sirve en local (compose) y con `docker run`.
 - `connect_timeout` es de 2 s, por debajo del timeout del healthcheck, para que una base de
