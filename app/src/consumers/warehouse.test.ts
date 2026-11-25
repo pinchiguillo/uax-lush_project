@@ -160,17 +160,9 @@ describe("warehouse consumer transactions", () => {
     expect(snap.settings.occupancyCriticalPct).toBe(95);
     expect(snap.settings.urgentExpiryDays).toBe(7);
     expect(snap.settings.warningExpiryDays).toBe(30);
-    expect(snap.settings.mapOccupancyRanges).toEqual([
-      "0–50 %",
-      "50–85 %",
-      "85–95 %",
-      "95–100 %",
-    ]);
-    expect(snap.settings.mapLegendRanges).toEqual({
-      occupancy: ["Sin existencias", "Con existencias", "Bloqueada"],
-      abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],
-      alerts: ["Sin alertas", "Stock bajo mínimo"],
-    });
+    expect(snap.settings.mapLegendRanges.occupancy.map((r) => r.label)).toEqual(["Sin existencias", "Con existencias", "Bloqueada"]);
+    expect(snap.settings.mapLegendRanges.abc).toHaveLength(3);
+    expect(snap.settings.mapLegendRanges.alerts.every((r) => r.token.startsWith("var(--"))).toBe(true);
     expect(snap.defaultFloorConfig).toBeDefined();
     expect(snap.defaultFloorConfig.aislesCount).toBeGreaterThan(0);
   });

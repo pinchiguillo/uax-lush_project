@@ -104,11 +104,21 @@ const initial = () => ({
     occupancyCriticalPct: 95,
     urgentExpiryDays: 7,
     warningExpiryDays: 30,
-    mapOccupancyRanges: ["0–50 %", "50–85 %", "85–95 %", "95–100 %"],
     mapLegendRanges: {
-      occupancy: ["Sin existencias", "Con existencias", "Bloqueada"],
-      abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],
-      alerts: ["Sin alertas", "Stock bajo mínimo"],
+      occupancy: [
+        { label: "Sin existencias", token: "var(--occ-empty)" },
+        { label: "Con existencias", token: "var(--occ-mid)" },
+        { label: "Bloqueada", token: "var(--occ-blocked)" },
+      ],
+      abc: [
+        { label: "A, alta rotación", token: "var(--success-soft)" },
+        { label: "B, rotación media", token: "var(--primary-soft)" },
+        { label: "C, baja rotación", token: "var(--warning-soft)" },
+      ],
+      alerts: [
+        { label: "Sin alertas", token: "var(--bg-muted)" },
+        { label: "Stock bajo mínimo", token: "var(--warning-solid)" },
+      ],
     },
   },
   legalProfile: structuredClone(seed.initialLegalProfile),
