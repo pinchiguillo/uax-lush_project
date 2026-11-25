@@ -36,6 +36,13 @@ describe("frontend consumer boundary", () => {
     expect(selectTransferLines(state, [line], state.warehouses[0].code, destination)[0]).toMatchObject({ destStock: 0, destMin: 0, dest: "" });
   });
 
+  it("rejects a transfer with an invalid pickup date", async () => {
+    const [origin, destWh] = initial.warehouses.map((w) => w.code);
+    await expect(warehouseConsumer.createTransferOrder({
+      originWh: origin, destWh, pickupDate: "mañana", carrier: "", dock: "", vehicleType: "", instructions: "", lines: [],
+    })).rejects.toThrow("fecha de recogida");
+  });
+
   it("uses warehouse geometry and the selected aisle, without inventing a floor plan", () => {
     const state = structuredClone(initial);
     const warehouse = state.warehouses[0].code;
