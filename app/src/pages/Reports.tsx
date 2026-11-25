@@ -14,6 +14,7 @@ import {
   useWarehouse,
   warehouseConsumer,
   stockStatus,
+  runConsumerAction,
 } from "../consumers/warehouse";
 import { StatusTabs } from "../components";
 
@@ -26,7 +27,6 @@ export function Reports() {
     cycleCounts,
     scheduledExports,
     abcBreakdown,
-    shrinkageReasons,
     defaultReportMetrics,
     reportRotationByPeriod,
     warehouseBenchmarks,
@@ -59,6 +59,7 @@ export function Reports() {
     }
   };
 
+  const [exportMessage, setExportMessage] = useState("");
   const [now] = useState(() => new Date());
 
   const rows = useMemo(() => {
@@ -120,24 +121,34 @@ export function Reports() {
   ).length;
   const onTimePct = scopedShipments.length
     ? Math.round((onTimeShipments / scopedShipments.length) * 100)
-    : 100;
+    : null;
 
   const scopedCounts = useMemo(
     () => cycleCounts.filter((c) => scope === "all" || c.warehouse === scope),
     [cycleCounts, scope],
   );
-  const totalCounted = scopedCounts.reduce(
+  // Misma unidad en numerador y denominador: ubicaciones, solo de recuentos ya contados.
+  const closedCounts = scopedCounts.filter(
+    (c) => c.status === "Pendiente de aprobar" || c.status === "Aprobado",
+  );
+  const totalCounted = closedCounts.reduce(
     (n, c) => n + c.locationsCounted,
     0,
   );
-  const discrepantCount = scopedCounts.filter((c) => c.netDiff !== 0).length;
+  const discrepantCount = closedCounts.reduce(
+    (n, c) =>
+      n +
+      new Set(c.discrepancies.filter((d) => d.diff !== 0).map((d) => d.location))
+        .size,
+    0,
+  );
   const accuracyPct = totalCounted
     ? (
         Math.round(((totalCounted - discrepantCount) / totalCounted) * 1000) / 10
       )
         .toFixed(1)
         .replace(".", ",") + " %"
-    : defaultReportMetrics.defaultAccuracyPct;
+    : "—";
 
   const { shrinkageUnits, shrinkageValue } = useMemo(() => {
     let units = 0;
@@ -147,19 +158,38 @@ export function Reports() {
         const absQty = Math.abs(m.qty);
         units += absQty;
         const it = itemByWhAndSku.get(`${m.warehouse}:${m.sku}`);
-        value += absQty * (it?.unitCost ?? defaultReportMetrics.defaultUnitCost);
+        if (it?.unitCost != null) value += absQty * it.unitCost;
       }
     }
     return { shrinkageUnits: units, shrinkageValue: value };
-  }, [rows, itemByWhAndSku, defaultReportMetrics.defaultUnitCost]);
+  }, [rows, itemByWhAndSku]);
 
-  const filteredShrinkage = useMemo(
-    () =>
-      shrinkageReasons.filter(
-        (s) => scope === "all" || s.warehouse === scope,
-      ),
-    [scope, shrinkageReasons],
-  );
+  // Misma fuente que el KPI: ajustes negativos del periodo, por motivo y almacén.
+  const filteredShrinkage = useMemo(() => {
+    const groups = new Map<
+      string,
+      { reason: string; warehouse: string; incidents: number; units: number; value: number }
+    >();
+    for (const m of rows) {
+      if (m.type !== "Ajuste" || m.qty >= 0) continue;
+      const key = `${m.destination}:${m.warehouse}`;
+      const g = groups.get(key) ?? {
+        reason: m.destination,
+        warehouse: m.warehouse,
+        incidents: 0,
+        units: 0,
+        value: 0,
+      };
+      g.incidents += 1;
+      g.units += m.qty;
+      g.value += -m.qty * (itemByWhAndSku.get(`${m.warehouse}:${m.sku}`)?.unitCost ?? 0);
+      groups.set(key, g);
+    }
+    return [...groups.values()];
+  }, [rows, itemByWhAndSku]);
+
+  const eur = (n: number) =>
+    n.toLocaleString("es-ES", { style: "currency", currency: "EUR" });
 
   const exportConfig = useMemo(() => {
     if (tab === "abc") {
@@ -203,7 +233,7 @@ export function Reports() {
             s.warehouse,
             String(s.incidents),
             String(s.units),
-            s.value,
+            eur(s.value),
           ]),
         ],
       };
@@ -248,11 +278,12 @@ export function Reports() {
             : `Rendimiento operativo y análisis de stock de ${scope}`
         }
       >
-        <div className="flex gap-2">
+        <div className="flex gap-2" role="group" aria-label="Periodo">
           {reportPeriods.map(({ days, label }) => (
             <Button
               key={days}
               variant={period === days ? "primary" : "default"}
+              aria-pressed={period === days}
               onClick={() => setPeriod(days)}
             >
               {label}
@@ -262,7 +293,7 @@ export function Reports() {
         <ExportButton
           filename={exportConfig.filename}
           title={exportConfig.title}
-          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Periodo: ${period} días`}
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope}${tab === "shrinkage" ? ` · Periodo: ${period} días` : ""}`}
           rows={exportConfig.rows}
         >
           Exportar CSV
@@ -272,9 +303,12 @@ export function Reports() {
       <div className="kpi-grid">
         <Kpi
           label="Cumplimiento hora de corte"
-          value={`${onTimePct} %`}
+          value={onTimePct === null ? "—" : `${onTimePct} %`}
           note={defaultReportMetrics.serviceLevelNote}
-          warning={onTimePct < defaultReportMetrics.serviceLevelTargetPct}
+          warning={
+            onTimePct !== null &&
+            onTimePct < defaultReportMetrics.serviceLevelTargetPct
+          }
         />
         <Kpi
           label="Rotación media de stock"
@@ -284,22 +318,21 @@ export function Reports() {
         <Kpi
           label="Exactitud de inventario"
           value={accuracyPct}
-          note={`Basado en ${totalCounted || defaultReportMetrics.defaultAuditedLocations} ubicaciones auditadas`}
+          note={
+            totalCounted
+              ? `Basado en ${totalCounted} ubicaciones auditadas`
+              : "Sin recuentos contados"
+          }
         />
         <Kpi
           label="Mermas y roturas"
           value={
-            shrinkageValue > 0
-              ? shrinkageValue.toLocaleString("es-ES", {
-                  style: "currency",
-                  currency: "EUR",
-                })
-              : defaultReportMetrics.defaultShrinkageFallback
+            shrinkageUnits > 0 ? eur(shrinkageValue) : "—"
           }
           note={
             shrinkageUnits > 0
               ? `${shrinkageUnits} unidades en ajustes negativos del periodo`
-              : defaultReportMetrics.defaultShrinkageNote
+              : "Sin ajustes negativos en el periodo"
           }
         />
       </div>
@@ -338,7 +371,7 @@ export function Reports() {
                     ).length;
                     const wPct = wOrders.length
                       ? Math.round((wOnTime / wOrders.length) * 100)
-                      : 100;
+                      : null;
                     const outStock = wStock.filter(
                       (i) => stockStatus(i) === "out",
                     ).length;
@@ -380,7 +413,7 @@ export function Reports() {
                           </div>
                         </td>
                         <td>
-                          <strong>{wPct} %</strong>
+                          <strong>{wPct === null ? "—" : `${wPct} %`}</strong>
                           <small>
                             {wOnTime} de {wOrders.length} órdenes
                           </small>
@@ -391,7 +424,7 @@ export function Reports() {
                         </td>
                         <td>
                           <strong>{benchmark?.productivity ?? "—"}</strong>
-                          <small>media en turno de mañana</small>
+                          <small>líneas por hora</small>
                         </td>
                         <td>
                           {outStock > 0 ? (
@@ -457,6 +490,12 @@ export function Reports() {
 
         {tab === "shrinkage" && (
           <>
+            {filteredShrinkage.length === 0 ? (
+              <Empty
+                title="Sin mermas registradas"
+                detail="No hay ajustes negativos en el periodo y almacén seleccionados."
+              />
+            ) : (
             <div className="table-scroll">
               <table>
                 <thead>
@@ -482,23 +521,17 @@ export function Reports() {
                         {s.units} uds
                       </td>
                       <td>
-                        <strong>{s.value}</strong>
+                        <strong>{eur(s.value)}</strong>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            {filteredShrinkage.length === 0 && (
-              <Empty
-                title="Sin mermas registradas"
-                detail="No hay registros de merma para el almacén seleccionado."
-              />
             )}
             <div className="table-footer">
               <span>
-                Todos los ajustes negativos cuentan con aprobación de
-                responsable y quedan registrados en Movimientos
+                Los ajustes negativos quedan registrados en Movimientos
               </span>
             </div>
           </>
@@ -534,8 +567,14 @@ export function Reports() {
                 </div>
                 <button
                   type="button"
+                  aria-pressed={exp.active}
+                  aria-label={`Exportación ${exp.title}`}
                   onClick={() =>
-                    void warehouseConsumer.toggleScheduledExport(exp.id)
+                    void runConsumerAction(
+                      () => warehouseConsumer.toggleScheduledExport(exp.id),
+                      setExportMessage,
+                      "",
+                    )
                   }
                 >
                   <Badge tone={exp.active ? "success" : "neutral"}>
@@ -544,6 +583,11 @@ export function Reports() {
                 </button>
               </div>
             ))}
+            {exportMessage && (
+              <p role="status" className="muted text-sm">
+                {exportMessage}
+              </p>
+            )}
           </div>
         </Panel>
       </div>

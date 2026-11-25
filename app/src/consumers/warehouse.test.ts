@@ -210,3 +210,20 @@ describe("warehouse consumer transactions", () => {
     expect(testLot.status).toBe("warning");
   });
 });
+
+describe("invitePerson", () => {
+  it("rechaza invitar cuando se alcanza el máximo de personas del plan", async () => {
+    const original = structuredClone(warehouseConsumer.getSnapshot().people);
+    const { maxPeople } = warehouseConsumer.getSnapshot().planSummary;
+    await warehouseConsumer.mutate((d) => {
+      d.people = Array.from({ length: maxPeople }, (_, i) => ({ ...original[0], name: `p${i}` }));
+    });
+    try {
+      await expect(warehouseConsumer.invitePerson("nueva@x.es", "Operario")).rejects.toThrow("máximo de personas");
+    } finally {
+      await warehouseConsumer.mutate((d) => {
+        d.people = original;
+      });
+    }
+  });
+});

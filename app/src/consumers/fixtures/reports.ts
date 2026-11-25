@@ -72,11 +72,6 @@ export const defaultReportMetrics = {
   serviceLevelTargetPct: 97,
   serviceLevelNote: "Objetivo de nivel de servicio: 97,0 %",
   rotationNote: "−1,4 días respecto al periodo anterior",
-  defaultAccuracyPct: "99,1 %",
-  defaultAuditedLocations: 142,
-  defaultUnitCost: 1.45,
-  defaultShrinkageFallback: "1.395,50 €",
-  defaultShrinkageNote: "0,05 % sobre el valor total del inventario",
 };
 
 export const warehouseBenchmarks: Record<string, WarehouseBenchmark> = {

@@ -71,7 +71,7 @@ const initial = () => ({
   })),
   movements: seed.movements.map((m) => ({
     ...m,
-    date: m.date.includes("1 oct") ? "2026-10-01" : "2026-10-02",
+    date: seed.relativeIsoDate(m.date.includes("1 oct") ? -2 : -1),
   })),
   lots: seed.lots.map((l) => {
     const daysLeft = lotDaysLeft(l.expiryDate);
@@ -779,6 +779,8 @@ export const warehouseConsumer = {
       const cleanEmail = email.trim().toLowerCase();
       if (d.people.some((p) => p.name.toLowerCase() === cleanEmail))
         throw Error("La persona ya está registrada.");
+      if (d.people.length >= d.planSummary.maxPeople)
+        throw Error("Se alcanzó el máximo de personas del plan.");
       d.people.push({
         name: cleanEmail,
         job: "Invitación pendiente",

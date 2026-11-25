@@ -335,6 +335,14 @@ function relativeEsDate(offsetDays: number, base = new Date()): string {
   return `${day} ${esMonths[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+// Fecha ISO relativa a hoy: los movimientos semilla deben caer dentro del periodo de los informes.
+export function relativeIsoDate(offsetDays: number): string {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + offsetDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export const lots: LotRecord[] = [
   {
     lot: "LT-2603-F1",
