@@ -76,7 +76,7 @@ export const defaultFloorConfig: FloorConfig = {
   pickingPrefix: "PK",
   aislesCount: 8,
   racksPerAisle: 20,
-  pickingRows: 6,
+  pickingRows: 7,
   pickingCols: 12,
   elevationLevels: ["D", "C", "B", "A"],
   elevationModules: [10, 11, 12, 13],

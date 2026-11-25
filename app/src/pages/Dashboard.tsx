@@ -16,6 +16,8 @@ import {
   inventoryValue,
 } from "../consumers/warehouse";
 
+const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+
 export function Dashboard() {
   const {
     warehouses: baseWarehouses,
@@ -47,6 +49,7 @@ export function Dashboard() {
       .map((w) => {
         const stock = itemsByWh.get(w.code) || [];
         const orders = ordersByWh.get(w.code) || [];
+        const receiptsOfWh = receipts.filter((r) => r.warehouse === w.code);
         return {
           ...w,
           shipped: orders.filter((s) => s.status === "Expedido").length,
@@ -54,13 +57,10 @@ export function Dashboard() {
           picking: orders.filter((s) => s.status === "En picking").length,
           pending: orders.filter((s) => s.status === "Pendiente").length,
           late: orders.filter((s) => s.status === "Con retraso").length,
+          total: orders.length,
           low: stock.filter((i) => stockStatus(i) === "low").length,
           out: stock.filter((i) => stockStatus(i) === "out").length,
-          rec: String(
-            receipts.filter(
-              (r) => r.warehouse === w.code && r.status === "Confirmada",
-            ).length,
-          ),
+          rec: `${receiptsOfWh.filter((r) => r.status === "Confirmada").length} de ${receiptsOfWh.length}`,
         };
       });
   }, [baseWarehouses, items, shipments, receipts]);
@@ -95,14 +95,17 @@ export function Dashboard() {
   const expiring = lots.filter(
     (l) =>
       (scope === "all" || l.warehouse === scope) &&
+      l.qty > 0 &&
+      l.status !== "blocked" &&
       l.daysLeft >= 0 &&
       l.daysLeft <= settings.urgentExpiryDays,
   ).length;
+  const occAlert = rows.filter((w) => w.occ >= settings.occupancyWarningPct).length;
   const query = scope === "all" ? "" : `?warehouse=${scope}`;
   if (out)
     dashboardAttention.push([
       "danger",
-      `${out} artículos sin stock`,
+      plural(out, "artículo sin stock", "artículos sin stock"),
       "Revisa las existencias por almacén.",
       "Ver inventario",
       `/inventory${query}`,
@@ -110,7 +113,7 @@ export function Dashboard() {
   if (late)
     dashboardAttention.push([
       "warning",
-      `${late} expediciones con retraso`,
+      plural(late, "expedición con retraso", "expediciones con retraso"),
       "Revisa las órdenes pendientes de salida.",
       "Ver expediciones",
       `/shipments${query}`,
@@ -118,7 +121,7 @@ export function Dashboard() {
   if (expiring)
     dashboardAttention.push([
       "warning",
-      `${expiring} lotes caducan en los próximos ${settings.urgentExpiryDays} días`,
+      `${plural(expiring, "lote caduca", "lotes caducan")} en los próximos ${settings.urgentExpiryDays} días`,
       "Prioriza la salida de los lotes vigentes.",
       "Ver lotes",
       `/lots${query}`,
@@ -130,7 +133,7 @@ export function Dashboard() {
         title="Panel"
         subtitle={
           scope === "all"
-            ? `Vista consolidada de ${warehouses.length} almacenes`
+            ? `Vista consolidada de ${plural(warehouses.length, "almacén", "almacenes")}`
             : `Vista del almacén ${scope}`
         }
       >
@@ -158,20 +161,20 @@ export function Dashboard() {
         <Kpi
           label="Ocupación media"
           value={`${Math.round(rows.reduce((n, w) => n + w.occ, 0) / (rows.length || 1))} %`}
-          note={`${rows.filter((w) => w.occ > settings.occupancyWarningPct).length} almacenes por encima del ${settings.occupancyWarningPct} %`}
-          warning
+          note={`${plural(occAlert, "almacén en aviso", "almacenes en aviso")} (a partir del ${settings.occupancyWarningPct} %)`}
+          warning={occAlert > 0}
         />
         <Kpi
           label="Expediciones registradas"
           value={`${rows.reduce((n, w) => n + w.shipped, 0)}`}
-          note={`${rows.reduce((n, w) => n + w.late, 0)} con retraso`}
-          warning
+          note={`${late} con retraso`}
+          warning={late > 0}
         />
         <Kpi
           label="Artículos bajo mínimo"
           value={`${rows.reduce((n, w) => n + w.low, 0)}`}
           note={`${rows.reduce((n, w) => n + w.out, 0)} sin stock`}
-          warning
+          warning={rows.some((w) => w.low + w.out > 0)}
         />
       </div>
       <div className="split-layout">
@@ -200,6 +203,9 @@ export function Dashboard() {
           ))}
         </Panel>
         <Panel title="Actividad reciente">
+          {dashboardActivity.length === 0 && (
+            <p className="p-5 muted">Sin movimientos recientes.</p>
+          )}
           {dashboardActivity.map(([name, action, time, to]) => (
             <Link className="activity-row" key={to} to={to}>
               <Avatar name={name} />
@@ -211,7 +217,7 @@ export function Dashboard() {
               </div>
             </Link>
           ))}
-          <Link className="panel-footer" to="/movements">
+          <Link className="panel-footer" to={`/movements${query}`}>
             Ver todos los movimientos
           </Link>
         </Panel>
@@ -246,12 +252,12 @@ export function Dashboard() {
                   "Ocupación",
                   "Expediciones registradas",
                   "Con retraso",
-                  "Recepciones",
+                  "Recepciones confirmadas",
                   "Bajo mínimo",
                   "Sin stock",
-                  "",
+                  "Acciones",
                 ].map((s, i) => (
-                  <th key={i}>{s}</th>
+                  <th key={i}>{s === "Acciones" ? <span className="sr-only">{s}</span> : s}</th>
                 ))}
               </tr>
             </thead>
@@ -291,19 +297,20 @@ export function Dashboard() {
                     </div>
                   </td>
                   <td>
-                    {w.shipped} / {w.shipped + w.packed + w.picking + w.pending}
+                    {w.shipped} / {w.total}
                     <div className="capacity flex">
-                      {[w.shipped, w.packed, w.picking, w.pending].map(
+                      {[w.shipped, w.packed, w.picking, w.pending, w.late].map(
                         (n, i) => (
                           <span
                             key={i}
                             style={{
-                              width: `${(100 * n) / (w.shipped + w.packed + w.picking + w.pending || 1)}%`,
+                              width: `${(100 * n) / (w.total || 1)}%`,
                               background: [
                                 "var(--stage-shipped)",
                                 "var(--stage-packed)",
                                 "var(--stage-picking)",
                                 "var(--stage-pending)",
+                                "var(--danger)",
                               ][i],
                             }}
                           />
@@ -312,7 +319,7 @@ export function Dashboard() {
                     </div>
                   </td>
                   <td>
-                    <Badge tone="warning">{w.late}</Badge>
+                    {w.late ? <Badge tone="warning">{w.late}</Badge> : "0"}
                   </td>
                   <td>{w.rec}</td>
                   <td>{w.low}</td>

@@ -56,11 +56,13 @@ describe("frontend consumer boundary", () => {
     const occupied = render(<WarehouseMap />, route);
     expect(occupied).toContain('data-location="01-01-Z"');
     expect(occupied).not.toContain('data-location="01-01-C"');
+    expect(occupied).toContain('aria-label="Ubicación 01-01-Z, con stock"');
+    expect(occupied).toContain('aria-label="Ubicación 01-02-Z, vacía"');
     expect(occupied.replaceAll("<!-- -->", "")).toContain("1/2 módulos con stock");
     await warehouseConsumer.mutate((draft) => { draft.items[0].res = 0; });
     expect(render(<WarehouseMap />, route).replaceAll("<!-- -->", "")).toContain("0/2 módulos con stock");
     await warehouseConsumer.mutate((draft) => { delete draft.floorConfigByWarehouse[warehouse]; });
-    expect(render(<WarehouseMap />, route)).toContain("Sin plano disponible");
+    expect(render(<WarehouseMap />, route)).toContain("Este almacén aún no tiene plano configurado.");
   });
 
   it("updates report metrics and recommendations after a consumer publication", async () => {

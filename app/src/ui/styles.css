@@ -1406,6 +1406,12 @@ dialog::backdrop {
   border: 1px solid var(--line-strong);
   border-radius: 2px;
 }
+/* La ubicación bloqueada no depende solo del color: lleva rayas */
+.rack button.locked,
+.picking-row button.locked,
+.rack-elevation button.locked {
+  background-image: repeating-linear-gradient(45deg, transparent 0 3px, var(--line-strong) 3px 4px);
+}
 .rack button.selected {
   outline: 3px solid var(--signal);
   outline-offset: 1px;

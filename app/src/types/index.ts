@@ -270,10 +270,11 @@ export interface OperationalPolicy {
   maxTransferQuantity: number;
 }
 
+export interface MapLegendRange { label: string; token: string }
 export interface MapLegendRanges {
-  occupancy: string[];
-  abc: string[];
-  alerts: string[];
+  occupancy: MapLegendRange[];
+  abc: MapLegendRange[];
+  alerts: MapLegendRange[];
 }
 
 export interface WarehouseSettings {
