@@ -20,6 +20,9 @@ import {
 } from "../consumers/warehouse";
 import type { TransferLine, TransferRecord } from "../types";
 
+// Fecha local (no UTC) en formato AAAA-MM-DD, que es lo que usa input type="date".
+const today = () => new Date().toLocaleDateString("sv-SE");
+
 export function Transfer() {
   const state = useWarehouse();
   const [params] = useSearchParams();
@@ -40,9 +43,7 @@ export function Transfer() {
 
   const initialOrigin = resolveWarehouse(warehouses, params.get("warehouse"));
   const initialDestination = activeWarehouses.find((warehouse) => warehouse.code !== initialOrigin)?.code ?? "";
-  const [lines, setLines] = useState<TransferLine[]>(() =>
-      transferSeed.map((l) => ({ ...l })),
-    ),
+  const [lines, setLines] = useState<TransferLine[]>([]),
     [removedLine, setRemovedLine] = useState<{
       line: TransferLine;
       index: number;
@@ -58,9 +59,8 @@ export function Transfer() {
     [requestedVehicleType, setVehicleType] = useState(
       vehicleTypes[0] || "",
     ),
-    [pickupDate, setPickupDate] = useState(() =>
-      new Date().toISOString().slice(0, 10),
-    ),
+    [pickupDate, setPickupDate] = useState(today),
+    [instructions, setInstructions] = useState<string | null>(null),
     [dock, setDock] = useState(floorConfigByWarehouse[initialDestination]?.inboundDocks[0] ?? "");
 
   const originWh = resolveWarehouse(warehouses, requestedOrigin);
@@ -73,19 +73,32 @@ export function Transfer() {
   const palletCapacity = vehicleCatalog.find((vehicle) => vehicle.name === vehicleType)?.palletCapacity;
   const [destinationOverrides, setDestinationOverrides] = useState<Record<string, string>>({});
   const currentLines = selectTransferLines(state, lines, originWh, destWh).map((line) => ({
-    ...line, dest: destinationOverrides[`${destWh}:${line.sku}`] ?? line.dest,
+    ...line, dest: destinationOverrides[`${destWh}:${line.sku}`] || line.dest,
   }));
 
+  const pickupValid = pickupDate >= today();
+  const defaultInstructions = `Cargar en muelle de salida de ${originWh}. Descarga concertada en ${destWh} (${selectedDock}).`;
+  const canContinue = !!originWh && !!destWh && !!selectedDock && pickupValid;
+  // transferSeed hace de catálogo (palé y peso por SKU): solo se pueden añadir artículos con esos datos.
+  const addableLines = transferSeed.filter((seed) =>
+    !lines.some((l) => l.sku === seed.sku) &&
+    state.items.some((i) => i.warehouse === originWh && i.sku === seed.sku && i.disp > 0));
   const [submitting, setSubmitting] = useState(false);
   const [pendingTransfer, setPendingTransfer] = useState<{ code: string; status: TransferRecord["status"] } | null>(null);
   const confirmingTransfer = transfersList.find((transfer) => transfer.code === pendingTransfer?.code);
   const totals = transferTotals(currentLines);
+  const overCapacity = !!palletCapacity && totals.pallets > palletCapacity;
 
   const quantity = (sku: string, qty: number) => {
     const validQty = Number.isFinite(qty)
       ? Math.max(0, Math.min(operationalPolicy.maxTransferQuantity, Math.trunc(qty)))
       : 0;
     setLines(lines.map((l) => (l.sku === sku ? { ...l, qty: validQty } : l)));
+  };
+
+  const handleAddLine = (sku: string) => {
+    const seed = transferSeed.find((l) => l.sku === sku);
+    if (seed) setLines([...lines, { ...seed, qty: 1 }]);
   };
 
   const handleRemoveLine = (sku: string) => {
@@ -112,7 +125,7 @@ export function Transfer() {
 
   const save = () => {
     try {
-      warehouseConsumer.saveTransferDraft(lines);
+      warehouseConsumer.saveTransferDraft({ originWh, destWh, carrier, vehicleType, pickupDate, lines });
       setMessage(
         "Borrador guardado en este navegador. No se ha enviado al servidor.",
       );
@@ -122,11 +135,18 @@ export function Transfer() {
   };
   const restore = () => {
     try {
-      const restored = warehouseConsumer.restoreTransferDraft();
-      setLines(restored);
+      const draft = warehouseConsumer.restoreTransferDraft();
+      setOriginWh(draft.originWh);
+      setDestWh(draft.destWh);
+      setCarrier(draft.carrier);
+      setVehicleType(draft.vehicleType);
+      setPickupDate(draft.pickupDate);
+      setLines(draft.lines);
+      setRemovedLine(null);
+      setDestinationOverrides({});
       setMessage("Borrador local recuperado.");
-    } catch {
-      setMessage("No hay un borrador válido guardado.");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "No hay un borrador válido guardado.");
     }
   };
 
@@ -186,7 +206,11 @@ export function Transfer() {
                   Almacén de origen (salida)
                   <select
                     value={originWh}
-                    onChange={(e) => setOriginWh(e.target.value)}
+                    onChange={(e) => {
+                      setOriginWh(e.target.value);
+                      // El stock es por almacén: las líneas del origen anterior ya no valen.
+                      setLines([]);
+                    }}
                   >
                     {activeWarehouses.map((w) => (
                       <option key={w.code} value={w.code}>
@@ -218,8 +242,11 @@ export function Transfer() {
               </div>
               <div className="grid md:grid-cols-2 gap-6">
                 <label className="form-field">
-                  Ventana de recogida prevista
+                  Fecha de recogida prevista
                   <input
+                    type="date"
+                    required
+                    min={today()}
                     value={pickupDate}
                     onChange={(e) => setPickupDate(e.target.value)}
                   />
@@ -239,7 +266,10 @@ export function Transfer() {
                 </label>
               </div>
               <div className="flex justify-end gap-2">
-                <Button variant="primary" onClick={() => setStep(1)}>
+                {!destWh && <p role="alert" className="muted text-sm">No hay otro almacén activo como destino.</p>}
+                {destWh && !selectedDock && <p role="alert" className="muted text-sm">El destino no tiene muelles de entrada.</p>}
+                {!pickupValid && <p role="alert" className="muted text-sm">Indica una fecha de recogida que no sea pasada.</p>}
+                <Button variant="primary" disabled={!canContinue} onClick={() => setStep(1)}>
                   Continuar a artículos
                 </Button>
               </div>
@@ -247,7 +277,7 @@ export function Transfer() {
           </Panel>
           <Panel title="Traspasos en curso">
             <div className="p-5 space-y-4">
-              {transfersList.map((tr) => (
+              {transfersList.filter((tr) => tr.status !== "Recibido").map((tr) => (
                 <div
                   key={tr.code}
                   className="pb-3 border-b border-line text-sm"
@@ -315,7 +345,8 @@ export function Transfer() {
               <label className="form-field">
                 Instrucciones para muelle y conductor
                 <textarea
-                  defaultValue={`Cargar en muelle de salida de ${originWh}. Descarga concertada en ${destWh} (${selectedDock}).`}
+                  value={instructions ?? defaultInstructions}
+                  onChange={(e) => setInstructions(e.target.value)}
                 />
               </label>
               <div className="flex justify-between">
@@ -340,6 +371,7 @@ export function Transfer() {
                 <span className="muted">Ocupación de camión</span>
                 <strong>{palletCapacity ? `${Math.round((totals.pallets / palletCapacity) * 100)} %` : "Sin capacidad registrada"}</strong>
               </div>
+              {overCapacity && <p className="alert" role="alert">Excede la capacidad del vehículo ({totals.pallets} de {palletCapacity} palés).</p>}
             </div>
           </Panel>
         </div>
@@ -396,7 +428,7 @@ export function Transfer() {
                 <Button onClick={() => setStep(1)}>Volver a artículos</Button>
                 <Button
                   variant="primary"
-                  disabled={totals.invalid || submitting || !originWh || !destWh || originWh === destWh || !selectedDock || !carrier || !vehicleType}
+                  disabled={totals.invalid || submitting || !canContinue || overCapacity || !originWh || !destWh || originWh === destWh || !selectedDock || !carrier || !vehicleType}
                   onClick={() => {
                     if (submitting) return;
                     setSubmitting(true);
@@ -407,6 +439,9 @@ export function Transfer() {
                           destWh,
                           pickupDate,
                           carrier,
+                          dock: selectedDock,
+                          vehicleType,
+                          instructions: instructions ?? defaultInstructions,
                           lines: currentLines.map((l) => ({
                             sku: l.sku,
                             qty: l.qty,
@@ -418,7 +453,14 @@ export function Transfer() {
                       setMessage,
                     )
                       .then((saved) => {
-                        if (saved) { setLines([]); setRemovedLine(null); }
+                        if (saved) {
+                          setLines([]);
+                          setRemovedLine(null);
+                          setDestinationOverrides({});
+                          setInstructions(null);
+                          setStep(0);
+                          warehouseConsumer.clearTransferDraft();
+                        }
                       })
                       .finally(() => setSubmitting(false));
                   }}
@@ -477,6 +519,23 @@ export function Transfer() {
                   Artículos seleccionados para trasladar de {originWh} a{" "}
                   {destWh}
                 </p>
+                <label className="form-field px-5 pb-4">
+                  Añadir artículo
+                  <select
+                    value=""
+                    disabled={addableLines.length === 0}
+                    onChange={(e) => handleAddLine(e.target.value)}
+                  >
+                    <option value="">
+                      {addableLines.length ? "Elige un artículo con stock en el origen" : "No quedan artículos con stock en el origen"}
+                    </option>
+                    {addableLines.map((l) => (
+                      <option key={l.sku} value={l.sku}>
+                        {l.sku} · {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <div className="table-scroll">
                   <table>
                     <thead>
@@ -484,7 +543,7 @@ export function Transfer() {
                         <th>Artículo</th>
                         <th>Cantidad a traspasar</th>
                         <th>Destino en {destWh}</th>
-                        <th />
+                        <th><span className="sr-only">Acciones</span></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -526,15 +585,15 @@ export function Transfer() {
                               </button>
                             </div>
                             {l.qty > l.avail ? (
-                              <small className="danger!">
+                              <small className="danger">
                                 Solo hay {l.avail} uds disponibles.
                               </small>
                             ) : l.qty <= 0 ? (
-                              <small className="danger!">
+                              <small className="danger">
                                 Introduce una cantidad mayor que cero.
                               </small>
                             ) : l.avail - l.qty < l.min ? (
-                              <small className="warning!">
+                              <small className="warning">
                                 {originWh} quedaría bajo mínimo.
                               </small>
                             ) : (
@@ -605,7 +664,7 @@ export function Transfer() {
                     (l) => l.destStock + l.qty >= l.destMin,
                   ).length
                 }{" "}
-                artículos.
+                de {currentLines.length} {currentLines.length === 1 ? "artículo" : "artículos"}.
               </p>
               {totals.invalid && (
                 <p className="alert mt-5">
@@ -705,12 +764,12 @@ export function Transfer() {
                     ? {
                         ...l,
                         qty: Math.max(0, Math.min(operationalPolicy.maxTransferQuantity, Math.trunc(editQty))),
-                        dest: editDest.trim() || l.dest,
-                      }
+                                              }
                     : l,
                 ),
               );
-              setDestinationOverrides({ ...destinationOverrides, [`${destWh}:${editingLine.sku}`]: editDest.trim() });
+              const newDest = editDest.trim();
+              if (newDest) setDestinationOverrides({ ...destinationOverrides, [`${destWh}:${editingLine.sku}`]: newDest });
               setEditingLineSku(null);
             }}
           >

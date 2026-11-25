@@ -43,8 +43,6 @@ export interface TransferLine {
   min: number;
   qty: number;
   dest: string;
-  mad: number;
-  madMin: number;
   destStock?: number;
   destMin?: number;
   pallet: number;
@@ -186,6 +184,9 @@ export interface TransferRecord {
   status: "Sin recoger" | "En tránsito" | "En preparación" | "Recibido";
   scheduledDate: string;
   carrier: string;
+  dock?: string;
+  vehicleType?: string;
+  instructions?: string;
   pallets: number;
   units: number;
   linesCount: number;

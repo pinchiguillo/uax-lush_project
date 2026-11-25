@@ -284,6 +284,8 @@ function authorizeGeneralSettings(state: WarehouseState, organizationId: string,
   return sessionConsumer.getSnapshot().user.email;
 }
 
+type TransferDraft = { originWh: string; destWh: string; carrier: string; vehicleType: string; pickupDate: string };
+
 export const warehouseConsumer = {
   getSnapshot: () => snapshot,
   subscribe: (listener: () => void) => {
@@ -635,6 +637,9 @@ export const warehouseConsumer = {
     destWh: string;
     pickupDate: string;
     carrier: string;
+    dock: string;
+    vehicleType: string;
+    instructions: string;
     lines: {
       sku: string;
       qty: number;
@@ -646,6 +651,8 @@ export const warehouseConsumer = {
     await this.mutate((d) => {
       if (input.originWh === input.destWh)
         throw Error("Elige almacenes diferentes.");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.pickupDate))
+        throw Error("Indica una fecha de recogida válida.");
       const withAvail = input.lines.map((l) => ({
         ...l,
         avail:
@@ -671,6 +678,9 @@ export const warehouseConsumer = {
         status: "En preparación",
         scheduledDate: input.pickupDate,
         carrier: input.carrier,
+        dock: input.dock,
+        vehicleType: input.vehicleType,
+        instructions: input.instructions,
         pallets: totals.pallets,
         units: totals.units,
         linesCount: input.lines.length,
@@ -754,17 +764,22 @@ export const warehouseConsumer = {
     });
   },
 
-  saveTransferDraft(lines: import("../types").TransferLine[]) {
-    localStorage.setItem("estiba-transfer-draft", JSON.stringify(lines.map(({ sku, qty }) => ({ sku, qty }))));
+  saveTransferDraft(draft: TransferDraft & { lines: import("../types").TransferLine[] }) {
+    localStorage.setItem("estiba-transfer-draft", JSON.stringify({ ...draft, lines: draft.lines.map(({ sku, qty }) => ({ sku, qty })) }));
+  },
+  clearTransferDraft() {
+    try { localStorage.removeItem("estiba-transfer-draft"); } catch { /* sin almacenamiento: no hay borrador que borrar */ }
   },
   restoreTransferDraft() {
-    const saved = JSON.parse(localStorage.getItem("estiba-transfer-draft") || "null");
-    if (!Array.isArray(saved)) throw Error("No hay un borrador válido guardado.");
-    return saved.map((line: { sku: string; qty: number }) => {
+    let saved: (TransferDraft & { lines?: { sku: string; qty: number }[] }) | null = null;
+    try { saved = JSON.parse(localStorage.getItem("estiba-transfer-draft") || "null"); } catch { /* se trata como borrador no válido */ }
+    if (!saved || !Array.isArray(saved.lines)) throw Error("No hay un borrador válido guardado.");
+    const lines = saved.lines.map((line) => {
       const base = snapshot.transferSeed.find((item) => item.sku === line.sku);
       if (!base || !Number.isInteger(line.qty) || line.qty < 0) throw Error("Borrador no válido.");
       return { ...base, qty: line.qty };
     });
+    return { ...saved, lines };
   },
   async updatePersonRoles(personName: string, warehouseRoles: string[]) {
     await this.mutate((d) => {
