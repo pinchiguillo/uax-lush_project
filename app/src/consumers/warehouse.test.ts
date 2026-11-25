@@ -27,6 +27,7 @@ describe("warehouse consumer transactions", () => {
     };
     await warehouseConsumer.mutate((d) => recordMovement(d, input));
     const after = warehouseConsumer.getSnapshot();
+    expect(after.movements[0].operator).toBe("Lucía Martín");
     expect(
       after.items.find(
         (i) => i.sku === item.sku && i.warehouse === item.warehouse,
@@ -160,12 +161,6 @@ describe("warehouse consumer transactions", () => {
     expect(snap.settings.occupancyCriticalPct).toBe(95);
     expect(snap.settings.urgentExpiryDays).toBe(7);
     expect(snap.settings.warningExpiryDays).toBe(30);
-    expect(snap.settings.mapOccupancyRanges).toEqual([
-      "0–50 %",
-      "50–85 %",
-      "85–95 %",
-      "95–100 %",
-    ]);
     expect(snap.settings.mapLegendRanges).toEqual({
       occupancy: ["Sin existencias", "Con existencias", "Bloqueada"],
       abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],

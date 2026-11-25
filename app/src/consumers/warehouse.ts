@@ -12,6 +12,7 @@ import type {
   StockStatus,
 } from "../types";
 import {
+  actor,
   advanceTransfer,
   assignLot,
   blockOrWithdrawLot,
@@ -104,7 +105,6 @@ const initial = () => ({
     occupancyCriticalPct: 95,
     urgentExpiryDays: 7,
     warningExpiryDays: 30,
-    mapOccupancyRanges: ["0–50 %", "50–85 %", "85–95 %", "95–100 %"],
     mapLegendRanges: {
       occupancy: ["Sin existencias", "Con existencias", "Bloqueada"],
       abc: ["A, alta rotación", "B, rotación media", "C, baja rotación"],
@@ -508,7 +508,7 @@ export const warehouseConsumer = {
           palletsExpected: 1,
           unitsReceived: input.qty,
           unitsExpected: input.qty,
-          operator: "Usuario local",
+          operator: actor(),
           asn: input.asn || "",
           carrier: input.carrier || "",
           lines: [
@@ -528,7 +528,7 @@ export const warehouseConsumer = {
           zone: item.loc,
           scope: item.name,
           status: "Pendiente de aprobar",
-          operator: "Usuario local",
+          operator: actor(),
           startedAt: new Date().toISOString(),
           locationsTotal: 1,
           locationsCounted: 1,
@@ -674,7 +674,7 @@ export const warehouseConsumer = {
         pallets: totals.pallets,
         units: totals.units,
         linesCount: input.lines.length,
-        createdBy: "Usuario local",
+        createdBy: actor(),
         lines: input.lines.map((l) => ({
           sku: l.sku,
           qty: l.qty,

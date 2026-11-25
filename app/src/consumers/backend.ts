@@ -4,7 +4,14 @@ import type {
   StockStatus,
   TransferLine,
 } from "../types";
+import { sessionConsumer } from "./sessions";
 import type { WarehouseState } from "./warehouse";
+
+// Quien firma las operaciones es la persona de la sesión.
+export const actor = () => {
+  const { name, email } = sessionConsumer.getSnapshot().user;
+  return name || email;
+};
 
 export function lotDaysLeft(expiryDate: string, now = new Date()) {
   const months = [
@@ -71,21 +78,26 @@ export function transferTotals(
   };
 }
 
+// Bloquea el lote y devuelve su reserva a disponible.
+function blockLot(state: WarehouseState, lot: WarehouseState["lots"][number]) {
+  const item = state.items.find(
+    (i) => i.sku === lot.sku && i.warehouse === lot.warehouse,
+  );
+  lot.status = "blocked";
+  if (item) {
+    item.st = "blocked";
+    item.res -= lot.reserved;
+    item.disp += lot.reserved;
+  }
+  lot.reserved = 0;
+}
+
 export function refreshExpiry(state: WarehouseState) {
   for (const lot of state.lots) {
     lot.daysLeft = lotDaysLeft(lot.expiryDate);
     if (lot.qty > 0 && lot.daysLeft < 0) {
       if (lot.status !== "blocked") {
-        lot.status = "blocked";
-        const item = state.items.find(
-          (i) => i.sku === lot.sku && i.warehouse === lot.warehouse,
-        );
-        if (item) {
-          item.st = "blocked";
-          item.res -= lot.reserved;
-          item.disp += lot.reserved;
-        }
-        lot.reserved = 0;
+        blockLot(state, lot);
       } else {
         const item = state.items.find(
           (i) => i.sku === lot.sku && i.warehouse === lot.warehouse,
@@ -147,7 +159,7 @@ export function recordMovement(
     id: `MV-${crypto.randomUUID().slice(0, 8)}`,
     date: now.toISOString().slice(0, 10),
     time: now.toLocaleTimeString("es-ES"),
-    operator: "Usuario local",
+    operator: actor(),
     reference: "Operación local",
   });
 }
@@ -180,13 +192,7 @@ export function blockOrWithdrawLot(draft: WarehouseState, id: string) {
     (i) => i.sku === lot.sku && i.warehouse === lot.warehouse,
   );
   if (lot.status !== "blocked") {
-    lot.status = "blocked";
-    if (item) {
-      item.st = "blocked";
-      item.res -= lot.reserved;
-      item.disp += lot.reserved;
-    }
-    lot.reserved = 0;
+    blockLot(draft, lot);
   } else {
     if (!lot.qty) throw Error("El lote ya ha sido retirado.");
     if (!item || item.res < lot.reserved || item.disp < lot.qty - lot.reserved)
@@ -204,7 +210,7 @@ export function blockOrWithdrawLot(draft: WarehouseState, id: string) {
       qty: -lot.qty,
       origin: lot.location,
       destination: "Retirada",
-      operator: "Usuario local",
+      operator: actor(),
       reference: lot.lot,
       lot: lot.lot,
       note: "Retirada de lote bloqueado",
@@ -220,8 +226,8 @@ export function blockOrWithdrawLot(draft: WarehouseState, id: string) {
           l.qty > 0,
       );
       if (!hasOtherBlocked) {
-        item.st = "ok";
-        item.st = stockStatus(item);
+        // Se resetea para que stockStatus recalcule sin el bloqueo.
+        item.st = stockStatus({ ...item, st: "ok" });
       }
     }
   }
@@ -253,7 +259,7 @@ export function advanceTransfer(draft: WarehouseState, code: string) {
         qty: -line.qty,
         origin: item.loc,
         destination: transfer.destination,
-        operator: "Usuario local",
+        operator: actor(),
         reference: transfer.code,
       });
     }

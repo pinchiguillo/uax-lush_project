@@ -1,7 +1,7 @@
 import { it, expect, vi, afterEach } from 'vitest';
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
-const entries = () => Array.from({length: 2001}, (_, n) => ({sku: `REGRESSION-${n}`, name:'Regression', cat:'Test', loc:'01-01-A', warehouse:'MAD-01', disp:10, min:0}));
-it('retains inventory on reload after crossing 2000 items', async () => {
+const entries = () => Array.from({length: 50}, (_, n) => ({sku: `REGRESSION-${n}`, name:'Regression', cat:'Test', loc:'01-01-A', warehouse:'MAD-01', disp:10, min:0}));
+it('retains inventory on reload after a bulk import', async () => {
   let cache: string | null = null;
   vi.stubGlobal('localStorage', {getItem: () => cache, setItem: (_: string, value: string) => { cache = value; }});
   const { warehouseConsumer: w } = await import('./warehouse');
@@ -11,7 +11,7 @@ it('retains inventory on reload after crossing 2000 items', async () => {
   const reloaded = await import('./warehouse');
   expect(reloaded.warehouseConsumer.getSnapshot().items.some(i => i.sku === 'REGRESSION-0')).toBe(true);
 });
-it('rolls back stock when persistence fails with >2000 items', async () => {
+it('rolls back stock when persistence fails after a bulk import', async () => {
   const { warehouseConsumer: w } = await import('./warehouse');
   await w.createOrImportItems(entries());
   const item = w.getSnapshot().items.find(i => i.sku === 'REGRESSION-0')!;

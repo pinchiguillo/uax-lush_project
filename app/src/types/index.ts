@@ -288,7 +288,6 @@ export interface WarehouseSettings {
   occupancyCriticalPct: number;
   urgentExpiryDays: number;
   warningExpiryDays: number;
-  mapOccupancyRanges: string[];
   mapLegendRanges: MapLegendRanges;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, ButtonHTMLAttributes } from "react";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
@@ -166,6 +166,7 @@ export function Modal({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
     const element = ref.current;
     element?.showModal();
@@ -175,13 +176,18 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      onCancel={onClose}
+      aria-labelledby={titleId}
+      // Sin preventDefault el navegador cierra el diálogo aunque onClose lo ignore (operación en curso).
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div className="panel-heading">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button className="icon-button" aria-label="Cerrar" onClick={onClose}>
           <Icon name="close" />
         </button>

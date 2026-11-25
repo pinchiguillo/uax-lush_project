@@ -30,11 +30,12 @@ export function StatusTabs<T extends string>({
   onChange: (key: T) => void;
 }) {
   return (
-    <div className="tabs">
+    <div className="tabs" role="group" aria-label="Filtrar por estado">
       {tabs.map((tab) => (
         <button
           key={tab.key}
           type="button"
+          aria-pressed={active === tab.key}
           className={active === tab.key ? "active" : ""}
           onClick={() => onChange(tab.key)}
         >
