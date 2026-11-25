@@ -19,6 +19,23 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def load_env_file(path):
+    """Carga KEY=valor de path sin pisar lo que ya define el entorno (compose, ECS)."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            key, value = line.split('=', 1)
+            # shortcut: sin comillas ni escapes; basta para example.env, usar python-dotenv si hicieran falta.
+            os.environ.setdefault(key.strip(), value.strip())
+
+
+# backend/.env (copia de example.env) para correr la API fuera de Docker. Las imágenes
+# no lo llevan (.dockerignore) y en el compose mandan las variables del servicio.
+load_env_file(BASE_DIR / '.env')
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 

@@ -1,7 +1,9 @@
 import json
 import os
 import runpy
+import tempfile
 import urllib.request
+from pathlib import Path
 from unittest import mock, skipUnless
 from unittest.mock import patch
 
@@ -10,6 +12,8 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import OperationalError, connection
 from django.test import SimpleTestCase, TestCase, override_settings
+
+from config.settings import load_env_file
 
 SMOKE_URL = os.environ.get('SMOKE_URL')
 
@@ -105,6 +109,21 @@ class VersionTests(TestCase):
         response = self.client.get('/version')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'version': '9.9.9'})
+
+
+class EnvFileTests(SimpleTestCase):
+    def test_carga_el_env_sin_pisar_el_entorno(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / '.env'
+            path.write_text('# comentario\nLUSH_TEST_NUEVA=desde-env\nLUSH_TEST_FIJADA=desde-env\n\n', encoding='utf-8')
+            with mock.patch.dict(os.environ, {'LUSH_TEST_FIJADA': 'del-entorno'}):
+                load_env_file(path)
+                self.assertEqual(os.environ['LUSH_TEST_NUEVA'], 'desde-env')
+                self.assertEqual(os.environ['LUSH_TEST_FIJADA'], 'del-entorno')
+            self.assertNotIn('LUSH_TEST_NUEVA', os.environ)
+
+    def test_sin_fichero_no_hace_nada(self):
+        load_env_file(Path('/no/existe/.env'))
 
 
 # Ejecutan settings.py de verdad: un dict escrito en el test no detectaría un cambio allí.
