@@ -1,0 +1,409 @@
+/* Marco común de las vistas: <helmet> de cada artboard BO*.dc.html. */
+/* La barra superior es sticky: el foco no debe quedar tapado por ella (WCAG 2.4.11). */
+html {
+  scroll-padding-top: calc(var(--shell-top-h, 56px) + 8px);
+  /* El toast fijo (esquina inferior) tampoco debe tapar el control enfocado. */
+  scroll-padding-bottom: 24px;
+}
+a {
+  color: var(--primary);
+}
+a:not([class]):hover {
+  color: var(--primary-hover);
+}
+.shell {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+  background: var(--bg-app);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.shell-top {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+.shell-side {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line);
+  background: var(--bg-surface);
+}
+.shell-side .es-sidebar {
+  position: sticky;
+  top: var(--shell-top-h, 56px);
+  width: 100%;
+  height: calc(100vh - var(--shell-top-h, 56px));
+  border-right: 0;
+  overflow-y: auto;
+  font-family: var(--font-sans);
+  color: var(--ink);
+}
+.shell-body {
+  min-width: 0;
+}
+.bo-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 24px 24px 32px;
+}
+.bo-skip {
+  position: fixed;
+  top: -60px;
+  left: 12px;
+  z-index: 100;
+  padding: 12px;
+  background: var(--bg-surface);
+}
+.bo-skip:focus {
+  top: 8px;
+}
+.bo-search-toggle,
+.bo-search-close {
+  display: none;
+}
+.bo-burger,
+.bo-nav-scrim {
+  display: none;
+}
+.bo-popover {
+  position: relative;
+}
+.bo-search-menu {
+  position: absolute;
+  top: 40px;
+  right: 0;
+  left: 0;
+  z-index: 40;
+  max-height: 420px;
+  overflow-y: auto;
+}
+.bo-account-menu {
+  position: absolute;
+  top: 46px;
+  right: 0;
+  z-index: 40;
+  width: 280px;
+}
+.bo-account-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+}
+.bo-pref-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.bo-pref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.bo-pref-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.es-staff-badge,
+.es-staffbar,
+.es-staffbar > .es-icon,
+.bo-staffdot {
+  color: var(--on-signal);
+}
+.es-staffbar__tag {
+  border-color: var(--on-signal);
+}
+.bo-chip-menu {
+  position: absolute;
+  top: 36px;
+  left: 0;
+  z-index: 20;
+  min-width: min(220px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+}
+/* En pantallas estrechas el panel se ancla a la barra de herramientas (no al
+   chip), de modo que ocupa su ancho y sigue al disparador al hacer scroll;
+   la posición vertical es la de flujo (top:auto). */
+@media (max-width: 520px) {
+  .es-toolbar {
+    position: relative;
+  }
+  .bo-popover:has(> .bo-chip-menu) {
+    position: static;
+  }
+  .bo-chip-menu {
+    top: auto;
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-width: none;
+    margin-top: 4px;
+  }
+}
+.ec-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 24px 16px;
+  box-sizing: border-box;
+}
+.ec-dialog {
+  margin: auto;
+  flex: none;
+}
+.bo-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 50;
+}
+.bo-staffdot {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: var(--signal);
+  color: var(--ink);
+}
+.bo-staffdot .es-icon {
+  width: 13px;
+  height: 13px;
+}
+@media (max-width: 860px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .shell-side {
+    display: none;
+  }
+  .shell-side.is-open {
+    display: flex;
+    position: fixed;
+    top: 56px;
+    bottom: 0;
+    left: 0;
+    z-index: 29;
+    overflow-y: auto;
+    box-shadow: var(--shadow-overlay);
+  }
+  .shell-side.is-open .es-sidebar {
+    position: static;
+    width: 240px;
+    height: auto;
+    min-height: 100%;
+    overflow-y: visible;
+    border-right: 1px solid var(--line);
+  }
+  .es-btn.bo-burger {
+    display: inline-flex;
+  }
+  .bo-nav-scrim {
+    display: block;
+    position: fixed;
+    inset: 56px 0 0;
+    z-index: 28;
+    border: 0;
+    background: rgba(23, 26, 29, 0.36);
+  }
+}
+@media (max-width: 720px) {
+  .bo-search,
+  .bo-user-text {
+    display: none !important;
+  }
+  .bo-search-toggle,
+  .bo-search-close {
+    display: inline-flex;
+  }
+  .bo-search .es-kbd {
+    display: none;
+  }
+  .bo-search.is-open {
+    display: flex !important;
+    position: fixed;
+    top: 10px;
+    right: 16px;
+    left: 16px;
+    z-index: 41;
+    width: auto !important;
+  }
+  .bo-toast {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+  }
+  .bo-toast .es-toast {
+    min-width: 0;
+  }
+}
+
+/* Reglas propias de cada pantalla: cada una va anidada en su clase raíz. */
+
+/* "Ver más" de las tarjetas de información: abajo del todo en cada tarjeta de la fila. */
+.bo-stat-more {
+  margin-top: auto;
+  padding-top: 6px;
+  align-self: flex-start;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+a.es-stat:hover .bo-stat-more {
+  color: var(--primary-hover);
+}
+.ao-form {
+  display: contents;
+}
+.ao-form .es-select[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.ao-form .es-select:has(option[value=""]:checked) {
+  color: var(--ink-tertiary);
+}
+.ao-form .es-select option {
+  color: var(--ink);
+}
+.ao-form .es-hint--error {
+  align-items: flex-start;
+}
+.ao-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 520px) {
+  .ao-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.co-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.co-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line-control);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.co-option input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--primary);
+}
+.co-option.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+/* Destino de foco programático tras navegar (FocusOnNavigate): no es interactivo */
+main[tabindex="-1"]:focus,
+main h1[tabindex="-1"]:focus {
+  outline: none;
+}
+.co-option:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+/* Colores forzados: el estado seleccionado no puede depender de fondo ni sombra;
+   el foco (offset exterior, CanvasText) se distingue de la selección (Highlight, interior) */
+@media (forced-colors: active) {
+  .co-option.is-selected {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .co-option.is-selected:has(input:focus-visible) {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+.co-option.is-disabled {
+  background: var(--bg-muted);
+  color: var(--ink-tertiary);
+  cursor: not-allowed;
+}
+.co-option__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.co-option__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.co-option__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-secondary);
+}
+.co-option.is-disabled .co-option__meta {
+  color: var(--ink-tertiary);
+}
+.co-option__why {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+.bo-missing {
+  color: var(--ink-tertiary);
+}
+.bo-dialog-dl {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 10px 12px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+.bo-dialog-dl dt {
+  color: var(--ink-tertiary);
+  font-weight: 500;
+}
+.bo-dialog-dl dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .bo-dialog-dl {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .bo-dialog-dl dd {
+    margin-bottom: 8px;
+  }
+}

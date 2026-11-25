@@ -232,13 +232,14 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 	@$(TF) init -input=false -backend-config="bucket=$(TF_STATE_BUCKET)" -backend-config="region=$(AWS_REGION)"
 
 # Imágenes de producción, etiquetadas lush-<servicio>:RELEASE, y estáticos (dist/) de
-# los proyectos sin imagen.
+# los proyectos sin imagen. VITE_APP_URL es la URL de la app a la que enlazan backoffice
+# y auth (redirección tras el MFA).
 build: ## Construye las imágenes de producción (etapa prod) y los estáticos de auth
 	@for r in $(filter-out $(IMAGE_SERVICES),$(SERVICES)); do IFS=: read n d p <<< "$$r"; \
-		npm --prefix $$d run build || exit 1; \
+		VITE_APP_URL=$(VITE_APP_URL) npm --prefix $$d run build || exit 1; \
 	done
 	@for r in $(IMAGE_SERVICES); do IFS=: read n d p <<< "$$r"; \
-		docker build --platform $(PLATFORM) --target prod -t lush-$$n:$(RELEASE) $$d || exit 1; \
+		docker build --platform $(PLATFORM) --target prod --build-arg VITE_APP_URL=$(VITE_APP_URL) -t lush-$$n:$(RELEASE) $$d || exit 1; \
 	done
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite

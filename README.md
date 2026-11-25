@@ -21,7 +21,9 @@ desplegar, además, la CLI de AWS y Terraform.
 | `minio` | solo en `infrastructure/` | MinIO (como R2) | 9100 (S3), 9101 (consola) | `MINIO_PORT`, `MINIO_CONSOLE_PORT` |
 | `cognito-local` | solo en `infrastructure/` | Emulador de Cognito | 9102 | `COGNITO_LOCAL_PORT` |
 
-La API expone `GET /health` (estado) y `GET /version` (versión, de `APP_VERSION`), públicos los dos.
+La API expone `GET /health` (estado), `GET /health/deep` (comprueba Postgres y Redis; 503 si alguno falla)
+y `GET /version` (versión, de `APP_VERSION`), públicos los tres. Los healthchecks de compose y del ALB usan
+`/health`, que no depende de Redis: una caída de la caché no saca la API del balanceador.
 Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
 iniciada, se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
 escribe el sistema (stock, movimientos, alertas, eventos de salida, usuarios y auditoría) son de
@@ -126,7 +128,11 @@ A la API solo se llega por el gateway. Dos redes:
   (Django todavía no usa las tres últimas).
 - `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
 - `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
-  (Valkey), con `rediss://` y token en `REDIS_URL`.
+  (Valkey), con `rediss://` y token en `REDIS_URL`. Django lo usa solo como caché (`CACHES`);
+  las sesiones siguen en Postgres, así que una caída de Redis no las afecta.
+  Sin `REDIS_URL`, la caché es la memoria del proceso. ElastiCache tiene que ir con el
+  modo clúster desactivado (la caché de Django no habla Redis Cluster, así que Serverless
+  no sirve), y el token va url-encoded dentro de la URL.
 - `minio`: almacenamiento S3 con volumen propio (`miniodata`), como sustituto de
   Cloudflare R2, publicado en `127.0.0.1:MINIO_PORT` (S3) y `MINIO_CONSOLE_PORT` (consola). `minio-init` crea el bucket `S3_BUCKET` al levantar y lo deja de
   lectura pública por objeto, sin listado, como un bucket público de R2. La API sube
