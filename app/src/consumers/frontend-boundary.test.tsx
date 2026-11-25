@@ -94,7 +94,7 @@ describe("frontend consumer boundary", () => {
   it("reads cutoff and FEFO settings on each render", async () => {
     await warehouseConsumer.mutate((draft) => { draft.settings.cutoff = "21:17"; draft.settings.fefo = false; });
     const html = render(<Shipments />);
-    expect(html).toContain("corte 21:17");
+    expect(html).toContain("corte por defecto 21:17");
     expect(html).toContain("FIFO");
   });
 

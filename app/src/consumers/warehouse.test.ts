@@ -220,3 +220,17 @@ describe("segundo conteo", () => {
     );
   });
 });
+
+describe("recepciones y olas de picking", () => {
+  it("no confirma una recepción sin unidades recibidas ni lanza una ola vacía", async () => {
+    const programada = warehouseConsumer
+      .getSnapshot()
+      .receipts.find((r) => r.status === "Programada")!;
+    await expect(warehouseConsumer.confirmReceipt(programada.code)).rejects.toThrow(
+      "No hay unidades recibidas.",
+    );
+    await expect(warehouseConsumer.launchPickingWave("NO-EXISTE")).rejects.toThrow(
+      "No hay expediciones pendientes",
+    );
+  });
+});

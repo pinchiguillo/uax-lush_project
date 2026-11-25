@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import * as seed from "./fixtures";
 import { sessionConsumer } from "./sessions";
 import { restoreGeneralSettings, validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
@@ -510,12 +510,14 @@ export const warehouseConsumer = {
       if (kind === "receipt") {
         if (!input.qty)
           throw Error("La recepción debe incluir al menos una unidad.");
+        if (!input.dock) throw Error("Selecciona un muelle.");
         d.receipts.unshift({
           code: `RC-${crypto.randomUUID().slice(0, 8)}`,
           supplier: input.supplier || "",
           warehouse: input.warehouse,
-          dock: input.dock || "M-E1",
-          eta: input.date || new Date().toISOString().slice(0, 10),
+          dock: input.dock,
+          // Mismo formato corto que los datos existentes ("25 nov"), no ISO.
+          eta: new Date(input.date || Date.now()).toLocaleDateString("es", { day: "numeric", month: "short", timeZone: "UTC" }),
           status: "Control de calidad",
           palletsReceived: 1,
           palletsExpected: 1,
@@ -567,6 +569,8 @@ export const warehouseConsumer = {
       if (!r) throw Error("Recepción no encontrada.");
       if (r.status === "Confirmada")
         throw Error("La recepción ya está confirmada.");
+      if (!r.lines.some((line) => line.received > 0))
+        throw Error("No hay unidades recibidas.");
       for (const line of r.lines) {
         if (line.received)
           recordMovement(d, {
@@ -579,32 +583,36 @@ export const warehouseConsumer = {
             destination: line.destLoc,
           });
       }
+      // La barra y los contadores reflejan lo confirmado.
+      r.palletsReceived = r.palletsExpected;
+      r.unitsReceived = r.lines.reduce((n, line) => n + line.received, 0);
       r.status = "Confirmada";
     });
   },
 
-  async reportReceiptIncident(code: string) {
+  async reportReceiptIncident(code: string, reason: string) {
     await this.mutate((d) => {
       const r = d.receipts.find((item) => item.code === code);
       if (!r) throw Error("Recepción no encontrada.");
       if (r.status === "Confirmada")
         throw Error("La recepción ya está cerrada.");
       r.status = "Incidencia";
-      r.notes = "Incidencia registrada: pendiente de revisión.";
+      r.notes = reason.trim();
     });
   },
 
   async launchPickingWave(scope: string) {
     await this.mutate((d) => {
-      d.shipments
-        .filter(
-          (s) =>
-            (scope === "all" || s.warehouse === scope) &&
-            s.status === "Pendiente",
-        )
-        .forEach((s) => {
-          s.status = "En picking";
-        });
+      const pending = d.shipments.filter(
+        (s) =>
+          (scope === "all" || s.warehouse === scope) &&
+          s.status === "Pendiente",
+      );
+      if (!pending.length)
+        throw Error("No hay expediciones pendientes para lanzar.");
+      pending.forEach((s) => {
+        s.status = "En picking";
+      });
     });
   },
 
@@ -915,8 +923,7 @@ export function useWarehouse() {
 export function useWarehouseSelector<T>(
   selector: (state: WarehouseState) => T,
 ): T {
-  const state = useWarehouse();
-  return useMemo(() => selector(state), [state, selector]);
+  return selector(useWarehouse());
 }
 
 export async function runConsumerAction(
@@ -1012,7 +1019,9 @@ export function selectAllowedWarehouseRoles(state: WarehouseState, role: string)
   return state.roleLevels.slice(0, state.roleLevels.indexOf(role) + 1);
 }
 
-export function selectShipmentContext(state: WarehouseState, scope: string, warehouse?: string) {
+export function selectShipmentContext(state: WarehouseState, scope: string, shipmentCode?: string) {
+  const shipment = state.shipments.find((s) => s.code === shipmentCode);
+  const skus = new Set(state.shipmentLines[shipmentCode ?? ""]?.map((line) => line.sku));
   const counts = new Map<string, number>();
   for (const shipment of state.shipments) {
     if ((scope === "all" || shipment.warehouse === scope) && shipment.status === "Con retraso") {
@@ -1021,7 +1030,7 @@ export function selectShipmentContext(state: WarehouseState, scope: string, ware
   }
   return {
     lateSummary: [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([code, count]) => `${code}: ${count}`).join(" · "),
-    needsReplenishment: !!warehouse && state.items.some((item) => item.warehouse === warehouse && item.disp < item.min),
+    needsReplenishment: !!shipment && state.items.some((item) => item.warehouse === shipment.warehouse && skus.has(item.sku) && item.disp < item.min),
   };
 }
 

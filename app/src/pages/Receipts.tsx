@@ -1,4 +1,5 @@
 import { OperationForm } from "../components/OperationForm";
+import { OperationConfirmation } from "../components/OperationConfirmation";
 import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
@@ -8,6 +9,7 @@ import {
   Empty,
   ExportButton,
   Kpi,
+  Modal,
   PageHeader,
   Pagination,
   SearchInput,
@@ -24,6 +26,8 @@ import {
 import { ActionModal, StatusTabs } from "../components";
 import type { ReceiptStatus } from "../types";
 
+const TABS = ["all", "En descarga", "Control de calidad", "Programada", "Incidencia", "Confirmada"];
+
 export function Receipts() {
   const { receiptTone, receipts, warehouses } = useWarehouse();
   const [params, setParams] = useSearchParams();
@@ -34,7 +38,9 @@ export function Receipts() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const requestedTab = params.get("tab") as "all" | ReceiptStatus | null;
+  const rawTab = params.get("tab");
+  // Una pestaña inválida en la URL se ignora en vez de dejar la tabla vacía.
+  const requestedTab = TABS.includes(rawTab as "all" | ReceiptStatus) ? (rawTab as "all" | ReceiptStatus) : null;
   const requestedAction = params.get("action");
   const [localTab, setLocalTab] = useState<"all" | ReceiptStatus>("all");
   const tab: "all" | ReceiptStatus = requestedTab || localTab;
@@ -51,7 +57,7 @@ export function Receipts() {
   const setSelectedCode = (code: string) => {
     const next = new URLSearchParams(params);
     if (code === selectedCode) next.delete("receipt"); else next.set("receipt", code);
-    setParams(next);
+    setParams(next, { replace: true });
   };
   const [notice, setNotice] = useState("");
   const [localCreating, setLocalCreating] = useState(false);
@@ -65,6 +71,8 @@ export function Receipts() {
     }
   };
   const [busy, setBusy] = useState(false);
+  const [confirmingCode, setConfirmingCode] = useState<string | null>(null);
+  const [incidentReason, setIncidentReason] = useState<string | null>(null);
 
   const scopedReceipts = useMemo(
     () => receipts.filter((r) => scope === "all" || r.warehouse === scope),
@@ -83,7 +91,8 @@ export function Receipts() {
   }, [scopedReceipts, tab, debouncedQ]);
 
   const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
-  const selected = rows.find((r) => r.code === selectedCode) ?? null;
+  const confirmingReceipt = receipts.find((r) => r.code === confirmingCode);
+  const selected = scopedReceipts.find((r) => r.code === selectedCode) ?? null;
 
   return (
     <>
@@ -98,7 +107,7 @@ export function Receipts() {
         <ExportButton
           filename="recepciones.csv"
           title="Órdenes de recepción y descargas"
-          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab === "all" ? "Todos" : tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
           rows={() => [
             [
               "Recepción",
@@ -106,8 +115,14 @@ export function Receipts() {
               "Almacén",
               "Muelle",
               "Estado",
+              "Albarán",
+              "Transportista",
+              "Responsable",
+              "Previsión",
               "Palés recibidos",
+              "Palés esperados",
               "Unidades recibidas",
+              "Unidades esperadas",
             ],
             ...rows.map((r) => [
               r.code,
@@ -115,8 +130,14 @@ export function Receipts() {
               r.warehouse,
               r.dock,
               r.status,
-              `${r.palletsReceived}/${r.palletsExpected}`,
-              `${r.unitsReceived}/${r.unitsExpected}`,
+              r.asn,
+              r.carrier,
+              r.operator,
+              r.eta,
+              String(r.palletsReceived),
+              String(r.palletsExpected),
+              String(r.unitsReceived),
+              String(r.unitsExpected),
             ]),
           ]}
         />
@@ -129,7 +150,7 @@ export function Receipts() {
         <Kpi
           label="Recepciones registradas"
           value={String(scopedReceipts.length)}
-          note="En los almacenes seleccionados"
+          note="Según el filtro de almacén"
         />
         <Kpi
           label="En descarga y control"
@@ -138,19 +159,19 @@ export function Receipts() {
               ["En descarga", "Control de calidad"].includes(r.status),
             ).length,
           )}
-          note="En los almacenes seleccionados"
+          note="En descarga o control de calidad"
         />
         <Kpi
           label="Palés recibidos"
           value={`${scopedReceipts.reduce((n, r) => n + r.palletsReceived, 0)} / ${scopedReceipts.reduce((n, r) => n + r.palletsExpected, 0)}`}
-          note="En los almacenes seleccionados"
+          note="Recibidos / esperados"
         />
         <Kpi
           label="Con incidencia"
           value={String(
             scopedReceipts.filter((r) => r.status === "Incidencia").length,
           )}
-          note="En los almacenes seleccionados"
+          note="Estado Incidencia"
           warning
         />
       </div>
@@ -209,15 +230,15 @@ export function Receipts() {
             />
           </div>
           <div className="table-scroll">
-            <table>
+            <table aria-label="Listado de recepciones">
               <thead>
                 <tr>
-                  <th>Recepción</th>
-                  <th>Proveedor</th>
-                  <th>Almacén / Muelle</th>
-                  <th>Progreso (palés)</th>
-                  <th>Responsable</th>
-                  <th>Estado</th>
+                  <th scope="col">Recepción</th>
+                  <th scope="col">Proveedor</th>
+                  <th scope="col">Almacén / Muelle</th>
+                  <th scope="col">Progreso (palés)</th>
+                  <th scope="col">Responsable</th>
+                  <th scope="col">Estado</th>
                 </tr>
               </thead>
               <tbody>
@@ -231,10 +252,7 @@ export function Receipts() {
                       <button
                         type="button"
                         className="text-left"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedCode(r.code);
-                        }}
+                        aria-pressed={selected?.code === r.code}
                       >
                         <strong className="font-mono">{r.code}</strong>
                         <small>{r.eta}</small>
@@ -255,7 +273,7 @@ export function Receipts() {
                       <div className="capacity">
                         <span
                           style={{
-                            width: `${(100 * r.palletsReceived) / r.palletsExpected}%`,
+                            width: `${r.palletsExpected > 0 ? Math.min(100, (100 * r.palletsReceived) / r.palletsExpected) : 0}%`,
                             background:
                               r.status === "Incidencia"
                                 ? "var(--danger)"
@@ -299,7 +317,7 @@ export function Receipts() {
               <div>
                 <h2>{selected.code}</h2>
                 <small className="font-mono subtle">
-                  Albarán {selected.asn}
+                  Albarán / ASN {selected.asn}
                 </small>
               </div>
               <Badge tone={receiptTone[selected.status]}>
@@ -352,39 +370,14 @@ export function Receipts() {
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  disabled={selected.status === "Confirmada" || busy}
-                  onClick={async () => {
-                    if (busy) return;
-                    setBusy(true);
-                    try {
-                      await runConsumerAction(
-                        () => warehouseConsumer.confirmReceipt(selected.code),
-                        setNotice,
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
+                  disabled={selected.status === "Confirmada" || selected.status === "Programada" || busy}
+                  onClick={() => setConfirmingCode(selected.code)}
                 >
                   Confirmar entrada
                 </Button>
                 <Button
-                  disabled={busy}
-                  onClick={async () => {
-                    if (busy) return;
-                    setBusy(true);
-                    try {
-                      await runConsumerAction(
-                        () =>
-                          warehouseConsumer.reportReceiptIncident(
-                            selected.code,
-                          ),
-                        setNotice,
-                      );
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
+                  disabled={busy || selected.status === "Incidencia" || selected.status === "Confirmada"}
+                  onClick={() => setIncidentReason("")}
                 >
                   Registrar incidencia
                 </Button>
@@ -403,6 +396,48 @@ export function Receipts() {
           scope={scope}
           onClose={() => setCreating(false)}
         />
+      )}
+      {confirmingReceipt && (
+        <OperationConfirmation
+          title="Confirmar entrada"
+          details={[
+            { label: "Recepción", value: confirmingReceipt.code },
+            { label: "Almacén", value: confirmingReceipt.warehouse },
+            { label: "Muelle", value: confirmingReceipt.dock },
+          ]}
+          lines={confirmingReceipt.lines.map((l) => ({ sku: l.sku, qty: l.received }))}
+          canConfirm={confirmingReceipt.status !== "Confirmada" && confirmingReceipt.status !== "Programada"}
+          onClose={() => setConfirmingCode(null)}
+          onConfirm={() => warehouseConsumer.confirmReceipt(confirmingReceipt.code)}
+        />
+      )}
+      {incidentReason !== null && selected && (
+        <Modal title="Registrar incidencia" onClose={() => { if (!busy) setIncidentReason(null); }}>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (busy) return;
+              setBusy(true);
+              try {
+                await runConsumerAction(
+                  () => warehouseConsumer.reportReceiptIncident(selected.code, incidentReason),
+                  setNotice,
+                );
+                setIncidentReason(null);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <label className="form-field">
+              Motivo de la incidencia
+              <textarea required maxLength={1000} value={incidentReason} onChange={(e) => setIncidentReason(e.target.value)} />
+            </label>
+            <Button type="submit" variant="primary" disabled={busy || !incidentReason.trim()}>
+              Registrar incidencia
+            </Button>
+          </form>
+        </Modal>
       )}
       <ActionModal notice={notice} onClose={() => setNotice("")} />
     </>

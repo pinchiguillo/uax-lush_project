@@ -19,6 +19,7 @@ export function OperationForm({
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const docks = floorConfigByWarehouse[warehouse]?.inboundDocks ?? [];
   const warehouseSkus = [
     ...new Set(
       items.filter((i) => i.warehouse === warehouse).map((i) => i.sku),
@@ -64,7 +65,7 @@ export function OperationForm({
             value={warehouse}
             onChange={(e) => setWarehouse(e.target.value)}
           >
-            {warehouses.map((w) => (
+            {warehouses.filter((w) => w.active !== false).map((w) => (
               <option key={w.code} value={w.code}>
                 {w.code}
               </option>
@@ -75,7 +76,7 @@ export function OperationForm({
           SKU
           <select name="sku" key={warehouse} required>
             {warehouseSkus.map((sku) => (
-              <option key={sku}>{sku}</option>
+              <option key={sku} value={sku}>{sku} · {items.find((i) => i.warehouse === warehouse && i.sku === sku)?.name}</option>
             ))}
           </select>
         </label>
@@ -93,7 +94,7 @@ export function OperationForm({
           <>
             {[
               ["supplier", "Proveedor"],
-              ["asn", "ASN"],
+              ["asn", "Albarán / ASN"],
             ].map(([name, label]) => (
               <label className="form-field" key={name}>
                 {label}
@@ -102,7 +103,7 @@ export function OperationForm({
             ))}
             <label className="form-field">Muelle
               <select name="dock" required key={warehouse}>
-                {(floorConfigByWarehouse[warehouse]?.inboundDocks ?? []).map((dock) => <option key={dock}>{dock}</option>)}
+                {docks.map((dock) => <option key={dock}>{dock}</option>)}
               </select>
             </label>
             <label className="form-field">Transportista
@@ -119,12 +120,15 @@ export function OperationForm({
             </label>
           </>
         )}
+        {kind === "receipt" && !docks.length && (
+          <p role="alert" className="danger">Este almacén no tiene muelles de entrada.</p>
+        )}
         {error && (
           <p role="alert" className="danger">
             {error}
           </p>
         )}
-        <Button type="submit" variant="primary" disabled={busy || !warehouse || !warehouseSkus.length}>
+        <Button type="submit" variant="primary" disabled={busy || !warehouse || !warehouseSkus.length || (kind === "receipt" && !docks.length)}>
           {busy ? "Guardando…" : "Guardar"}
         </Button>
       </form>

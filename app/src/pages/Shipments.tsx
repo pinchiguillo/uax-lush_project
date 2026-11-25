@@ -27,6 +27,8 @@ import {
 import { ActionModal, StatusTabs } from "../components";
 import type { ShipmentStatus } from "../types";
 
+const TABS = ["all", "Con retraso", "Pendiente", "En picking", "Empaquetado", "Expedido"];
+
 export function Shipments() {
   const { shipmentTone, shipments, warehouses, shipmentLines, settings } = useWarehouse();
   const [params, setParams] = useSearchParams();
@@ -37,7 +39,9 @@ export function Shipments() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const requestedTab = params.get("tab") as "all" | ShipmentStatus | null;
+  const rawTab = params.get("tab");
+  // Una pestaña inválida en la URL se ignora en vez de dejar la tabla vacía.
+  const requestedTab = TABS.includes(rawTab as "all" | ShipmentStatus) ? (rawTab as "all" | ShipmentStatus) : null;
   const [localTab, setLocalTab] = useState<"all" | ShipmentStatus>("all");
   const tab: "all" | ShipmentStatus = requestedTab || localTab;
   const setTab = (next: "all" | ShipmentStatus) => {
@@ -53,7 +57,7 @@ export function Shipments() {
   const setSelectedCode = (code: string) => {
     const next = new URLSearchParams(params);
     if (code === selectedCode) next.delete("shipment"); else next.set("shipment", code);
-    setParams(next);
+    setParams(next, { replace: true });
   };
   const [notice, setNotice] = useState("");
   const [pendingShipment, setPendingShipment] = useState<{ code: string; status: ShipmentStatus } | null>(null);
@@ -76,9 +80,9 @@ export function Shipments() {
   }, [scopedShipments, tab, debouncedQ]);
 
   const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
-  const selected = rows.find((s) => s.code === selectedCode) ?? null;
+  const selected = scopedShipments.find((s) => s.code === selectedCode) ?? null;
 
-  const context = useWarehouseSelector((state) => selectShipmentContext(state, scope, selected?.warehouse));
+  const context = useWarehouseSelector((state) => selectShipmentContext(state, scope, selected?.code));
 
   const totalShipped = scopedShipments.filter(
     (s) => s.status === "Expedido",
@@ -91,6 +95,9 @@ export function Shipments() {
   ).length;
   const totalLate = scopedShipments.filter(
     (s) => s.status === "Con retraso",
+  ).length;
+  const totalPending = scopedShipments.filter(
+    (s) => s.status === "Pendiente",
   ).length;
 
   return (
@@ -106,7 +113,7 @@ export function Shipments() {
         <ExportButton
           filename="expediciones.csv"
           title="Órdenes de expedición y salidas"
-          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab === "all" ? "Todos" : tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
           rows={() => [
             [
               "Expedición",
@@ -132,6 +139,7 @@ export function Shipments() {
         />
         <Button
           variant="primary"
+          disabled={totalPending === 0}
           onClick={() =>
             void runConsumerAction(
               () => warehouseConsumer.launchPickingWave(scope),
@@ -150,9 +158,9 @@ export function Shipments() {
           note="En ruta o cargadas en camión"
         />
         <Kpi
-          label={`Con retraso (corte ${settings.cutoff})`}
+          label="Con retraso"
           value={String(totalLate)}
-          note={`${context.lateSummary || "Sin expediciones con retraso"} · ${settings.fefo ? "FEFO" : "FIFO"}`}
+          note={`${context.lateSummary || "Sin expediciones con retraso"} · corte por defecto ${settings.cutoff} · ${settings.fefo ? "FEFO" : "FIFO"}`}
           warning
         />
         <Kpi
@@ -182,6 +190,7 @@ export function Shipments() {
                 label: "Con retraso",
                 count: totalLate,
               },
+              { key: "Pendiente", label: "Pendientes", count: totalPending },
               {
                 key: "En picking",
                 label: "En picking",
@@ -210,15 +219,15 @@ export function Shipments() {
             />
           </div>
           <div className="table-scroll">
-            <table>
+            <table aria-label="Listado de expediciones">
               <thead>
                 <tr>
-                  <th>Expedición</th>
-                  <th>Cliente / Destino</th>
-                  <th>Salida</th>
-                  <th>Transportista</th>
-                  <th>Volumen</th>
-                  <th>Estado</th>
+                  <th scope="col">Expedición</th>
+                  <th scope="col">Cliente / Destino</th>
+                  <th scope="col">Salida</th>
+                  <th scope="col">Transportista</th>
+                  <th scope="col">Volumen</th>
+                  <th scope="col">Estado</th>
                 </tr>
               </thead>
               <tbody>
@@ -232,10 +241,7 @@ export function Shipments() {
                       <button
                         type="button"
                         className="text-left"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedCode(s.code);
-                        }}
+                        aria-pressed={selected?.code === s.code}
                       >
                         <strong className="font-mono">{s.code}</strong>
                         <small>Corte {s.cutoff || settings.cutoff}</small>
@@ -335,11 +341,11 @@ export function Shipments() {
 
               <section>
                 <h3>Artículos de la orden</h3>
-                {shipmentLines[selected.code]?.map((line) => (
+                {shipmentLines[selected.code]?.length ? shipmentLines[selected.code].map((line) => (
                   <p key={line.sku}>
                     {line.sku} · {line.qty} uds
                   </p>
-                ))}
+                )) : <p className="muted">Sin líneas</p>}
               </section>
               {selected.notes && <p className="alert">{selected.notes}</p>}
 
@@ -351,10 +357,11 @@ export function Shipments() {
                 >
                   {selected.status === "En picking"
                     ? "Confirmar empaquetado"
-                    : selected.status === "Empaquetado" ||
-                        selected.status === "Expedido"
+                    : selected.status === "Empaquetado"
                       ? "Confirmar carga y salida"
-                      : "Iniciar picking"}
+                      : selected.status === "Expedido"
+                        ? "Expedida"
+                        : "Iniciar picking"}
                 </Button>
                 <Button onClick={() => window.print()}>Imprimir orden</Button>
                 {context.needsReplenishment && (
