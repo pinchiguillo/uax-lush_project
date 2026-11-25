@@ -8,6 +8,7 @@ import {
   Modal,
   PageHeader,
   Panel,
+  Empty,
   SearchInput,
   WarehouseBadge,
   useDebouncedValue,
@@ -72,21 +73,37 @@ export function Permissions() {
   };
 
   const openPersonModal = (person: (typeof people)[number]) => {
+    setMessage("");
     setEditingPerson(person);
     setDraftRoles(
       warehouses.map((_, idx) => person.wh[idx] || rolePolicy.noAccess),
     );
   };
 
+  const visiblePeople = people.filter((p) =>
+    normalizeSearch(`${p.name} ${p.job} ${p.role}`).includes(
+      normalizeSearch(debouncedQ),
+    ),
+  );
+
   return (
     <>
       <PageHeader title="Configuración" subtitle={settings.name}>
-        <Button icon="plus" variant="primary" onClick={() => setInvite(true)}>
+        <Button
+          icon="plus"
+          variant="primary"
+          disabled={people.length >= planSummary.maxPeople}
+          onClick={() => {
+            setMessage("");
+            setInvite(true);
+          }}
+        >
           Invitar persona
         </Button>
       </PageHeader>
 
-      {message && (
+      {/* Con un modal abierto el aviso se muestra dentro de él, no detrás. */}
+      {message && !invite && !editingPerson && !warehouseModal && (
         <p role="status" className="alert mb-4">
           {message}
         </p>
@@ -133,6 +150,9 @@ export function Permissions() {
                 placeholder="Buscar persona"
               />
             </div>
+            {visiblePeople.length === 0 ? (
+              <Empty title="Sin resultados" />
+            ) : (
             <div className="table-scroll">
               <table>
                 <thead>
@@ -145,17 +165,13 @@ export function Permissions() {
                       </th>
                     ))}
                     <th>Último acceso</th>
-                    <th />
+                    <th>
+                      <span className="sr-only">Acciones</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {people
-                    .filter((p) =>
-                      normalizeSearch(`${p.name} ${p.job} ${p.role}`).includes(
-                        normalizeSearch(debouncedQ),
-                      ),
-                    )
-                    .map((p) => (
+                  {visiblePeople.map((p) => (
                       <tr
                         key={p.name}
                         className="cursor-pointer"
@@ -213,6 +229,7 @@ export function Permissions() {
                 </tbody>
               </table>
             </div>
+            )}
           </Panel>
           <div className="mt-6">
             <Panel title="Qué permite cada rol">
@@ -239,15 +256,16 @@ export function Permissions() {
               icon="plus"
               variant="primary"
               disabled={warehouses.length >= planSummary.maxWarehouses}
-              onClick={() =>
+              onClick={() => {
+                setMessage("");
                 setWarehouseModal({
                   mode: "create",
                   code: "",
                   name: "",
                   city: "",
                   locs: "",
-                })
-              }
+                });
+              }}
             >
               Añadir almacén
             </Button>
@@ -288,19 +306,22 @@ export function Permissions() {
                       <td>
                         <div className="flex gap-2">
                           <Button
-                            onClick={() =>
+                            aria-label={`Editar almacén ${w.code}`}
+                            onClick={() => {
+                              setMessage("");
                               setWarehouseModal({
                                 mode: "edit",
                                 code: w.code,
                                 name: w.name,
                                 city: w.city,
                                 locs: w.locs,
-                              })
-                            }
+                              });
+                            }}
                           >
                             Editar
                           </Button>
                           <Button
+                            aria-label={`${isActive ? "Desactivar" : "Activar"} almacén ${w.code}`}
                             onClick={() =>
                               void runConsumerAction(
                                 () =>
@@ -344,7 +365,8 @@ export function Permissions() {
               <div>
                 <p className="detail-label">Personas activas</p>
                 <p className="text-xl font-bold mt-1">
-                  {people.length} de {planSummary.maxPeople}
+                  {people.filter((p) => p.last !== "Pendiente").length} de{" "}
+                  {planSummary.maxPeople}
                 </p>
               </div>
             </div>
@@ -372,6 +394,11 @@ export function Permissions() {
               });
             }}
           >
+            {message && (
+              <p className="alert mb-4" role="alert">
+                {message}
+              </p>
+            )}
             <p className="muted text-sm mb-4">
               Rol general en la organización:{" "}
               <strong>{editingPerson.role}</strong>
@@ -457,6 +484,11 @@ export function Permissions() {
               });
             }}
           >
+            {message && (
+              <p className="alert mb-4" role="alert">
+                {message}
+              </p>
+            )}
             <label className="form-field">
               Código del almacén
               <input
@@ -517,7 +549,10 @@ export function Permissions() {
               void runConsumerAction(
                 () => warehouseConsumer.invitePerson(email, role),
                 setMessage,
-              );
+                "Invitación registrada.",
+              ).then((ok) => {
+                if (ok) setInvite(false);
+              });
             }}
           >
             <label className="form-field">
@@ -533,7 +568,7 @@ export function Permissions() {
               </select>
             </label>
             {message && (
-              <p className="alert mb-4" role="status">
+              <p className="alert mb-4" role="alert">
                 {message}
               </p>
             )}
