@@ -1,5 +1,5 @@
 # Imagen de desarrollo. No lleva código: el directorio se monta en /app (ver
-# docker-compose.yml o `docker run -v`), así los cambios se ven al momento y el
+# infrastructure/compose.yml o `docker run -v`), así los cambios se ven al momento y el
 # runserver recarga solo.
 FROM python:3.14-slim
 

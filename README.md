@@ -13,10 +13,17 @@ desplegar, además, la CLI de AWS y Terraform.
 |---|---|---|---|---|
 | `app` | `app/` | Vite + React + TS | 5190 | `APP_PORT` |
 | `backoffice` | `backoffice/` | Vite + React + TS | 5191 | `BACKOFFICE_PORT` |
+| `auth` | `auth/` | Vite + React + TS | 5192 | `AUTH_PORT` |
 | `backend` | `backend/` | Django 6 + DRF, gunicorn | 8100 | `BACKOFFICE_API_PORT` |
+| `gateway` | solo en `infrastructure/` | nginx, delante de la API | 8100 | `BACKOFFICE_API_PORT` |
 | `postgres` | solo en `infrastructure/` | Postgres 17 | ninguno | sin publicar |
+| `redis` | solo en `infrastructure/` | Valkey 8 | ninguno | sin publicar |
+| `minio` | solo en `infrastructure/` | MinIO (como R2) | 9100 (S3), 9101 (consola) | `MINIO_PORT`, `MINIO_CONSOLE_PORT` |
+| `cognito-local` | solo en `infrastructure/` | Emulador de Cognito | 9102 | `COGNITO_LOCAL_PORT` |
 
-La API expone `GET /health` (estado) y `GET /version` (versión, de `APP_VERSION`), públicos los dos.
+La API expone `GET /health` (estado), `GET /health/deep` (comprueba Postgres y Redis; 503 si alguno falla)
+y `GET /version` (versión, de `APP_VERSION`), públicos los tres. Los healthchecks de compose y del ALB usan
+`/health`, que no depende de Redis: una caída de la caché no saca la API del balanceador.
 Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
 iniciada, se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
 escribe el sistema (stock, movimientos, alertas, eventos de salida, usuarios y auditoría) son de
@@ -30,17 +37,21 @@ Los `.env` reales no van al repo; `make install` los crea desde las plantillas.
 | Objetivo | Qué hace |
 |---|---|
 | `make install` | Crea los `.env` que falten (raíz, apps, `infrastructure/`) y ejecuta `npm ci` en las apps. |
-| `make up` | Levanta el stack de Docker (API y Postgres) y las apps Vite en segundo plano. Logs y pids en `.logs/`. |
+| `make up` | Levanta el stack de Docker (gateway, API, Postgres, Redis, MinIO y cognito-local) y las apps Vite en segundo plano. Logs y pids en `.logs/`. |
 | `make down` | Para las apps y el stack de Docker. Los datos de Postgres se conservan en el volumen `pgdata`. |
 | `make clear` | Vuelve a estado de fábrica: para todo, borra los `.env`, los volúmenes de Docker (datos de Postgres) y `.logs/`. Pide confirmación; `CONFIRM=yes` la salta. Después, `make install && make up`. |
 | `make urls` | Lista las URLs de los servicios. |
+| `make health` | Comprueba la salud del stack: el healthcheck de Docker de cada servicio (y que `minio-init` acabó bien) y una petición a cada URL publicada. Sale con error si algo falla. |
 | `make update` | Para el stack, actualiza (git pull si es repo, `npm update` si no) y lo vuelve a levantar si estaba levantado. |
 | `make tests` | Tests en contenedores (ver abajo). |
 
 `make up` comprueba antes de arrancar que ningún puerto esté ocupado, y se niega
-si dos servicios comparten puerto. La API corre en Docker junto a Postgres, no en el
-host: Postgres no publica puertos, así que solo la API puede alcanzarlo. `make up`
-necesita `infrastructure/.env` (lo crea `make install`) con `POSTGRES_PASSWORD`.
+si dos servicios comparten puerto. La API corre en Docker, detrás del gateway nginx, junto
+a Postgres, Redis, MinIO y cognito-local. Publican puerto (en `127.0.0.1`) el gateway, MinIO y
+cognito-local; Postgres y Redis solo los alcanza la API. `make up` necesita `infrastructure/.env` (lo crea `make install`) con
+`POSTGRES_PASSWORD`, `REDIS_PASSWORD` y `MINIO_ROOT_PASSWORD`. Las dos últimas, si faltan
+o están vacías, las genera `make install` o `make up`; `POSTGRES_PASSWORD` no, porque
+Postgres solo la lee al crear el volumen.
 
 Si la API se cae con `password authentication failed`, la contraseña no coincide con la
 del volumen `pgdata`: Postgres solo la lee al crear el volumen. Usa la original, o
@@ -49,10 +60,10 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
 
 ### Tests
 
-`make tests` ejecuta lint, build y Vitest de App con Node en el host. Los demás
-proyectos construyen su etapa `test` y la ejecutan en un contenedor:
+`make tests` construye la etapa `test` de cada proyecto y la ejecuta en un contenedor.
+`auth` no tiene imagen: pasa lint, build y Vitest con el Node del host.
 
-- **Vite** (`app`, `backoffice`): lint, build y Vitest. Cada app tiene un test de
+- **Vite** (`app`, `backoffice`, `auth`): lint, build y Vitest. Cada app tiene un test de
   render (`src/App.test.tsx`) y un smoke test contra el servidor (`tests/smoke.test.ts`).
 - **Backend**: `manage.py check` y `manage.py test`: tests unitarios de los endpoints
   y smoke tests contra `/health` y `/version` del servidor levantado.
@@ -64,11 +75,10 @@ fallen. Si ya estaba levantado, solo ejecuta los tests. Los contenedores usan
 
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
-- **`make build`**: genera los estáticos de App en `app/dist`, sin Docker ni nginx.
-  Su alojamiento se configura por separado; `make push` no publica estos estáticos.
-  Construye la etapa `prod` de Backoffice y Backend como `lush-<servicio>:RELEASE`.
-  Backoffice usa nginx sin privilegios (puerto 8080, fallback de SPA).
-  El backend es gunicorn como usuario sin privilegios, con
+- **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
+  `auth` no tiene imagen: se compila a estáticos en `auth/dist/`.
+  Las apps Vite son nginx sin privilegios (puerto 8080, fallback de SPA) con los
+  estáticos de `dist`. El backend es gunicorn como usuario sin privilegios, con
   healthcheck sobre `/health`.
 - **`make audit`**: `npm audit --omit=dev --audit-level=high` en las apps y `pip-audit`
   sobre `requirements.txt` del backend, todo en contenedores. Falla con
@@ -100,16 +110,38 @@ TF_VAR_certificate_arn=<arn-del-certificado> make deploy TF_STATE_BUCKET=mi-buck
 
 ## Infraestructura
 
-### Desarrollo: `infrastructure/docker-compose.yml`
+### Desarrollo: `infrastructure/compose.yml`
 
+A la API solo se llega por el gateway. Dos redes:
+
+| Red | Interna | Servicios |
+|---|---|---|
+| `edge` | no | `gateway`, `api`, `minio`, `minio-init`, `cognito-local` |
+| `data` | sí | `api`, `postgres`, `redis` |
+
+- `gateway`: nginx (`infrastructure/nginx/dev.conf`), la única entrada a la API,
+  publicada en `127.0.0.1:API_PORT`. No está en `data`, así que no llega a Postgres ni
+  a Redis. En producción hará este papel cloudflared.
 - `api`: el backend con `Dockerfile.dev`, con `../backend` montado en `/app`
-  y el runserver recargando al guardar.
-- `postgres`: Postgres 17 con volumen propio. **No publica ningún puerto**: solo está
-  en la red `db`, que es `internal: true`. La API está en `web` (publicada en
-  `API_PORT`) y en `db`.
+  y el runserver recargando al guardar. Es el único puente entre `edge` y `data`, y
+  sale a internet, como en producción con el NAT. Recibe `POSTGRES_*`, `REDIS_URL`, `S3_*` y `COGNITO_*`
+  (Django todavía no usa las tres últimas).
+- `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
+- `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
+  (Valkey), con `rediss://` y token en `REDIS_URL`. Django lo usa solo como caché (`CACHES`);
+  las sesiones siguen en Postgres, así que una caída de Redis no las afecta.
+  Sin `REDIS_URL`, la caché es la memoria del proceso. ElastiCache tiene que ir con el
+  modo clúster desactivado (la caché de Django no habla Redis Cluster, así que Serverless
+  no sirve), y el token va url-encoded dentro de la URL.
+- `minio`: almacenamiento S3 con volumen propio (`miniodata`), como sustituto de
+  Cloudflare R2, publicado en `127.0.0.1:MINIO_PORT` (S3) y `MINIO_CONSOLE_PORT` (consola). `minio-init` crea el bucket `S3_BUCKET` al levantar y lo deja de
+  lectura pública por objeto, sin listado, como un bucket público de R2. La API sube
+  por `S3_ENDPOINT_URL` (interno) y los objetos públicos se sirven en `S3_PUBLIC_URL`.
+- `cognito-local`: emulador del user pool, publicado en `127.0.0.1:COGNITO_LOCAL_PORT`,
+  con el pool `local_lush` y una cuenta de prueba sembrados. Detalles en `infrastructure/cognito-local/README.md`.
 
 `make up` lo levanta junto a las apps, y `make down` lo baja. `make install` crea
-`infrastructure/.env` desde `infrastructure/example.env`: revisa `POSTGRES_PASSWORD`
+`infrastructure/.env` desde `infrastructure/example.env`: revisa las contraseñas
 antes del primer `make up`.
 
 ### Producción: `infrastructure/terraform/`
@@ -161,13 +193,10 @@ dependa de un orden imposible.
 
 ## Estructura
 
-La especificación de [datos legales de las organizaciones (#46)](docs/organization-legal-requirements.md)
-define los campos fiscales, validación del NIF, facturación, privacidad y permisos
-de edición para la pestaña General de Configuración.
-
 ```
-app/                  frontend Vite (estáticos en dist, sin Dockerfile)
+app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
 backoffice/           frontend Vite de back office (misma estructura)
+auth/                 frontend Vite de autenticación (sin Dockerfile: estáticos en dist/)
 backend/              API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción
 Makefile              todos los flujos anteriores
