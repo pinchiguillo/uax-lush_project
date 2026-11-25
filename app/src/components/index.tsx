@@ -37,6 +37,7 @@ export function StatusTabs<T extends string>({
           type="button"
           aria-pressed={active === tab.key}
           className={active === tab.key ? "active" : ""}
+          aria-pressed={active === tab.key}
           onClick={() => onChange(tab.key)}
         >
           {tab.label}

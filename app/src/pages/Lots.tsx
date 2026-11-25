@@ -21,9 +21,12 @@ import {
   paginateRows,
 } from "../consumers/warehouse";
 import { ActionModal, StatusTabs } from "../components";
+import { OperationConfirmation } from "../components/OperationConfirmation";
+
+const dias = (n: number) => `${n} ${n === 1 ? "día" : "días"}`;
 
 export function Lots() {
-  const { statusMeta, lots, warehouses, operationalPolicy, settings } = useWarehouse();
+  const { statusMeta, lots, warehouses, operationalPolicy, settings, loading, error: loadError } = useWarehouse();
   const [params, setParams] = useSearchParams();
   const requestedScope = params.get("warehouse");
   const scope = warehouses.some((w) => w.code === requestedScope)
@@ -55,6 +58,7 @@ export function Lots() {
   const [selectedLot, setSelectedLot] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
 
   const scopedLots = useMemo(
     () => lots.filter((l) => scope === "all" || l.warehouse === scope),
@@ -63,7 +67,8 @@ export function Lots() {
 
   const rows = useMemo(() => {
     const needle = normalizeSearch(debouncedQ);
-    return scopedLots.filter(
+    return scopedLots
+      .filter(
       (l) =>
         (tab === "all" ||
           (tab === "expiring" &&
@@ -74,7 +79,8 @@ export function Lots() {
           normalizeSearch(
             `${l.lot} ${l.sku} ${l.itemName} ${l.location} ${l.supplier}`,
           ).includes(needle)),
-    );
+      )
+      .sort((a, b) => a.daysLeft - b.daysLeft);
   }, [scopedLots, tab, debouncedQ]);
 
   const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
@@ -83,6 +89,12 @@ export function Lots() {
     () => (selectedLot ? rows.find((l) => l.lot === selectedLot) || null : null),
     [rows, selectedLot],
   );
+
+  const canAssign =
+    !!selected &&
+    selected.status !== "blocked" &&
+    selected.qty > selected.reserved &&
+    selected.daysLeft >= 0;
 
   return (
     <>
@@ -97,7 +109,7 @@ export function Lots() {
         <ExportButton
           filename="lotes-caducidad.csv"
           title="Control de lotes y fechas de caducidad"
-          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Pestaña: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Pestaña: ${{ all: "Todos", expiring: "Próximos a caducar", cold: "Cámara de frío", blocked: "Bloqueados" }[tab]}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
           rows={() => [
             [
               "Lote",
@@ -141,19 +153,24 @@ export function Lots() {
         </Button>
       </PageHeader>
 
+      {loadError && (
+        <p role="alert" className="alert mb-4">
+          {loadError}
+        </p>
+      )}
       <div className="kpi-grid">
         <Kpi
-          label={`Caducan en ≤ ${operationalPolicy.urgentExpiryDays} días`}
+          label={`Caducan en ≤ ${settings.urgentExpiryDays} días`}
           value={String(
-            scopedLots.filter((l) => l.daysLeft >= 0 && l.daysLeft <= operationalPolicy.urgentExpiryDays).length,
+            scopedLots.filter((l) => l.status === "urgent").length,
           )}
           note="En los almacenes seleccionados"
           warning
         />
         <Kpi
-          label={`Caducan en ${operationalPolicy.urgentExpiryDays + 1}–${operationalPolicy.warningExpiryDays} días`}
+          label={`Caducan en ${settings.urgentExpiryDays + 1}–${settings.warningExpiryDays} días`}
           value={String(
-            scopedLots.filter((l) => l.daysLeft > operationalPolicy.urgentExpiryDays && l.daysLeft <= operationalPolicy.warningExpiryDays).length,
+            scopedLots.filter((l) => l.status === "warning").length,
           )}
           note="En los almacenes seleccionados"
           warning
@@ -212,6 +229,11 @@ export function Lots() {
               placeholder="Buscar lote, artículo, SKU o proveedor"
             />
           </div>
+          {loading ? (
+            <p className="p-6 muted" role="status">
+              Cargando lotes…
+            </p>
+          ) : (
           <div className="table-scroll">
             <table>
               <thead>
@@ -237,6 +259,7 @@ export function Lots() {
                       <button
                         type="button"
                         className="text-left"
+                        aria-pressed={selected?.lot === l.lot}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedLot((prev) =>
@@ -260,8 +283,8 @@ export function Lots() {
                       <small>{l.zone}</small>
                     </td>
                     <td>
-                      <strong>{l.qty} uds</strong>
-                      <small>{l.reserved} reservadas</small>
+                      <strong>{l.qty - l.reserved} uds</strong>
+                      <small>{l.reserved} reservadas · {l.qty} totales</small>
                     </td>
                     <td>
                       <strong>{l.expiryDate}</strong>
@@ -269,14 +292,16 @@ export function Lots() {
                         className={
                           l.daysLeft < 0
                             ? "danger"
-                            : l.daysLeft <= operationalPolicy.urgentExpiryDays
+                            : l.daysLeft <= settings.urgentExpiryDays
                               ? "warning"
                               : ""
                         }
                       >
                         {l.daysLeft < 0
-                          ? `Vencido hace ${Math.abs(l.daysLeft)} días`
-                          : `Quedan ${l.daysLeft} días`}
+                          ? `Vencido hace ${dias(-l.daysLeft)}`
+                          : l.daysLeft === 0
+                            ? "Caduca hoy"
+                            : `${l.daysLeft === 1 ? "Queda" : "Quedan"} ${dias(l.daysLeft)}`}
                       </small>
                     </td>
                     <td>
@@ -289,7 +314,8 @@ export function Lots() {
               </tbody>
             </table>
           </div>
-          {rows.length === 0 && <Empty />}
+          )}
+          {!loading && rows.length === 0 && <Empty />}
           <Pagination
             page={paginated.page}
             pageSize={paginated.pageSize}
@@ -359,9 +385,9 @@ export function Lots() {
                 </dl>
               </section>
 
-              {selected.daysLeft <= operationalPolicy.urgentExpiryDays && selected.daysLeft >= 0 && (
+              {selected.daysLeft <= settings.urgentExpiryDays && selected.daysLeft >= 0 && canAssign && (
                 <p className="alert">
-                  Este lote caduca en {selected.daysLeft} días. Debe asignarse a
+                  Este lote caduca {selected.daysLeft === 0 ? "hoy" : `en ${dias(selected.daysLeft)}`}. Debe asignarse a
                   las próximas órdenes de picking antes que cualquier otro lote.
                 </p>
               )}
@@ -369,7 +395,7 @@ export function Lots() {
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  disabled={busy}
+                  disabled={busy || !canAssign}
                   onClick={async () => {
                     if (busy) return;
                     setBusy(true);
@@ -387,8 +413,13 @@ export function Lots() {
                   Asignar a picking hoy
                 </Button>
                 <Button
-                  disabled={busy}
+                  disabled={busy || selected.qty === 0}
                   onClick={async () => {
+                    // La retirada borra el stock: se confirma antes.
+                    if (selected.status === "blocked") {
+                      setConfirmWithdraw(true);
+                      return;
+                    }
                     if (busy) return;
                     setBusy(true);
                     try {
@@ -427,6 +458,19 @@ export function Lots() {
         )}
       </div>
 
+      {confirmWithdraw && selected && (
+        <OperationConfirmation
+          title="Confirmar retirada del lote"
+          details={[
+            { label: "Lote", value: selected.lot },
+            { label: "Almacén", value: selected.warehouse },
+            { label: "Ubicación", value: selected.location },
+          ]}
+          lines={[{ sku: selected.sku, qty: selected.qty }]}
+          onClose={() => setConfirmWithdraw(false)}
+          onConfirm={() => warehouseConsumer.blockOrWithdrawLotItem(selected.lot)}
+        />
+      )}
       <ActionModal notice={notice} onClose={() => setNotice("")} />
     </>
   );
