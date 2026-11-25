@@ -273,7 +273,7 @@ const listeners = new Set<() => void>();
 
 export function canManageGeneralSettings(state: WarehouseState, auth = sessionConsumer.getSnapshot()) {
   const permission = auth.organizationPermissions?.[auth.activeOrgId];
-  return auth.authenticated && auth.activeOrgId === state.legalProfile.organizationId
+  return auth.activeOrgId === state.legalProfile.organizationId
     && auth.organizations.some((org) => org.id === auth.activeOrgId && org.available)
     && permission?.manageGeneralSettings === true && !permission.readOnlySupport;
 }

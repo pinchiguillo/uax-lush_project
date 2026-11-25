@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
   it("rejects direct domain data imports and embedded record identifiers in every view", () => {
-    for (const dir of ["src/pages", "src/components", "../shared/ui/src"]) {
+    for (const dir of ["src/pages", "src/components", "src/ui"]) {
       if (!existsSync(resolve(dir))) continue;
       for (const file of readdirSync(resolve(dir)).filter((name) => /\.tsx?$/.test(name))) {
         const source = readFileSync(resolve(dir, file), "utf8");

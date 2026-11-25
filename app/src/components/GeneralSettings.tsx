@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Badge, Button, Panel } from "@estiba/ui";
+import { Badge, Button, Panel } from "../ui";
 import { useSession } from "../consumers/sessions";
 import {
   canManageGeneralSettings, LegalValidationError, useWarehouse, warehouseConsumer,

@@ -20,7 +20,7 @@ import {
   SearchInput,
   Select,
   useDebouncedValue,
-} from "@estiba/ui";
+} from "../ui";
 import type { InventoryItem } from "../types";
 
 export function WarehouseMap() {

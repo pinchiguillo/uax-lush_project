@@ -1,8 +1,8 @@
-import { BrandProvider, ThemeProvider } from "@estiba/ui";
+import { BrandProvider, ThemeProvider } from "./ui";
 import { useWarehouse } from "./consumers/warehouse";
 import { sessionConsumer, useSession } from "./consumers/sessions";
 import { Routes, Route, Link } from "react-router-dom";
-import { Shell, PageHeader, Empty, Panel } from "@estiba/ui";
+import { Shell, PageHeader, Empty, Panel } from "./ui";
 import { appRoutes } from "./routes";
 
 export default function App() {
@@ -28,7 +28,7 @@ function AppContent() {
         void sessionConsumer.selectOrganization(org.id);
       }}
       onLogout={() => {
-        void sessionConsumer.logout();
+        sessionConsumer.logout();
       }}
     >
       <Routes>

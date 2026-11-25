@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Modal } from "@estiba/ui";
+import { Button, Modal } from "../ui";
 import { useWarehouse, warehouseConsumer, resolveWarehouse } from "../consumers/warehouse";
 
 export function OperationForm({

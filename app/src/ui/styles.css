@@ -1,9 +1,7 @@
 @import "tailwindcss";
 @import "./fonts.css";
 @import "./tokens.css";
-@source '../../../app/src';
-@source '../../../backoffice/src';
-@source './';
+@source '../';
 @theme inline {
   --color-surface: var(--bg-surface);
   --color-app: var(--bg-app);
@@ -1057,36 +1055,6 @@ dialog::backdrop {
 .skip-link:focus {
   top: 8px;
 }
-.auth-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px 40px;
-  border-bottom: 1px solid var(--line);
-  background: var(--bg-surface);
-}
-.auth-layout {
-  min-height: 100dvh;
-  display: grid;
-  grid-template-columns: minmax(380px, 480px) minmax(0, 1fr);
-  background: var(--bg-app);
-}
-.auth-brand {
-  background: var(--bg-surface);
-  border-right: 1px solid var(--line);
-  padding: 40px 44px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 32px;
-}
-.auth-brand h1 {
-  font-size: 26px;
-  line-height: 34px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  margin: 0;
-}
 .eyebrow {
   font-size: 12px;
   line-height: 16px;
@@ -1095,65 +1063,6 @@ dialog::backdrop {
   letter-spacing: 0.06em;
   color: var(--primary);
   margin: 0 0 12px;
-}
-.auth-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 32px 0 0;
-  padding-top: 24px;
-  border-top: 1px solid var(--line);
-}
-.auth-metrics dt {
-  font-size: 12px;
-  color: var(--ink-tertiary);
-  margin-bottom: 4px;
-}
-.auth-metrics dd {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--ink);
-}
-.auth-main {
-  width: min(460px, calc(100% - 32px));
-  margin: 40px auto;
-  align-self: center;
-}
-.auth-card {
-  padding: 32px;
-  background: var(--bg-surface);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: var(--shadow-raise);
-}
-.auth-card h1,
-.auth-card h2 {
-  font-size: 24px;
-  line-height: 30px;
-  margin-bottom: 8px;
-}
-.auth-card form {
-  margin-top: 24px;
-}
-.auth-card .btn-primary {
-  width: 100%;
-}
-.auth-foot {
-  padding: 20px;
-  text-align: center;
-  font-size: 13px;
-}
-.password-field {
-  position: relative;
-}
-.password-field input {
-  padding-right: 44px !important;
-}
-.password-field button {
-  position: absolute;
-  right: 4px;
-  top: 0;
 }
 .org-chooser-page {
   min-height: 100dvh;
@@ -1235,27 +1144,6 @@ dialog::backdrop {
   color: var(--ink-secondary);
 }
 @media (max-width: 960px) {
-  .auth-layout {
-    grid-template-columns: 1fr;
-  }
-  .auth-brand {
-    padding: 24px 20px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    gap: 20px;
-  }
-  .auth-brand h1 {
-    font-size: 20px;
-    line-height: 26px;
-  }
-  .auth-metrics {
-    margin-top: 20px;
-    padding-top: 16px;
-    gap: 12px;
-  }
-  .auth-main {
-    margin: 24px auto 40px;
-  }
   .org-chooser-box {
     padding: 24px 20px;
   }
@@ -1373,15 +1261,6 @@ dialog::backdrop {
   }
   .table-footer {
     flex-wrap: wrap;
-  }
-  .auth-top {
-    padding: 16px;
-  }
-  .auth-main {
-    margin-top: 24px;
-  }
-  .auth-card {
-    padding: 24px;
   }
   .tabs {
     gap: 16px;

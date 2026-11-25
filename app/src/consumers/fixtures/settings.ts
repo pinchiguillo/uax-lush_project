@@ -78,7 +78,7 @@ export const initialPlanSummary: PlanSummary = {
   activePeopleCount: 18,
 };
 
-/** Field metadata consumed by General. See docs/organization-legal-requirements.md. */
+/** Field metadata consumed by General (#46). */
 export const legalRequirementsSpec = {
   reference: "Datos fiscales",
   fields: [

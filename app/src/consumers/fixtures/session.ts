@@ -1,14 +1,12 @@
-import type { AuthState } from "../../types";
+import type { SessionState } from "../../types";
 
-export const initialAuthState = (): AuthState => ({
-  authenticated: true,
+export const initialSessionState = (): SessionState => ({
   organizationPermissions: {
     norvia: { manageGeneralSettings: true, readOnlySupport: false },
     agroval: { manageGeneralSettings: false, readOnlySupport: false },
     ferran: { manageGeneralSettings: false, readOnlySupport: false },
   },
   brand: { name: "Estiba" },
-  security: { passwordMinLength: 8, mfaDigits: 6, linkExpiryMinutes: 30 },
   user: {
     firstName: "Lucía",
     lastName: "Martín",

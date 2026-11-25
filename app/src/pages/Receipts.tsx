@@ -13,7 +13,7 @@ import {
   SearchInput,
   WarehouseBadge,
   useDebouncedValue,
-} from "@estiba/ui";
+} from "../ui";
 import {
   useWarehouse,
   warehouseConsumer,

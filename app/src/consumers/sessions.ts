@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from "react";
 
-import type { AuthState } from "../types";
-import { initialAuthState } from "./fixtures/auth";
-const SESSION_STORAGE_KEY = "estiba-auth-v2";
+import type { SessionState } from "../types";
+import { initialSessionState } from "./fixtures/session";
+const SESSION_STORAGE_KEY = "estiba-session-v1";
+// El login vive en auth/: al cerrar sesión se vuelve allí.
+const AUTH_URL = import.meta.env.VITE_AUTH_URL || "http://localhost:5192/login";
 
-let sessionSnapshot: AuthState = initialAuthState();
+let sessionSnapshot: SessionState = initialSessionState();
 try {
   const saved =
     typeof localStorage !== "undefined" &&
@@ -20,18 +22,18 @@ try {
     }
   }
 } catch {
-  /* Unreadable session storage falls back to default session. */
+  /* Si el almacenamiento no se puede leer, se usa la sesión por defecto. */
 }
 
 const sessionListeners = new Set<() => void>();
 
-function publishSession(next: AuthState) {
+function publishSession(next: SessionState) {
   try {
     if (typeof localStorage !== "undefined") {
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
     }
   } catch {
-    /* Ignore storage quota errors for auth session. */
+    /* Ignora errores de cuota del almacenamiento de la sesión. */
   }
   sessionSnapshot = next;
   sessionListeners.forEach((listener) => listener());
@@ -55,12 +57,13 @@ export const sessionConsumer = {
     });
     return org;
   },
-  async logout() {
-    await Promise.resolve();
-    publishSession({
-      ...sessionSnapshot,
-      authenticated: false,
-    });
+  logout() {
+    try {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      /* Sin almacenamiento no hay sesión que borrar. */
+    }
+    window.location.assign(AUTH_URL);
   },
 };
 

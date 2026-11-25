@@ -28,9 +28,5 @@ tfplan
 .playwright-mcp/
 .DS_Store
 
-# Salida de las pruebas en navegador (Playwright)
-**/test-results/
-**/playwright-report/
-
 # Ajustes personales de Claude Code (los compartidos van en .claude/settings.json)
 .claude/settings.local.json

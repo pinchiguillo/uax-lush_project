@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Modal } from "@estiba/ui";
+import { Button, Modal } from "../ui";
 
 export function OperationConfirmation({ title, details, lines, canConfirm = true, onConfirm, onClose }: {
   title: string;

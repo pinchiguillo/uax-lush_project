@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Avatar, Badge, Icon, Logo, WarehouseBadge } from "@estiba/ui";
+import { Avatar, Badge, Icon, Logo, WarehouseBadge } from "../ui";
 import { sessionConsumer, useSession } from "../consumers/sessions";
 
 export function OrganizationChooser() {

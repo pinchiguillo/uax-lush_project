@@ -1,4 +1,4 @@
-/** Product rules defined in docs/organization-legal-requirements.md (#46). */
+/** Reglas de datos legales de la organización (#46). */
 export type FieldErrors = Record<string, string>;
 
 export class LegalValidationError extends Error {

@@ -5,7 +5,7 @@ import { LegalValidationError, normalizeTaxId, restoreGeneralSettings, taxIdErro
 import type { EditableGeneralSettings } from "./legal";
 
 const initial = structuredClone(warehouseConsumer.getSnapshot());
-const initialAuth = structuredClone(sessionConsumer.getSnapshot());
+const initialSession = structuredClone(sessionConsumer.getSnapshot());
 const editable = (): EditableGeneralSettings => {
   const { name, fiscalAddress, billingEmail, billingContactName, privacyContactEmail, cutoff, picking } = structuredClone(initial.settings);
   return { name, fiscalAddress, billingEmail, billingContactName, privacyContactEmail, cutoff, picking };
@@ -77,11 +77,11 @@ describe("mutaciones de General", () => {
   it("rechaza otro tenant y una sesión no autorizada o de soporte", async () => {
     await expect(save(editable(), initial.legalProfile.version, "otra")).rejects.toThrow("permiso");
     for (const patch of [
-      { authenticated: false }, { activeOrgId: "agroval" },
+      { activeOrgId: "agroval" },
       { organizationPermissions: { norvia: { manageGeneralSettings: false, readOnlySupport: false } } },
       { organizationPermissions: { norvia: { manageGeneralSettings: true, readOnlySupport: true } } },
     ]) {
-      vi.spyOn(sessionConsumer, "getSnapshot").mockReturnValue({ ...initialAuth, ...patch });
+      vi.spyOn(sessionConsumer, "getSnapshot").mockReturnValue({ ...initialSession, ...patch });
       await expect(save()).rejects.toThrow("permiso");
       vi.restoreAllMocks();
     }
@@ -105,5 +105,18 @@ describe("mutaciones de General", () => {
     vi.stubGlobal("localStorage", { setItem: () => { throw Error("Sin espacio"); } });
     await expect(save({ ...editable(), name: "Cambio" })).rejects.toThrow("Sin espacio");
     expect(warehouseConsumer.getSnapshot()).toBe(before);
+  });
+});
+
+describe("cierre de sesión", () => {
+  it("borra la sesión guardada y vuelve a auth", () => {
+    const assign = vi.fn();
+    const removeItem = vi.fn();
+    vi.stubGlobal("window", { location: { assign } });
+    vi.stubGlobal("localStorage", { removeItem });
+    sessionConsumer.logout();
+    expect(removeItem).toHaveBeenCalledWith("estiba-session-v1");
+    expect(assign).toHaveBeenCalledWith(expect.stringContaining("/login"));
+    vi.unstubAllGlobals();
   });
 });

@@ -252,14 +252,12 @@ export interface LegalFieldSpec {
   type?: "email";
 }
 
-export interface AuthState {
-  authenticated: boolean;
+export interface SessionState {
   organizationPermissions: Record<string, { manageGeneralSettings: boolean; readOnlySupport: boolean }>;
-  user: import("@estiba/ui").ShellUser & { firstName: string; lastName: string };
+  user: import("../ui").ShellUser & { firstName: string; lastName: string };
   activeOrgId: string;
-  organizations: import("@estiba/ui").ShellOrganization[];
-  brand: import("@estiba/ui").BrandConfig;
-  security: { passwordMinLength: number; mfaDigits: number; linkExpiryMinutes: number };
+  organizations: import("../ui").ShellOrganization[];
+  brand: import("../ui").BrandConfig;
 }
 
 export interface OperationalPolicy {

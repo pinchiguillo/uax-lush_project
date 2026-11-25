@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { transferSeed, transferTotals } from "./transfer";
 import { allowedWarehouseRoles } from "./permissions";
-import { resolveTheme } from "../../shared/ui/src/theme";
+import { resolveTheme } from "./ui/theme";
 describe("transfer validation", () => {
   it("blocks the reference over-allocation and accepts corrected quantities", () => {
     expect(transferTotals(transferSeed).invalid).toBe(true);

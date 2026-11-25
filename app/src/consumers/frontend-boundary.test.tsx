@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { Shell } from "@estiba/ui";
+import { Shell } from "../ui";
 import { warehouseConsumer, resolveWarehouse, selectTransferLines, selectFloorPlan, selectRackElevation } from "./warehouse";
 import { OperationForm } from "../components/OperationForm";
 import { Reports } from "../pages/Reports";

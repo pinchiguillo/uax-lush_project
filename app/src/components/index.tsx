@@ -1,4 +1,4 @@
-import { Button, Modal } from "@estiba/ui";
+import { Button, Modal } from "../ui";
 
 export function ActionModal({
   notice,

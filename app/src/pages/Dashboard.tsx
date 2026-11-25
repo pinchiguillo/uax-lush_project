@@ -9,7 +9,7 @@ import {
   PageHeader,
   Panel,
   WarehouseBadge,
-} from "@estiba/ui";
+} from "../ui";
 import {
   useWarehouse,
   stockStatus,
