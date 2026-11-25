@@ -25,6 +25,8 @@ import {
 import { ActionModal, StatusTabs } from "../components";
 import type { CountStatus } from "../types";
 
+const countStatuses: CountStatus[] = ["Pendiente de aprobar", "En curso", "Programado", "Aprobado"];
+
 export function Counts() {
   const { countTone, cycleCounts, warehouses } = useWarehouse();
   const [params, setParams] = useSearchParams();
@@ -35,7 +37,11 @@ export function Counts() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const requestedTab = params.get("tab") as "all" | CountStatus | null;
+  const rawTab = params.get("tab");
+  // Una pestaña desconocida en la URL se ignora para no dejar el listado vacío.
+  const requestedTab = countStatuses.includes(rawTab as CountStatus)
+    ? (rawTab as CountStatus)
+    : null;
   const requestedAction = params.get("action");
   const [localTab, setLocalTab] = useState<"all" | CountStatus>("all");
   const tab: "all" | CountStatus = requestedTab || localTab;
@@ -100,7 +106,7 @@ export function Counts() {
         <ExportButton
           filename="recuentos.csv"
           title="Recuentos cíclicos y auditorías de stock"
-          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Estado: ${tab === "all" ? "Todos" : tab}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
           rows={() => [
             [
               "Código",
@@ -207,16 +213,21 @@ export function Counts() {
             <table>
               <thead>
                 <tr>
-                  <th>Recuento</th>
-                  <th>Almacén / Zona</th>
-                  <th>Progreso</th>
-                  <th>Diferencia</th>
-                  <th>Contado por</th>
-                  <th>Estado</th>
+                  <th scope="col">Recuento</th>
+                  <th scope="col">Almacén / Zona</th>
+                  <th scope="col">Progreso</th>
+                  <th scope="col">Diferencia</th>
+                  <th scope="col">Contado por</th>
+                  <th scope="col">Estado</th>
                 </tr>
               </thead>
               <tbody>
-                {paginated.data.map((c) => (
+                {paginated.data.map((c) => {
+                  // Sin ubicaciones totales la barra queda a cero en vez de NaN.
+                  const pct = c.locationsTotal
+                    ? Math.min(100, (100 * c.locationsCounted) / c.locationsTotal)
+                    : 0;
+                  return (
                   <tr
                     key={c.code}
                     className={`cursor-pointer ${selected?.code === c.code ? "selected-row" : ""}`}
@@ -226,6 +237,7 @@ export function Counts() {
                       <button
                         type="button"
                         className="text-left"
+                        aria-pressed={selected?.code === c.code}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedCode(c.code);
@@ -242,12 +254,15 @@ export function Counts() {
                     </td>
                     <td>
                       {c.locationsCounted} / {c.locationsTotal} ubic.
-                      <div className="capacity">
-                        <span
-                          style={{
-                            width: `${(100 * c.locationsCounted) / c.locationsTotal}%`,
-                          }}
-                        />
+                      <div
+                        className="capacity"
+                        role="progressbar"
+                        aria-label="Progreso del recuento"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={Math.round(pct)}
+                      >
+                        <span style={{ width: `${pct}%` }} />
                       </div>
                     </td>
                     <td>
@@ -275,7 +290,8 @@ export function Counts() {
                       <Badge tone={countTone[c.status]}>{c.status}</Badge>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -285,7 +301,8 @@ export function Counts() {
             pageSize={paginated.pageSize}
             total={paginated.total}
             onPageChange={setPage}
-            label="recuentos · La aprobación aplica el ajuste de stock"
+            label="recuentos"
+            rightNote="La aprobación aplica el ajuste de stock"
           />
         </section>
 
@@ -318,9 +335,9 @@ export function Counts() {
                   <div>
                     <small className="muted">Diferencia neta</small>
                     <p
-                      className={`text-xl font-bold mt-1 ${selected.netDiff < 0 ? "danger" : ""}`}
+                      className={`text-xl font-bold mt-1 ${selected.netDiff < 0 ? "danger" : selected.netDiff > 0 ? "warning" : "muted"}`}
                     >
-                      {selected.netDiff} uds
+                      {selected.netDiff > 0 ? `+${selected.netDiff}` : selected.netDiff} uds
                     </p>
                   </div>
                 </div>
@@ -361,11 +378,16 @@ export function Counts() {
               </section>
 
               <div className="flex flex-wrap gap-2 mt-4">
-                {["En curso", "Programado"].includes(selected.status) && (
-                  <Button onClick={() => setCounting(true)}>
-                    Registrar conteo
-                  </Button>
-                )}
+                {["En curso", "Programado"].includes(selected.status) &&
+                  (selected.discrepancies.length > 0 ? (
+                    <Button onClick={() => setCounting(true)}>
+                      Registrar conteo
+                    </Button>
+                  ) : (
+                    <small className="muted">
+                      Este recuento no tiene artículos; crea un recuento por artículo.
+                    </small>
+                  ))}
                 <Button
                   variant="primary"
                   disabled={selected.status !== "Pendiente de aprobar" || busy}
@@ -385,7 +407,7 @@ export function Counts() {
                   Aprobar y ajustar stock
                 </Button>
                 <Button
-                  disabled={busy}
+                  disabled={selected.status !== "Pendiente de aprobar" || busy}
                   onClick={async () => {
                     if (busy) return;
                     setBusy(true);

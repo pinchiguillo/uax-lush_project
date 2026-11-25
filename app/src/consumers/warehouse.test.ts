@@ -210,3 +210,14 @@ describe("warehouse consumer transactions", () => {
     expect(testLot.status).toBe("warning");
   });
 });
+
+describe("segundo conteo", () => {
+  it("solo se pide para recuentos pendientes de aprobar", async () => {
+    const aprobado = warehouseConsumer
+      .getSnapshot()
+      .cycleCounts.find((c) => c.status === "Aprobado")!;
+    await expect(warehouseConsumer.requestRecount(aprobado.code)).rejects.toThrow(
+      "pendiente de aprobar",
+    );
+  });
+});

@@ -529,7 +529,7 @@ export const warehouseConsumer = {
           scope: item.name,
           status: "Pendiente de aprobar",
           operator: "Usuario local",
-          startedAt: new Date().toISOString(),
+          startedAt: `Hoy, ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`,
           locationsTotal: 1,
           locationsCounted: 1,
           netDiff: input.qty - item.disp,
@@ -724,6 +724,8 @@ export const warehouseConsumer = {
     await this.mutate((d) => {
       const c = d.cycleCounts.find((item) => item.code === code);
       if (!c) throw Error("Recuento no encontrado.");
+      if (c.status !== "Pendiente de aprobar")
+        throw Error("Solo se puede pedir un segundo conteo de un recuento pendiente de aprobar.");
       c.status = "En curso";
       c.locationsCounted = 0;
     });
