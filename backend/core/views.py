@@ -3,15 +3,19 @@ import logging
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 logger = logging.getLogger(__name__)
 
 
-# Públicos a propósito: el healthcheck de Docker y el del balanceador no inician sesión.
+# Ligero y a propósito sin tocar la base de datos: lo consultan el balanceador y el
+# healthcheck de la imagen, y un failover o reinicio de RDS no debe sacar todas las
+# tareas a la vez. Sin autenticación: SessionAuthentication cargaría la sesión desde
+# la base de datos y daría un 500 si está caída.
 @api_view(['GET'])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def health(request):
     return Response({'status': 'ok'})
@@ -21,6 +25,7 @@ def health(request):
 # todas las tareas del balanceador aunque la API pueda seguir sirviendo desde Postgres.
 # Es para monitorización. Solo dice qué falla, sin el detalle del error.
 @api_view(['GET'])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def health_deep(request):
     checks = {'database': _check(_check_database), 'cache': _check(_check_cache)}
@@ -31,8 +36,9 @@ def health_deep(request):
 def _check(probe):
     try:
         probe()
-    except Exception:
-        logger.exception('health/deep: %s falla', probe.__name__)
+    except Exception as exc:
+        # Solo el tipo de excepción, no el mensaje: podría traer host o credenciales.
+        logger.warning('health/deep: %s falla (%s)', probe.__name__, type(exc).__name__)
         return 'error'
     return 'ok'
 
@@ -50,6 +56,7 @@ def _check_cache():
 
 
 @api_view(['GET'])
+@authentication_classes([])
 @permission_classes([AllowAny])
 def version(request):
     return Response({'version': settings.APP_VERSION})

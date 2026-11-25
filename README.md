@@ -21,9 +21,9 @@ desplegar, además, la CLI de AWS y Terraform.
 | `minio` | solo en `infrastructure/` | MinIO (como R2) | 9100 (S3), 9101 (consola) | `MINIO_PORT`, `MINIO_CONSOLE_PORT` |
 | `cognito-local` | solo en `infrastructure/` | Emulador de Cognito | 9102 | `COGNITO_LOCAL_PORT` |
 
-La API expone `GET /health` (estado), `GET /health/deep` (comprueba Postgres y Redis; 503 si alguno falla)
+La API expone `GET /health` (estado ligero), `GET /health/deep` (comprueba Postgres y Redis; 503 si alguno falla)
 y `GET /version` (versión, de `APP_VERSION`), públicos los tres. Los healthchecks de compose y del ALB usan
-`/health`, que no depende de Redis: una caída de la caché no saca la API del balanceador.
+`/health`, que no depende ni de la base de datos ni de Redis: una caída de cualquiera de las dos no saca la API del balanceador.
 Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
 iniciada, se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
 escribe el sistema (stock, movimientos, alertas, eventos de salida, usuarios y auditoría) son de
@@ -139,6 +139,35 @@ A la API solo se llega por el gateway. Dos redes:
   por `S3_ENDPOINT_URL` (interno) y los objetos públicos se sirven en `S3_PUBLIC_URL`.
 - `cognito-local`: emulador del user pool, publicado en `127.0.0.1:COGNITO_LOCAL_PORT`,
   con el pool `local_lush` y una cuenta de prueba sembrados. Detalles en `infrastructure/cognito-local/README.md`.
+
+#### Conexión de la API con Postgres
+
+Django usa Postgres si existe `POSTGRES_HOST` y SQLite si no (solo para correr sin Docker).
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `POSTGRES_HOST` | (vacía: SQLite) | Servidor. En el compose, `postgres`; en producción, el endpoint de RDS |
+| `POSTGRES_PORT` | `5432` | Puerto |
+| `POSTGRES_DB` | `backoffice` | Nombre de la base de datos |
+| `POSTGRES_USER` | `backoffice` | Usuario |
+| `POSTGRES_PASSWORD` | (obligatoria en el compose) | Contraseña |
+| `POSTGRES_SSLMODE` | `prefer` | TLS. `prefer` en local; `require` en producción (`verify-full` necesitaría el certificado raíz de RDS) |
+
+- `/health` es ligero y no toca la base de datos: responde `200` con `{"status": "ok"}`. Lo
+  consultan el balanceador y el healthcheck de la imagen, así que un failover o reinicio de RDS
+  no saca todas las tareas a la vez. `/health/deep` sí hace un `SELECT 1` y responde `503` con
+  `{"status": "error", "checks": {"database": "error", "cache": "ok"}}` si la base de datos no
+  contesta (sin detalles del error); es para monitorización, no para el balanceador.
+- En ECS la task definition no define `healthCheck`, así que ECS ignora el `HEALTHCHECK` de la
+  imagen y solo cuenta el del ALB; el de la imagen sirve en local (compose) y con `docker run`.
+- `connect_timeout` es de 2 s, por debajo del timeout del healthcheck, para que una base de
+  datos que no responde no deje colgada la comprobación.
+- `CONN_MAX_AGE=60`: conexiones persistentes de 60 s. Con 3 workers por tarea de ECS
+  evitan un handshake (y TLS) por petición sin acercarse al límite de conexiones de RDS, y
+  son lo bastante cortas para que un reinicio o failover de RDS no deje conexiones muertas
+  durante mucho tiempo.
+- `CONN_HEALTH_CHECKS=True`: antes de reutilizar una conexión se comprueba que sigue viva;
+  si RDS la cortó, Django abre otra en vez de devolver un 500.
 
 `make up` lo levanta junto a las apps, y `make down` lo baja. `make install` crea
 `infrastructure/.env` desde `infrastructure/example.env`: revisa las contraseñas
