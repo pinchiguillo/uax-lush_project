@@ -210,3 +210,9 @@ describe("warehouse consumer transactions", () => {
     expect(testLot.status).toBe("warning");
   });
 });
+
+describe("createOrImportItems con entradas no objeto", () => {
+  it("rechaza null con un mensaje en español", async () => {
+    await expect(warehouseConsumer.createOrImportItems([null as never])).rejects.toThrow("Cada artículo debe ser un objeto.");
+  });
+});

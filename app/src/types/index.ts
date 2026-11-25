@@ -263,8 +263,6 @@ export interface SessionState {
 export interface OperationalPolicy {
   occupancyWarningPct: number;
   occupancyCriticalPct: number;
-  urgentExpiryDays: number;
-  warningExpiryDays: number;
   coldStorageDescription: string;
   transferQuantityStep: number;
   maxTransferQuantity: number;

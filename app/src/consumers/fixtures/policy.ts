@@ -1,7 +1,6 @@
 import type { OperationalPolicy, ReportPeriod, VehicleType, MovementType } from "../../types";
 export const operationalPolicy: OperationalPolicy = {
   occupancyWarningPct: 85, occupancyCriticalPct: 95,
-  urgentExpiryDays: 7, warningExpiryDays: 30,
   coldStorageDescription: "Sí · Controlada (2 °C – 6 °C)",
   transferQuantityStep: 10, maxTransferQuantity: 99999,
 };

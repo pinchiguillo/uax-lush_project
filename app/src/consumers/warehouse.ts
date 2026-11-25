@@ -344,6 +344,8 @@ export const warehouseConsumer = {
       if (!Array.isArray(entries) || !entries.length)
         throw Error("Introduce una lista de artículos.");
       for (const entry of entries) {
+        if (typeof entry !== "object" || entry === null)
+          throw Error("Cada artículo debe ser un objeto.");
         if (
           (["sku", "name", "cat", "loc", "warehouse"] as const).some(
             (k) => typeof entry[k] !== "string" || !entry[k].trim(),

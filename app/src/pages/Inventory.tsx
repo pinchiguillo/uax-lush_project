@@ -50,7 +50,7 @@ export function Inventory() {
   const [localAction, setLocalAction] = useState(""),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  const action = localAction || (requestedAction === "create" ? "create" : "");
+  const action = localAction || (requestedAction === "create" ? "Nuevo artículo" : "");
   const setAction = (next: string) => {
     setLocalAction(next);
     if (!next && params.has("action")) {
@@ -60,7 +60,10 @@ export function Inventory() {
     }
   };
 
-  const warehouse = params.get("warehouse") || "all";
+  const requestedWarehouse = params.get("warehouse");
+  const warehouse = warehouses.some((w) => w.code === requestedWarehouse)
+    ? requestedWarehouse!
+    : "all";
 
   const scoped = useMemo(
     () =>
@@ -83,15 +86,21 @@ export function Inventory() {
     [scoped],
   );
 
+  // La categoría elegida puede no existir en el almacén actual.
+  const cat = categories.includes(category) ? category : "all";
+
   const rows = useMemo(() => {
     const needle = normalizeSearch(debouncedQ);
-    return scoped.filter(
-      (i) =>
-        (filter === "all" || i.st === filter) &&
-        (category === "all" || i.cat === category) &&
-        (!needle || normalizeSearch(`${i.name} ${i.sku}`).includes(needle)),
-    );
-  }, [scoped, filter, category, debouncedQ]);
+    const order = ["blocked", "out", "low", "ok"];
+    return scoped
+      .filter(
+        (i) =>
+          (filter === "all" || i.st === filter) &&
+          (cat === "all" || i.cat === cat) &&
+          (!needle || normalizeSearch(`${i.name} ${i.sku}`).includes(needle)),
+      )
+      .sort((a, b) => order.indexOf(a.st) - order.indexOf(b.st));
+  }, [scoped, filter, cat, debouncedQ]);
 
   const paginated = useMemo(() => paginateRows(rows, page, 50), [rows, page]);
 
@@ -129,7 +138,7 @@ export function Inventory() {
         <ExportButton
           filename="inventario.csv"
           title="Existencias de inventario"
-          filters={`Almacén: ${warehouse === "all" ? "Todos" : warehouse} · Estado: ${filter} · Categoría: ${category}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          filters={`Almacén: ${warehouse === "all" ? "Todos" : warehouse} · Estado: ${filter === "all" ? "Todos" : states[filter as keyof typeof states].label} · Categoría: ${cat === "all" ? "Todas" : cat}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
           rows={() => [
             ["SKU", "Artículo", "Almacén", "Disponible"],
             ...rows.map((i) => [i.sku, i.name, i.warehouse, String(i.disp)]),
@@ -153,6 +162,7 @@ export function Inventory() {
                 key={key}
                 type="button"
                 className={filter === key ? "active" : ""}
+                aria-pressed={filter === key}
                 onClick={() => {
                   setFilter(key);
                   setPage(1);
@@ -174,7 +184,7 @@ export function Inventory() {
             />
             <select
               aria-label="Categoría"
-              value={category}
+              value={cat}
               onChange={(e) => {
                 setCategory(e.target.value);
                 setPage(1);
@@ -212,6 +222,7 @@ export function Inventory() {
                         <button
                           type="button"
                           className="text-left"
+                          aria-pressed={selected?.sku === i.sku && selected?.warehouse === i.warehouse}
                           onClick={(e) => {
                             e.stopPropagation();
                             selectRow(i);
@@ -337,7 +348,7 @@ export function Inventory() {
                 <Button onClick={() => open("Ajustar stock")}>
                   Ajustar stock
                 </Button>
-                <Link className="btn btn-primary" to="/transfers/new">
+                <Link className="btn btn-primary" to={`/transfers/new?warehouse=${selected.warehouse}`}>
                   Crear traspaso
                 </Link>
               </div>
@@ -372,10 +383,15 @@ export function Inventory() {
                     note: String(data.get("note")),
                   });
                 } else {
-                  const entries =
-                    action === "Importar artículos"
-                      ? JSON.parse(String(data.get("json")))
-                      : [
+                  let entries;
+                  if (action === "Importar artículos") {
+                    try {
+                      entries = JSON.parse(String(data.get("json")));
+                    } catch {
+                      throw Error("El JSON no es válido.");
+                    }
+                  } else {
+                    entries = [
                           {
                             sku: String(data.get("sku") || ""),
                             name: String(data.get("name") || ""),
@@ -390,6 +406,7 @@ export function Inventory() {
                                 : Number(data.get("unitCost")),
                           },
                         ];
+                  }
                   await warehouseConsumer.createOrImportItems(entries);
                 }
                 setAction("");
@@ -441,7 +458,7 @@ export function Inventory() {
                     name="warehouse"
                     defaultValue={resolveWarehouse(warehouses, warehouse)}
                   >
-                    {warehouses.map((w) => (
+                    {warehouses.filter((w) => w.active !== false).map((w) => (
                       <option key={w.code}>{w.code}</option>
                     ))}
                   </select>
