@@ -13,6 +13,7 @@ desplegar, además, la CLI de AWS y Terraform.
 |---|---|---|---|---|
 | `app` | `app/` | Vite + React + TS | 5190 | `APP_PORT` |
 | `backoffice` | `backoffice/` | Vite + React + TS | 5191 | `BACKOFFICE_PORT` |
+| `auth` | `auth/` | Vite + React + TS | 5192 | `AUTH_PORT` |
 | `backend` | `backend/` | Django 6 + DRF, gunicorn | 8100 | `BACKOFFICE_API_PORT` |
 | `gateway` | solo en `infrastructure/` | nginx, delante de la API | 8100 | `BACKOFFICE_API_PORT` |
 | `postgres` | solo en `infrastructure/` | Postgres 17 | ninguno | sin publicar |
@@ -59,9 +60,10 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
 
 ### Tests
 
-`make tests` construye la etapa `test` de cada proyecto y la ejecuta en un contenedor:
+`make tests` construye la etapa `test` de cada proyecto y la ejecuta en un contenedor.
+`auth` no tiene imagen: pasa lint, build y Vitest con el Node del host.
 
-- **Vite** (`app`, `backoffice`): lint, build y Vitest. Cada app tiene un test de
+- **Vite** (`app`, `backoffice`, `auth`): lint, build y Vitest. Cada app tiene un test de
   render (`src/App.test.tsx`) y un smoke test contra el servidor (`tests/smoke.test.ts`).
 - **Backend**: `manage.py check` y `manage.py test`: tests unitarios de los endpoints
   y smoke tests contra `/health` y `/version` del servidor levantado.
@@ -74,6 +76,7 @@ fallen. Si ya estaba levantado, solo ejecuta los tests. Los contenedores usan
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
+  `auth` no tiene imagen: se compila a estáticos en `auth/dist/`.
   Las apps Vite son nginx sin privilegios (puerto 8080, fallback de SPA) con los
   estáticos de `dist`. El backend es gunicorn como usuario sin privilegios, con
   healthcheck sobre `/health`.
@@ -193,6 +196,7 @@ dependa de un orden imposible.
 ```
 app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
 backoffice/           frontend Vite de back office (misma estructura)
+auth/                 frontend Vite de autenticación (sin Dockerfile: estáticos en dist/)
 backend/              API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción
 Makefile              todos los flujos anteriores

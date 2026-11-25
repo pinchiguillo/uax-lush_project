@@ -6,7 +6,7 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 
 ## Estructura
 
-- `app/` y `backoffice/`: frontends Vite.
+- `app/`, `backoffice/` y `auth/`: frontends Vite. `auth/` no tiene imagen: se entrega como estáticos.
 - `backend/`: API Django + DRF (la usan app, auth y backoffice).
 - `infrastructure/`: `compose.yml` de desarrollo y `terraform/` de producción.
 - `Makefile`: punto de entrada de todos los flujos. Usa siempre `make`, no comandos sueltos.
@@ -34,6 +34,7 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 
 - `5190`: app (Vite, en el host).
 - `5191`: backoffice (Vite, en el host).
+- `5192`: auth (Vite, en el host).
 - `8100`: API (Docker, a través del gateway nginx).
 - `9100` y `9101`: MinIO, API S3 y consola (Docker). Hace de Cloudflare R2.
 - `9102`: cognito-local, emulador de Cognito (Docker).
