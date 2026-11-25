@@ -36,7 +36,11 @@ export function Movements() {
 
   const [q, setQ] = useState("");
   const debouncedQ = useDebouncedValue(q, 150);
-  const requestedTab = params.get("tab") as "all" | MovementType | null;
+  const rawTab = params.get("tab");
+  // Una pestaña desconocida en la URL se ignora para no dejar el listado vacío.
+  const requestedTab = (movementTypes as string[]).includes(rawTab ?? "")
+    ? (rawTab as MovementType)
+    : null;
   const requestedAction = params.get("action");
   const [localTypeFilter, setLocalTypeFilter] = useState<"all" | MovementType>(
     "all",
@@ -58,10 +62,14 @@ export function Movements() {
     setParams(next);
   };
   const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [whSel, setWhSel] = useState(() => resolveWarehouse(warehouses, scope));
   const [localAdjustModal, setLocalAdjustModal] = useState(false);
   const adjustModal = localAdjustModal || requestedAction === "adjust";
   const setAdjustModal = (next: boolean) => {
     setLocalAdjustModal(next);
+    if (!next) setFormError("");
     if (!next && params.has("action")) {
       const nextParams = new URLSearchParams(params);
       nextParams.delete("action");
@@ -116,14 +124,14 @@ export function Movements() {
         title="Movimientos"
         subtitle={
           scope === "all"
-            ? `Registro trazable de entradas, salidas, reubicaciones y ajustes en los ${warehouses.length} almacenes`
+            ? `Registro trazable de entradas, salidas, reubicaciones y ajustes en todos los almacenes`
             : `Historial operativo del almacén ${scope}`
         }
       >
         <ExportButton
           filename="movimientos.csv"
           title="Historial de movimientos de inventario"
-          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Tipo: ${typeFilter}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
+          filters={`Almacén: ${scope === "all" ? "Todos" : scope} · Tipo: ${typeFilter === "all" ? "Todos" : typeFilter}${debouncedQ ? ` · Búsqueda: "${debouncedQ}"` : ""}`}
           rows={() => [
             [
               "Código",
@@ -237,12 +245,12 @@ export function Movements() {
             <table>
               <thead>
                 <tr>
-                  <th>Hora / Código</th>
-                  <th>Tipo</th>
-                  <th>Artículo</th>
-                  <th>Recorrido</th>
-                  <th>Cantidad</th>
-                  <th>Operario</th>
+                  <th scope="col">Hora / Código</th>
+                  <th scope="col">Tipo</th>
+                  <th scope="col">Artículo</th>
+                  <th scope="col">Recorrido</th>
+                  <th scope="col">Cantidad</th>
+                  <th scope="col">Operario</th>
                 </tr>
               </thead>
               <tbody>
@@ -258,6 +266,7 @@ export function Movements() {
                       <button
                         type="button"
                         className="text-left"
+                        aria-pressed={selected?.id === m.id}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedId(selectedId === m.id ? null : m.id);
@@ -314,7 +323,8 @@ export function Movements() {
             pageSize={paginated.pageSize}
             total={paginated.total}
             onPageChange={setPage}
-            label="movimientos · Trazabilidad por lote y ubicación"
+            label="movimientos"
+            rightNote="Trazabilidad por lote y ubicación"
           />
         </section>
 
@@ -362,7 +372,7 @@ export function Movements() {
                 <div className="mt-3">
                   <Link
                     className="text-link"
-                    to={`/inventory?warehouse=${selected.warehouse}&item=${selected.sku}`}
+                    to={`/inventory?warehouse=${encodeURIComponent(selected.warehouse)}&item=${encodeURIComponent(selected.sku)}`}
                   >
                     Ver ficha en inventario <Icon name="arrow" size={14} />
                   </Link>
@@ -406,7 +416,7 @@ export function Movements() {
               <div className="flex flex-wrap gap-2 mt-4">
                 <Link
                   className="btn"
-                  to={`/map?warehouse=${selected.warehouse}`}
+                  to={`/map?warehouse=${encodeURIComponent(selected.warehouse)}${selected.destination && selected.destination !== "Retirada" ? `&location=${encodeURIComponent(selected.destination)}` : ""}`}
                 >
                   Ver en mapa
                 </Link>
@@ -437,6 +447,9 @@ export function Movements() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (busy) return;
+              setBusy(true);
+              setFormError("");
               const data = new FormData(e.currentTarget);
               try {
                 await warehouseConsumer.registerMovement({
@@ -451,11 +464,13 @@ export function Movements() {
                 setAdjustModal(false);
                 setNotice("Movimiento registrado.");
               } catch (error) {
-                setNotice(
+                setFormError(
                   error instanceof Error
                     ? error.message
                     : "No se pudo guardar.",
                 );
+              } finally {
+                setBusy(false);
               }
             }}
           >
@@ -469,7 +484,8 @@ export function Movements() {
               Almacén
               <select
                 name="warehouse"
-                defaultValue={resolveWarehouse(warehouses, scope)}
+                value={whSel}
+                onChange={(e) => setWhSel(e.target.value)}
               >
                 {warehouses.map((w) => (
                   <option key={w.code}>{w.code}</option>
@@ -479,13 +495,14 @@ export function Movements() {
             <label className="form-field">
               SKU del artículo
               <input
+                key={whSel}
                 name="sku"
                 required
                 list="movement-skus"
                 placeholder="SKU del artículo"
               />
               <datalist id="movement-skus">
-                {[...new Set(items.map((i) => i.sku))].map((sku) => (
+                {[...new Set(items.filter((i) => i.warehouse === whSel).map((i) => i.sku))].map((sku) => (
                   <option key={sku}>{sku}</option>
                 ))}
               </datalist>
@@ -517,12 +534,13 @@ export function Movements() {
                 placeholder="Detalla el motivo si se trata de un ajuste de stock"
               />
             </label>
+            {formError && <p role="alert" className="danger">{formError}</p>}
             <div className="flex justify-end gap-2">
               <Button type="button" onClick={() => setAdjustModal(false)}>
                 Cancelar
               </Button>
-              <Button variant="primary" type="submit">
-                Registrar movimiento
+              <Button variant="primary" type="submit" disabled={busy}>
+                {busy ? "Guardando…" : "Registrar movimiento"}
               </Button>
             </div>
           </form>

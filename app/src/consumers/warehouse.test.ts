@@ -209,3 +209,14 @@ describe("createOrImportItems con entradas no objeto", () => {
     await expect(warehouseConsumer.createOrImportItems([null as never])).rejects.toThrow("Cada artículo debe ser un objeto.");
   });
 });
+
+describe("segundo conteo", () => {
+  it("solo se pide para recuentos pendientes de aprobar", async () => {
+    const aprobado = warehouseConsumer
+      .getSnapshot()
+      .cycleCounts.find((c) => c.status === "Aprobado")!;
+    await expect(warehouseConsumer.requestRecount(aprobado.code)).rejects.toThrow(
+      "pendiente de aprobar",
+    );
+  });
+});
