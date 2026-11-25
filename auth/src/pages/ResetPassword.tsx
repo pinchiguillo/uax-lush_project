@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Button } from "../components";
+import { Button, PasswordField } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
 import { useAuth } from "../consumers/auth";
 
@@ -13,7 +13,7 @@ export function ResetPassword() {
 
   return (
     <AuthLayout>
-      <h2>Crea una contraseña nueva</h2>
+      <h1>Crea una contraseña nueva</h1>
       <p className="muted mt-2 mb-6">
         Elige una contraseña que no hayas usado antes en {brand.name}.
       </p>
@@ -29,27 +29,21 @@ export function ResetPassword() {
           navigate("/login");
         }}
       >
-        {error && <p className="alert mb-4">{error}</p>}
-        <label className="form-field">
-          Nueva contraseña
-          <input
-            type="password"
-            required
-            minLength={security.passwordMinLength}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
-        <label className="form-field">
-          Repite la contraseña
-          <input
-            type="password"
-            required
-            minLength={security.passwordMinLength}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-          />
-        </label>
+        {error && <p className="alert mb-4" role="alert">{error}</p>}
+        <PasswordField
+          label="Nueva contraseña"
+          autoComplete="new-password"
+          minLength={security.passwordMinLength}
+          value={password}
+          onChange={setPassword}
+        />
+        <PasswordField
+          label="Repite la contraseña"
+          autoComplete="new-password"
+          minLength={security.passwordMinLength}
+          value={confirmPassword}
+          onChange={setConfirmPassword}
+        />
         <Button variant="primary" className="w-full" type="submit">
           Guardar contraseña
         </Button>

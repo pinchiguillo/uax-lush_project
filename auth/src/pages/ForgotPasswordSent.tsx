@@ -9,7 +9,7 @@ export function ForgotPasswordSent() {
   return (
     <AuthLayout>
       <Badge tone="success">Instrucciones enviadas</Badge>
-      <h2 className="mt-4">Revisa tu bandeja</h2>
+      <h1 className="mt-4">Revisa tu bandeja</h1>
       <p className="muted mt-2 mb-6">
         Si existe una cuenta para {user.email}, recibirás un enlace para
         cambiar tu contraseña en unos segundos.

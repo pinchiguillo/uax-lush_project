@@ -9,7 +9,7 @@ export function ExpiredLink() {
   return (
     <AuthLayout>
       <Badge tone="danger">Enlace caducado</Badge>
-      <h2 className="mt-4">Este enlace ya no es válido</h2>
+      <h1 className="mt-4">Este enlace ya no es válido</h1>
       <p className="muted mt-2 mb-6">
         Los enlaces de seguridad caducan a los {security.linkExpiryMinutes} minutos o al usarse
         una vez.

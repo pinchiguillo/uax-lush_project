@@ -10,7 +10,7 @@ export function Mfa() {
 
   return (
     <AuthLayout>
-      <h2>Escribe tu código</h2>
+      <h1>Escribe tu código</h1>
       <p className="muted mt-2 mb-6">
         Abre tu aplicación de autenticación e introduce el código de {security.mfaDigits}{" "}
         dígitos.
@@ -28,12 +28,14 @@ export function Mfa() {
           window.location.href = appUrl;
         }}
       >
-        {error && <p className="alert mb-4">{error}</p>}
+        {error && <p className="alert mb-4" role="alert">{error}</p>}
         <label className="form-field">
           Código de verificación
           <input
             className="font-mono tracking-widest text-center text-lg"
             inputMode="numeric"
+            autoComplete="one-time-code"
+            required
             pattern={`\\d{${security.mfaDigits}}`}
             maxLength={security.mfaDigits}
             value={code}

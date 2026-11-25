@@ -59,7 +59,8 @@ describe("Auth application", () => {
     );
     expect(html).toContain("Verificación pendiente");
     expect(html).toContain("Confirma tu correo");
-    expect(html).toContain("Continuar a la organización");
+    expect(html).toContain('href="/login"');
+    expect(html).not.toContain("/organizations");
   });
 
   it("renderiza la pantalla de MFA (/mfa)", () => {
@@ -94,6 +95,23 @@ describe("Auth application", () => {
     expect(html).toContain("Enlace caducado");
     expect(html).toContain("Este enlace ya no es válido");
     expect(html).toContain("Solicitar un enlace nuevo");
+  });
+
+  it("expone h1, autocompletado y un conmutador de contraseña fuera del label", () => {
+    const render = (path: string) =>
+      renderToString(
+        <MemoryRouter initialEntries={[path]}>
+          <App />
+        </MemoryRouter>,
+      );
+    const login = render("/login");
+    expect(login).toContain("<h1");
+    expect(login).toContain('autoComplete="current-password"');
+    expect(login).toContain('aria-pressed="false"');
+    expect(login).not.toMatch(/<label[^>]*>(?:(?!<\/label>).)*<button/s);
+    expect(render("/register")).toContain('autoComplete="new-password"');
+    expect(render("/reset-password").match(/autoComplete="new-password"/g)).toHaveLength(2);
+    expect(render("/mfa")).toContain('autoComplete="one-time-code"');
   });
 
   it("permite login, logout y persistencia de sesión desde authConsumer", async () => {

@@ -1,10 +1,10 @@
 # auth
 
-Aplicación Vite (React + TypeScript) de autenticación y selección de organización del monorepo Lush WMS.
+Aplicación Vite (React + TypeScript) de autenticación del monorepo Lush WMS.
 
 ## Estructura
 
-- `src/pages/`: Vistas modulares de autenticación y selector de organización:
+- `src/pages/`: Vistas modulares de autenticación:
   - `Login.tsx` (`/login`): Inicio de sesión con validación de credenciales.
   - `Register.tsx` (`/register`): Registro de nuevas cuentas.
   - `Mfa.tsx` (`/mfa`): Verificación en dos pasos mediante código numérico.
@@ -12,14 +12,13 @@ Aplicación Vite (React + TypeScript) de autenticación y selección de organiza
   - `ResetPassword.tsx` (`/reset-password`): Formulario para fijar nueva contraseña.
   - `VerifyEmail.tsx` (`/verify-email`): Verificación de correo electrónico.
   - `ExpiredLink.tsx` (`/expired-link`): Aviso de enlace temporal expirado.
-  - `OrganizationChooser.tsx` (`/organizations`): Selector de organización y almacén de trabajo.
 - `src/consumers/auth.ts`: Consumidor reactivo del estado de sesión y almacenamiento en cliente.
 - `src/components/`: Componentes atómicos (Logo, Badge, WarehouseBadge, Button, Icon).
 - `src/styles/`: Tokens de diseño visual Estiba, fuentes Atkinson Hyperlegible y hojas de estilos.
 
 ## Comandos
 
-- `npm run dev`: Inicia el servidor de desarrollo en el puerto configurado (`AUTH_PORT=5192`).
+- `npm run dev`: Inicia el servidor de desarrollo. `make up` lo arranca en `AUTH_PORT` (5192 por defecto).
 - `npm run build`: Compila los tipos de TypeScript y genera el bundle estático en `dist/`.
 - `npm run lint`: Ejecuta el linter `oxlint`.
 - `npm test`: Ejecuta la suite de pruebas unitarias con Vitest.

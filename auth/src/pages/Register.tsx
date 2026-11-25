@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Button, Icon } from "../components";
+import { Button, PasswordField } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
 import { authConsumer, useAuth } from "../consumers/auth";
 
@@ -9,12 +9,11 @@ export function Register() {
   const navigate = useNavigate();
   const [email, setEmail] = useState(user.email);
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
 
   return (
     <AuthLayout>
-      <h2>Crea tu cuenta</h2>
+      <h1>Crea tu cuenta</h1>
       <p className="muted mt-2 mb-6">
         Accede a la gestión de inventario y trazabilidad con tu equipo.
       </p>
@@ -32,36 +31,24 @@ export function Register() {
           });
         }}
       >
-        {error && <p className="alert mb-4">{error}</p>}
+        {error && <p className="alert mb-4" role="alert">{error}</p>}
         <label className="form-field">
           Correo de trabajo
           <input
             type="email"
             required
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
         </label>
-        <label className="form-field">
-          Contraseña
-          <div className="password-input-wrapper">
-            <input
-              type={showPassword ? "text" : "password"}
-              required
-              minLength={security.passwordMinLength}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <button
-              type="button"
-              className="password-toggle"
-              aria-label={showPassword ? "Ocultar contraseña" : "Mostrar contraseña"}
-              onClick={() => setShowPassword((prev) => !prev)}
-            >
-              <Icon name={showPassword ? "eyeOff" : "eye"} />
-            </button>
-          </div>
-        </label>
+        <PasswordField
+          label="Contraseña"
+          autoComplete="new-password"
+          minLength={security.passwordMinLength}
+          value={password}
+          onChange={setPassword}
+        />
         <Button variant="primary" className="w-full mt-4" type="submit">
           Continuar
         </Button>

@@ -12,7 +12,7 @@ export function ForgotPassword() {
 
   return (
     <AuthLayout>
-      <h2>Recuperar contraseña</h2>
+      <h1>Recuperar contraseña</h1>
       <p className="muted mt-2 mb-6">
         Introduce el correo con el que te diste de alta y te enviaremos
         un enlace para cambiarla.
@@ -27,12 +27,13 @@ export function ForgotPassword() {
           navigate("/forgot-password/sent");
         }}
       >
-        {error && <p className="alert mb-4">{error}</p>}
+        {error && <p className="alert mb-4" role="alert">{error}</p>}
         <label className="form-field">
           Correo electrónico
           <input
             type="email"
             required
+            autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />

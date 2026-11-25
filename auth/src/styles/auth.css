@@ -99,10 +99,11 @@ h1, h2, h3, p {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
-.form-field input:focus {
-  outline: none;
+/* Contorno real: el box-shadow solo casi no se ve y desaparece con colores forzados. */
+.form-field input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
   border-color: var(--focus-ring);
-  box-shadow: 0 0 0 2px var(--primary-soft-hover);
 }
 
 .password-input-wrapper {
@@ -314,7 +315,7 @@ h1, h2, h3, p {
   box-shadow: var(--shadow-raise);
 }
 
-.auth-card h2 {
+.auth-card h1 {
   font-size: 24px;
   line-height: 30px;
   font-weight: 700;

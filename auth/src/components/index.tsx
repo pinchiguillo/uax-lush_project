@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useId, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 export function Logo({ compact = false }: { compact?: boolean }) {
   return (
@@ -48,6 +48,50 @@ export function Button({
     <button {...props} className={`btn btn-${variant} ${className}`}>
       {children}
     </button>
+  );
+}
+
+// El botón va fuera del <label> para no añadir su texto al nombre accesible del campo.
+export function PasswordField({
+  label,
+  value,
+  onChange,
+  minLength,
+  autoComplete,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  minLength: number;
+  autoComplete: "current-password" | "new-password";
+}) {
+  const id = useId();
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="form-field">
+      <label htmlFor={id}>{label}</label>
+      <div className="password-input-wrapper">
+        <input
+          id={id}
+          type={visible ? "text" : "password"}
+          required
+          minLength={minLength}
+          autoComplete={autoComplete}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+        <button
+          type="button"
+          className="password-toggle"
+          aria-label="Mostrar contraseña"
+          aria-pressed={visible}
+          aria-controls={id}
+          onClick={() => setVisible((prev) => !prev)}
+        >
+          <Icon name={visible ? "eyeOff" : "eye"} />
+        </button>
+      </div>
+    </div>
   );
 }
 
