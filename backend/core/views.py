@@ -7,6 +7,8 @@ from rest_framework.decorators import api_view, authentication_classes, permissi
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from common.storage import check_bucket
+
 logger = logging.getLogger(__name__)
 
 
@@ -22,14 +24,18 @@ def health(request):
     return Response({'status': 'ok'})
 
 
-# Comprueba las dependencias. No lo usan ni el ALB ni compose: si Redis cayera, sacarían
+# Comprueba las dependencias. No lo usan ni el ALB ni compose: si Redis o el bucket cayeran, sacarían
 # todas las tareas del balanceador aunque la API pueda seguir sirviendo desde Postgres.
 # Es para monitorización. Solo dice qué falla, sin el detalle del error.
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([AllowAny])
 def health_deep(request):
-    checks = {'database': _check(_check_database), 'cache': _check(_check_cache)}
+    checks = {
+        'database': _check(_check_database),
+        'cache': _check(_check_cache),
+        'storage': _check(check_bucket),
+    }
     ok = all(value == 'ok' for value in checks.values())
     return Response({'status': 'ok' if ok else 'error', 'checks': checks}, status=200 if ok else 503)
 

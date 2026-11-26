@@ -164,6 +164,60 @@ else:
     }
 
 
+# Ficheros subidos (media)
+# https://django-storages.readthedocs.io/en/latest/backends/amazon-S3.html
+
+# Almacenamiento compatible con S3 si hay S3_ENDPOINT_URL: MinIO en compose y Cloudflare R2
+# en producción. La API sube por el endpoint interno (minio:9000) y las URLs que ve el
+# navegador salen de S3_PUBLIC_URL (objetos públicos) o se firman contra
+# S3_SIGNING_ENDPOINT_URL (ver common.storage.signed_url). Sin S3_ENDPOINT_URL (tests,
+# manage.py fuera de Docker), disco local en MEDIA_ROOT.
+MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_URL = 'media/'
+
+if os.environ.get('S3_ENDPOINT_URL'):
+    from urllib.parse import urlsplit
+
+    from botocore.config import Config
+
+    _public = urlsplit(os.environ['S3_PUBLIC_URL'])
+    STORAGES = {
+        'default': {
+            'BACKEND': 'storages.backends.s3.S3Storage',
+            'OPTIONS': {
+                'endpoint_url': os.environ['S3_ENDPOINT_URL'],
+                'bucket_name': os.environ['S3_BUCKET'],
+                'access_key': os.environ['S3_ACCESS_KEY_ID'],
+                'secret_key': os.environ['S3_SECRET_ACCESS_KEY'],
+                # R2 exige región "auto" (y firma v4, en client_config).
+                'region_name': os.environ.get('S3_REGION', 'auto'),
+                # Con custom_domain, url() devuelve la URL pública sin firmar.
+                'custom_domain': (_public.netloc + _public.path).rstrip('/'),
+                'url_protocol': _public.scheme + ':',
+                # Un nombre repetido no pisa el fichero anterior: Django le añade un sufijo.
+                'file_overwrite': False,
+                # Sustituye entero al Config que montaría django-storages, así que la firma
+                # y el estilo van aquí y no en sus opciones (que se ignorarían).
+                'client_config': Config(
+                    signature_version='s3v4',
+                    # Path-style (endpoint/bucket/clave): MinIO no resuelve <bucket>.minio y R2 lo admite.
+                    s3={'addressing_style': 'path'},
+                    # Timeouts cortos: si el bucket no responde, falla rápido en vez de bloquear al worker.
+                    connect_timeout=2,
+                    read_timeout=5,
+                    retries={'max_attempts': 2},
+                ),
+            },
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
+    # Host con el que se firman las URLs: el navegador no llega a minio:9000. En R2 el
+    # endpoint de la API S3 ya es público, así que por defecto es el mismo.
+    S3_SIGNING_ENDPOINT_URL = os.environ.get('S3_SIGNING_ENDPOINT_URL', os.environ['S3_ENDPOINT_URL'])
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 
