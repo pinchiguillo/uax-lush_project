@@ -118,6 +118,17 @@ class TenancyApiTests(APITestCase):
         zone.refresh_from_db()
         self.assertEqual(zone.warehouse_id, self.w1.pk)
 
+    def test_an_update_cannot_move_an_object_out_of_a_warehouse_where_the_user_only_views(self):
+        self.login(O, {self.w1: N.OPERATOR, self.w2: N.VIEWER})
+        zone = self.w2.zones.first()
+        response = self.client.patch(
+            f"/api/zones/{zone.uuid}", {"warehouse": str(self.w1.uuid), "name": "Otra"}, format="json",
+            **header(self.org),
+        )
+        self.assertEqual(response.status_code, 403)
+        zone.refresh_from_db()
+        self.assertEqual(zone.warehouse_id, self.w2.pk)
+
     def test_delete_checks_the_role(self):
         self.login(V, {self.w1: N.VIEWER})
         zone = self.w1.zones.first()

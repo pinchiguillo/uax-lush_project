@@ -146,6 +146,12 @@ class OrgScopedMixin:
         if request.method not in SAFE_METHODS and self.write_role is None:
             raise MethodNotAllowed(request.method)
 
+    def get_object(self):
+        obj = super().get_object()
+        # El almacén de origen se fija antes de que el serializer valide, sin depender de cómo copie el objeto.
+        self._origin_warehouse = self._warehouse_of(obj)
+        return obj
+
     def _warehouse_of(self, obj, creating=False):
         path = scope_of(type(obj)).warehouse
         # Un almacén recién creado aún no tiene accesos: su alta se decide por el rol de la organización.
@@ -169,7 +175,7 @@ class OrgScopedMixin:
     def perform_update(self, serializer):
         # Antes y después: mover un objeto a otro almacén exige permiso en los dos.
         with transaction.atomic():
-            self._check_write(serializer.instance)
+            require_role(self.request, self.write_role, self._origin_warehouse)
             self._check_write(serializer.save())
 
     def perform_destroy(self, instance):
