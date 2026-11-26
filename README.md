@@ -70,6 +70,8 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
   Los de almacenamiento (`core/test_storage.py`) suben, abren la URL pública y la firmada
   contra el MinIO del stack: reciben `MINIO_URL` y las credenciales de `infrastructure/.env`
   y se omiten si falta `MINIO_URL`.
+  La suite del backend se ejecuta dos veces: en SQLite y contra el Postgres del stack (red `data`), donde
+  corren los tests de bloqueo de filas y de triggers, que SQLite no admite.
 
 Los smoke tests reciben `SMOKE_URL` y se omiten si no está definido. Si el stack no
 está levantado entero, `make tests` lo levanta, ejecuta los tests y lo apaga aunque

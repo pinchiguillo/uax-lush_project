@@ -1,0 +1,242 @@
+"""Servicios de aplicación del módulo de inventario. Todo cambio de stock pasa por aquí."""
+from decimal import Decimal
+
+from django.db import IntegrityError, transaction
+from django.db.models import F
+
+from catalog.models import Lot, Product
+from common.errors import DomainError
+from common.events import EventBus, bus as default_bus
+from warehouses.models import Location, LocationStatus, Warehouse
+
+from .events import StockMovementRecorded
+from .models import MovementType, StockItem, StockMovement, StockStatus
+
+
+class InsufficientStock(DomainError):
+    def __init__(self, sku: str, requested: Decimal, available: Decimal):
+        super().__init__(f"{sku}: requested {requested}, available {available}")
+
+
+class LocationBlocked(DomainError):
+    pass
+
+
+class StockSvc:
+    """Orden de bloqueo en todas las operaciones: primero las ubicaciones y después las
+    filas de stock, cada grupo en orden de clave primaria. Así ninguna pareja de
+    operaciones se interbloquea, y un block_location espera a las operaciones en curso
+    sobre esa ubicación (y ellas a él)."""
+
+    def __init__(self, bus: EventBus = default_bus) -> None:
+        self._bus = bus
+
+    # --------------------------------------------------------------- entradas
+    @transaction.atomic
+    def register_entry(
+        self, *, warehouse: Warehouse, sku: str, quantity: Decimal, location: Location, actor,
+        lot_code: str = "", expires_at=None, reference: str = "",
+    ) -> StockMovement:
+        self._check_positive(quantity)
+        location = self._lock_location(location, warehouse)
+        product = Product.objects.get(sku=sku)
+        lot = None
+        if lot_code:
+            lot, _ = Lot.objects.get_or_create(
+                product=product, lot_code=lot_code, defaults={"expires_at": expires_at}
+            )
+        item = self._locked_item(location, product, lot)
+        item.increase(quantity)
+        item.save(update_fields=["on_hand"])
+        return self._record(
+            MovementType.ENTRY, warehouse, product, lot, quantity, actor,
+            to_location=location, reference=reference,
+        )
+
+    # ---------------------------------------------------------------- salidas
+    @transaction.atomic
+    def register_exit(
+        self, *, warehouse: Warehouse, sku: str, quantity: Decimal, actor, reference: str = ""
+    ) -> list[StockMovement]:
+        """Saca la cantidad de tantas ubicaciones como haga falta, empezando por la caducidad más próxima."""
+        self._check_positive(quantity)
+        product = Product.objects.get(sku=sku)
+        # Primero se decide de dónde sale todo. Solo si se cubre la cantidad entera
+        # se escribe algo, así que una salida rechazada no deja rastro.
+        plan, remaining = [], quantity
+        for item in self._sellable_items(warehouse, product):
+            taken = min(item.available, remaining)
+            if taken > 0:
+                plan.append((item, taken))
+                remaining -= taken
+        if remaining > 0:
+            raise InsufficientStock(sku, quantity, quantity - remaining)
+        movements = []
+        for item, taken in plan:
+            item.decrease(taken)
+            item.save(update_fields=["on_hand"])
+            movements.append(
+                self._record(
+                    MovementType.EXIT, warehouse, product, item.lot, taken, actor,
+                    from_location=item.location, reference=reference,
+                )
+            )
+        return movements
+
+    # ------------------------------------------------------------- reubicación
+    @transaction.atomic
+    def relocate(self, *, stock_item_id, to_location: Location, quantity: Decimal, actor) -> StockMovement:
+        self._check_positive(quantity)
+        source = StockItem.objects.select_related("location__zone__warehouse").get(pk=stock_item_id)
+        warehouse = source.location.zone.warehouse
+        if source.location_id == to_location.pk:
+            raise DomainError("The source and the destination are the same location")
+        # El origen también se bloquea: si alguien lo bloquea a la vez, available lo verá.
+        locations = self._lock_locations([source.location_id, to_location.pk])
+        to_location = locations[to_location.pk]
+        self._check_location(to_location, warehouse)
+        destination = self._get_or_create_item(to_location, source.product, source.lot)
+        rows = {
+            row.pk: row
+            for row in StockItem.objects.select_for_update(of=("self",))
+            .select_related("location").filter(pk__in=[source.pk, destination.pk]).order_by("pk")
+        }
+        source, destination = rows[source.pk], rows[destination.pk]
+        if quantity > source.available:
+            raise InsufficientStock(source.product.sku, quantity, source.available)
+        # Hay una sola fila por (ubicación, producto, lote): sumar a una retenida
+        # retendría en silencio unidades que estaban disponibles.
+        if destination.status != source.status:
+            raise DomainError(
+                f"The stock at {to_location.code} is {destination.status}; it cannot take {source.status} stock"
+            )
+        source.decrease(quantity)
+        destination.increase(quantity)
+        source.save(update_fields=["on_hand"])
+        destination.save(update_fields=["on_hand"])
+        return self._record(
+            MovementType.RELOCATION, warehouse, source.product, source.lot, quantity, actor,
+            from_location=source.location, to_location=to_location,
+        )
+
+    # ---------------------------------------------------------------- reservas
+    @transaction.atomic
+    def reserve(self, *, warehouse: Warehouse, product: Product, quantity: Decimal) -> StockItem:
+        """Reserva la cantidad en una sola ubicación, empezando por la caducidad más próxima."""
+        self._check_positive(quantity)
+        for item in self._sellable_items(warehouse, product):
+            if item.available >= quantity:
+                item.reserve(quantity)
+                item.save(update_fields=["reserved"])
+                return item
+        total = StockItem.objects.in_warehouse(warehouse.pk).filter(product=product).available_total()
+        raise InsufficientStock(product.sku, quantity, total)
+
+    @transaction.atomic
+    def release(self, *, item: StockItem, quantity: Decimal) -> None:
+        locked = StockItem.objects.select_for_update().get(pk=item.pk)
+        locked.release(quantity)
+        locked.save(update_fields=["reserved"])
+
+    @transaction.atomic
+    def consume_reserved(self, *, item: StockItem, quantity: Decimal, actor, reference: str = "") -> StockMovement:
+        """Convierte una reserva en una salida."""
+        self._lock_locations([item.location_id])
+        locked = StockItem.objects.select_for_update(of=("self",)).select_related("location__zone").get(pk=item.pk)
+        # Una reserva hecha antes de bloquear la ubicación o retener el stock no puede salir.
+        if locked.location.is_blocked:
+            raise LocationBlocked(f"Location {locked.location.code} is blocked: {locked.location.block_reason}")
+        if locked.status != StockStatus.AVAILABLE:
+            raise DomainError(f"The stock is {locked.status} and cannot leave")
+        locked.release(quantity)
+        locked.decrease(quantity)
+        locked.save(update_fields=["reserved", "on_hand"])
+        return self._record(
+            MovementType.EXIT, locked.location.zone.warehouse, locked.product, locked.lot, quantity, actor,
+            from_location=locked.location, reference=reference,
+        )
+
+    # ------------------------------------------------------------- ubicaciones
+    @transaction.atomic
+    def block_location(self, *, location: Location, reason: str, actor) -> None:
+        # Espera a que acaben las operaciones que ya tienen la ubicación bloqueada.
+        self._lock_locations([location.pk])
+        location.block(reason, actor)
+
+    # -------------------------------------------------------------- auxiliares
+    @staticmethod
+    def _check_positive(quantity: Decimal) -> None:
+        if quantity <= 0:
+            raise DomainError("The quantity must be greater than zero")
+
+    @staticmethod
+    def _check_location(location: Location, warehouse: Warehouse) -> None:
+        if location.zone.warehouse_id != warehouse.pk:
+            raise DomainError(f"Location {location.code} is not in warehouse {warehouse.code}")
+        if location.is_blocked:
+            raise LocationBlocked(f"Location {location.code} is blocked: {location.block_reason}")
+
+    @staticmethod
+    def _lock_locations(ids) -> dict:
+        """Bloquea las ubicaciones en orden de clave primaria y las devuelve releídas de la base de datos."""
+        return {
+            location.pk: location
+            for location in Location.objects.select_for_update(of=("self",)).select_related("zone")
+            .filter(pk__in=set(ids)).order_by("pk")
+        }
+
+    def _lock_location(self, location: Location, warehouse: Warehouse) -> Location:
+        # El objeto que pasa quien llama puede estar desfasado: se comprueba la versión bloqueada.
+        locked = self._lock_locations([location.pk])[location.pk]
+        self._check_location(locked, warehouse)
+        return locked
+
+    def _sellable_items(self, warehouse: Warehouse, product: Product) -> list[StockItem]:
+        """Bloquea las ubicaciones y las filas candidatas y las devuelve con la caducidad más próxima primero."""
+        candidates = StockItem.objects.in_warehouse(warehouse.pk).sellable().filter(product=product)
+        # Primero las ubicaciones: un bloqueo de ubicación que llegue a la vez espera, o la deja
+        # fuera porque se vuelve a filtrar por estado una vez bloqueada.
+        location_ids = [
+            pk for pk, location in self._lock_locations(candidates.values_list("location_id", flat=True)).items()
+            if location.status == LocationStatus.AVAILABLE
+        ]
+        locked = list(
+            StockItem.objects.select_for_update(of=("self",))
+            .filter(pk__in=candidates.filter(location_id__in=location_ids).values("pk"))
+            .order_by("pk").values_list("pk", flat=True)
+        )
+        return list(
+            StockItem.objects.select_related("location", "lot").filter(pk__in=locked)
+            .order_by(F("lot__expires_at").asc(nulls_last=True), "location__code")
+        )
+
+    @staticmethod
+    def _get_or_create_item(location: Location, product: Product, lot) -> StockItem:
+        lookup = {"location": location, "product": product, "lot": lot}
+        for _ in range(2):
+            try:
+                return StockItem.objects.get(**lookup)
+            except StockItem.DoesNotExist:
+                try:
+                    with transaction.atomic():
+                        return StockItem.objects.create(**lookup)
+                except IntegrityError:
+                    continue  # otra transacción la creó antes, así que se vuelve a leer
+        raise DomainError("Could not create the stock row")
+
+    def _locked_item(self, location: Location, product: Product, lot) -> StockItem:
+        item = self._get_or_create_item(location, product, lot)
+        return StockItem.objects.select_for_update(of=("self",)).select_related("location").get(pk=item.pk)
+
+    def _record(
+        self, movement_type, warehouse, product, lot, quantity, actor, **extra
+    ) -> StockMovement:
+        movement = StockMovement.objects.create(
+            warehouse=warehouse, movement_type=movement_type, product=product, lot=lot,
+            quantity=quantity, actor=actor, **extra,
+        )
+        event = StockMovementRecorded(
+            movement.pk, warehouse.pk, product.pk, movement_type.value
+        )
+        self._bus.publish(event)
+        return movement
