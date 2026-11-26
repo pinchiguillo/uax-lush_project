@@ -122,23 +122,35 @@ variable "max_capacity" {
 
 # --- Cognito (Bearer) ---
 # El user pool no lo gestiona este Terraform (va con Amplify). Estas tres conectan la API con
-# el pool real; vacías, la tarea falla al arrancar (ImproperlyConfigured) en vez de dar 401 en
-# silencio, así que hay que ponerlas para un despliegue funcional.
+# el pool real. Sin default y validadas: si faltan, falla el plan, antes de tocar ECS, y no la
+# tarea al arrancar (ImproperlyConfigured). Van como TF_VAR_cognito_* en make deploy.
 
 variable "cognito_issuer" {
-  description = "iss de los tokens: la URL del pool de Cognito (COGNITO_ISSUER)."
+  description = "iss de los tokens: la URL del pool, https://cognito-idp.<región>.amazonaws.com/<pool> (COGNITO_ISSUER)."
   type        = string
-  default     = ""
+
+  validation {
+    condition     = can(regex("^https://", var.cognito_issuer))
+    error_message = "cognito_issuer es obligatoria y debe ser la URL https:// del pool."
+  }
 }
 
 variable "cognito_app_client_id" {
   description = "ID del cliente de la app en Cognito (COGNITO_APP_CLIENT_ID)."
   type        = string
-  default     = ""
+
+  validation {
+    condition     = length(trimspace(var.cognito_app_client_id)) > 0
+    error_message = "cognito_app_client_id es obligatoria."
+  }
 }
 
 variable "cognito_jwks_url" {
-  description = "URL del JWKS del pool de Cognito (COGNITO_JWKS_URL)."
+  description = "URL del JWKS del pool: <cognito_issuer>/.well-known/jwks.json (COGNITO_JWKS_URL)."
   type        = string
-  default     = ""
+
+  validation {
+    condition     = can(regex("^https://", var.cognito_jwks_url))
+    error_message = "cognito_jwks_url es obligatoria y debe empezar por https://."
+  }
 }
