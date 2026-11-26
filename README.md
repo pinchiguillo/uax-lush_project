@@ -13,6 +13,7 @@ desplegar, además, la CLI de AWS y Terraform.
 |---|---|---|---|---|
 | `app` | `app/` | Vite + React + TS | 5190 | `APP_PORT` |
 | `backoffice` | `backoffice/` | Vite + React + TS | 5191 | `BACKOFFICE_PORT` |
+| `auth` | `auth/` | Vite + React + TS | 5192 | `AUTH_PORT` |
 | `backend` | `backend/` | Django 6 + DRF, gunicorn | 8100 | `BACKOFFICE_API_PORT` |
 | `gateway` | solo en `infrastructure/` | nginx, delante de la API | 8100 | `BACKOFFICE_API_PORT` |
 | `postgres` | solo en `infrastructure/` | Postgres 17 | ninguno | sin publicar |
@@ -20,7 +21,9 @@ desplegar, además, la CLI de AWS y Terraform.
 | `minio` | solo en `infrastructure/` | MinIO (como R2) | 9100 (S3), 9101 (consola) | `MINIO_PORT`, `MINIO_CONSOLE_PORT` |
 | `cognito-local` | solo en `infrastructure/` | Emulador de Cognito | 9102 | `COGNITO_LOCAL_PORT` |
 
-La API expone `GET /health` (estado) y `GET /version` (versión, de `APP_VERSION`), públicos los dos.
+La API expone `GET /health` (estado ligero), `GET /health/deep` (comprueba Postgres, Redis y el bucket; 503 si alguno falla)
+y `GET /version` (versión, de `APP_VERSION`), públicos los tres. Los healthchecks de compose y del ALB usan
+`/health`, que no depende ni de la base de datos ni de Redis: una caída de cualquiera de las dos no saca la API del balanceador.
 Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
 iniciada, se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
 escribe el sistema (stock, movimientos, alertas, eventos de salida, usuarios y auditoría) son de
@@ -57,12 +60,16 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
 
 ### Tests
 
-`make tests` construye la etapa `test` de cada proyecto y la ejecuta en un contenedor:
+`make tests` construye la etapa `test` de cada proyecto y la ejecuta en un contenedor.
+`auth` no tiene imagen: pasa lint, build y Vitest con el Node del host.
 
-- **Vite** (`app`, `backoffice`): lint, build y Vitest. Cada app tiene un test de
+- **Vite** (`app`, `backoffice`, `auth`): lint, build y Vitest. Cada app tiene un test de
   render (`src/App.test.tsx`) y un smoke test contra el servidor (`tests/smoke.test.ts`).
 - **Backend**: `manage.py check` y `manage.py test`: tests unitarios de los endpoints
   y smoke tests contra `/health` y `/version` del servidor levantado.
+  Los de almacenamiento (`core/test_storage.py`) suben, abren la URL pública y la firmada
+  contra el MinIO del stack: reciben `MINIO_URL` y las credenciales de `infrastructure/.env`
+  y se omiten si falta `MINIO_URL`.
 
 Los smoke tests reciben `SMOKE_URL` y se omiten si no está definido. Si el stack no
 está levantado entero, `make tests` lo levanta, ejecuta los tests y lo apaga aunque
@@ -72,6 +79,7 @@ fallen. Si ya estaba levantado, solo ejecuta los tests. Los contenedores usan
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
+  `auth` no tiene imagen: se compila a estáticos en `auth/dist/`.
   Las apps Vite son nginx sin privilegios (puerto 8080, fallback de SPA) con los
   estáticos de `dist`. El backend es gunicorn como usuario sin privilegios, con
   healthcheck sobre `/health`.
@@ -120,16 +128,54 @@ A la API solo se llega por el gateway. Dos redes:
 - `api`: el backend con `Dockerfile.dev`, con `../backend` montado en `/app`
   y el runserver recargando al guardar. Es el único puente entre `edge` y `data`, y
   sale a internet, como en producción con el NAT. Recibe `POSTGRES_*`, `REDIS_URL`, `S3_*` y `COGNITO_*`
-  (Django todavía no usa las tres últimas).
+  (Django todavía no usa las de Cognito).
 - `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
 - `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
-  (Valkey), con `rediss://` y token en `REDIS_URL`.
+  (Valkey), con `rediss://` y token en `REDIS_URL`. Django lo usa solo como caché (`CACHES`);
+  las sesiones siguen en Postgres, así que una caída de Redis no las afecta.
+  Sin `REDIS_URL`, la caché es la memoria del proceso. ElastiCache tiene que ir con el
+  modo clúster desactivado (la caché de Django no habla Redis Cluster, así que Serverless
+  no sirve), y el token va url-encoded dentro de la URL.
 - `minio`: almacenamiento S3 con volumen propio (`miniodata`), como sustituto de
   Cloudflare R2, publicado en `127.0.0.1:MINIO_PORT` (S3) y `MINIO_CONSOLE_PORT` (consola). `minio-init` crea el bucket `S3_BUCKET` al levantar y lo deja de
   lectura pública por objeto, sin listado, como un bucket público de R2. La API sube
   por `S3_ENDPOINT_URL` (interno) y los objetos públicos se sirven en `S3_PUBLIC_URL`.
+  Django lo usa como almacenamiento por defecto (`STORAGES`, django-storages) con región `auto` y firma v4,
+  como pide R2. Las URLs firmadas (`common.storage.signed_url`) se firman contra
+  `S3_SIGNING_ENDPOINT_URL` (`localhost:MINIO_PORT`): la firma incluye el host y el navegador no llega a
+  `minio:9000`. En R2 no hace falta, porque el endpoint ya es público. Sin `S3_ENDPOINT_URL`, los ficheros van
+  a `backend/media/`.
 - `cognito-local`: emulador del user pool, publicado en `127.0.0.1:COGNITO_LOCAL_PORT`,
   con el pool `local_lush` y una cuenta de prueba sembrados. Detalles en `infrastructure/cognito-local/README.md`.
+
+#### Conexión de la API con Postgres
+
+Django usa Postgres si existe `POSTGRES_HOST` y SQLite si no (solo para correr sin Docker).
+
+| Variable | Por defecto | Para qué |
+|---|---|---|
+| `POSTGRES_HOST` | (vacía: SQLite) | Servidor. En el compose, `postgres`; en producción, el endpoint de RDS |
+| `POSTGRES_PORT` | `5432` | Puerto |
+| `POSTGRES_DB` | `backoffice` | Nombre de la base de datos |
+| `POSTGRES_USER` | `backoffice` | Usuario |
+| `POSTGRES_PASSWORD` | (obligatoria en el compose) | Contraseña |
+| `POSTGRES_SSLMODE` | `prefer` | TLS. `prefer` en local; `require` en producción (`verify-full` necesitaría el certificado raíz de RDS) |
+
+- `/health` es ligero y no toca la base de datos: responde `200` con `{"status": "ok"}`. Lo
+  consultan el balanceador y el healthcheck de la imagen, así que un failover o reinicio de RDS
+  no saca todas las tareas a la vez. `/health/deep` sí hace un `SELECT 1` y responde `503` con
+  `{"status": "error", "checks": {"database": "error", "cache": "ok"}}` si la base de datos no
+  contesta (sin detalles del error); es para monitorización, no para el balanceador.
+- En ECS la task definition no define `healthCheck`, así que ECS ignora el `HEALTHCHECK` de la
+  imagen y solo cuenta el del ALB; el de la imagen sirve en local (compose) y con `docker run`.
+- `connect_timeout` es de 2 s, por debajo del timeout del healthcheck, para que una base de
+  datos que no responde no deje colgada la comprobación.
+- `CONN_MAX_AGE=60`: conexiones persistentes de 60 s. Con 3 workers por tarea de ECS
+  evitan un handshake (y TLS) por petición sin acercarse al límite de conexiones de RDS, y
+  son lo bastante cortas para que un reinicio o failover de RDS no deje conexiones muertas
+  durante mucho tiempo.
+- `CONN_HEALTH_CHECKS=True`: antes de reutilizar una conexión se comprueba que sigue viva;
+  si RDS la cortó, Django abre otra en vez de devolver un 500.
 
 `make up` lo levanta junto a las apps, y `make down` lo baja. `make install` crea
 `infrastructure/.env` desde `infrastructure/example.env`: revisa las contraseñas
@@ -187,6 +233,7 @@ dependa de un orden imposible.
 ```
 app/                  frontend Vite (Dockerfile con etapas deps, test, build, prod)
 backoffice/           frontend Vite de back office (misma estructura)
+auth/                 frontend Vite de autenticación (sin Dockerfile: estáticos en dist/)
 backend/              API Django + DRF (Dockerfile con etapas build, test, prod)
 infrastructure/       compose de desarrollo y Terraform de producción
 Makefile              todos los flujos anteriores

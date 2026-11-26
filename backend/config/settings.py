@@ -19,6 +19,23 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def load_env_file(path):
+    """Carga KEY=valor de path sin pisar lo que ya define el entorno (compose, ECS)."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            key, value = line.split('=', 1)
+            # shortcut: sin comillas ni escapes; basta para example.env, usar python-dotenv si hicieran falta.
+            os.environ.setdefault(key.strip(), value.strip())
+
+
+# backend/.env (copia de example.env) para correr la API fuera de Docker. Las imágenes
+# no lo llevan (.dockerignore) y en el compose mandan las variables del servicio.
+load_env_file(BASE_DIR / '.env')
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -90,7 +107,22 @@ if os.environ.get('POSTGRES_HOST'):
             'NAME': os.environ.get('POSTGRES_DB', 'backoffice'),
             'USER': os.environ.get('POSTGRES_USER', 'backoffice'),
             'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+            # TLS: 'prefer' en local (el Postgres del compose no lo ofrece) y 'require'
+            # contra RDS. 'verify-full' exigiría empaquetar el certificado raíz de RDS y
+            # pasar 'sslrootcert'; todavía no está, así que de momento solo 'require'.
+            'OPTIONS': {
+                'sslmode': os.environ.get('POSTGRES_SSLMODE', 'prefer'),
+                # Por debajo del timeout del healthcheck (2 s): un Postgres que no
+                # contesta no debe dejar colgada la comprobación.
+                'connect_timeout': 2,
+            },
+            # Conexiones persistentes de 60 s: con 3 workers de gunicorn por tarea de ECS
+            # evitan un handshake (y TLS) por petición sin acercarse al límite de
+            # conexiones de RDS. Se queda corto a propósito: así RDS puede reiniciarse o
+            # hacer failover sin que la API arrastre conexiones muertas mucho tiempo.
             'CONN_MAX_AGE': 60,
+            # Antes de reutilizar una conexión se comprueba que sigue viva; si RDS la
+            # cortó, Django abre otra en vez de devolver un 500.
             'CONN_HEALTH_CHECKS': True,
         }
     }
@@ -101,6 +133,89 @@ else:
             'NAME': BASE_DIR / 'db.sqlite3',
         }
     }
+
+
+# Cache
+# https://docs.djangoproject.com/en/6.1/topics/cache/
+
+# Redis (Valkey) si hay REDIS_URL: compose usa redis:// con contraseña y producción,
+# ElastiCache con rediss:// (TLS) y el token. ElastiCache tiene que ir con el modo
+# clúster desactivado: RedisCache no habla Redis Cluster (ni, por tanto, Serverless).
+# Sin REDIS_URL (tests, manage.py fuera de Docker), memoria del proceso.
+if os.environ.get('REDIS_URL'):
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': os.environ['REDIS_URL'],
+            'KEY_PREFIX': 'lush',
+            # Timeouts cortos: si Redis no responde, falla rápido en vez de bloquear al worker.
+            'OPTIONS': {
+                'socket_connect_timeout': 2,
+                'socket_timeout': 2,
+                'health_check_interval': 30,
+            },
+        }
+    }
+else:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        }
+    }
+
+
+# Ficheros subidos (media)
+# https://django-storages.readthedocs.io/en/latest/backends/amazon-S3.html
+
+# Almacenamiento compatible con S3 si hay S3_ENDPOINT_URL: MinIO en compose y Cloudflare R2
+# en producción. La API sube por el endpoint interno (minio:9000) y las URLs que ve el
+# navegador salen de S3_PUBLIC_URL (objetos públicos) o se firman contra
+# S3_SIGNING_ENDPOINT_URL (ver common.storage.signed_url). Sin S3_ENDPOINT_URL (tests,
+# manage.py fuera de Docker), disco local en MEDIA_ROOT.
+MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_URL = 'media/'
+
+if os.environ.get('S3_ENDPOINT_URL'):
+    from urllib.parse import urlsplit
+
+    from botocore.config import Config
+
+    _public = urlsplit(os.environ['S3_PUBLIC_URL'])
+    STORAGES = {
+        'default': {
+            'BACKEND': 'storages.backends.s3.S3Storage',
+            'OPTIONS': {
+                'endpoint_url': os.environ['S3_ENDPOINT_URL'],
+                'bucket_name': os.environ['S3_BUCKET'],
+                'access_key': os.environ['S3_ACCESS_KEY_ID'],
+                'secret_key': os.environ['S3_SECRET_ACCESS_KEY'],
+                # R2 exige región "auto" (y firma v4, en client_config).
+                'region_name': os.environ.get('S3_REGION', 'auto'),
+                # Con custom_domain, url() devuelve la URL pública sin firmar.
+                'custom_domain': (_public.netloc + _public.path).rstrip('/'),
+                'url_protocol': _public.scheme + ':',
+                # Un nombre repetido no pisa el fichero anterior: Django le añade un sufijo.
+                'file_overwrite': False,
+                # Sustituye entero al Config que montaría django-storages, así que la firma
+                # y el estilo van aquí y no en sus opciones (que se ignorarían).
+                'client_config': Config(
+                    signature_version='s3v4',
+                    # Path-style (endpoint/bucket/clave): MinIO no resuelve <bucket>.minio y R2 lo admite.
+                    s3={'addressing_style': 'path'},
+                    # Timeouts cortos: si el bucket no responde, falla rápido en vez de bloquear al worker.
+                    connect_timeout=2,
+                    read_timeout=5,
+                    retries={'max_attempts': 2},
+                ),
+            },
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
+    # Host con el que se firman las URLs: el navegador no llega a minio:9000. En R2 el
+    # endpoint de la API S3 ya es público, así que por defecto es el mismo.
+    S3_SIGNING_ENDPOINT_URL = os.environ.get('S3_SIGNING_ENDPOINT_URL', os.environ['S3_ENDPOINT_URL'])
 
 
 # Password validation

@@ -8,17 +8,20 @@ endif
 -include .env
 APP_PORT ?= 5190
 BACKOFFICE_PORT ?= 5191
+AUTH_PORT ?= 5192
 BACKOFFICE_API_PORT ?= 8100
 MINIO_PORT ?= 9100
 MINIO_CONSOLE_PORT ?= 9101
 COGNITO_LOCAL_PORT ?= 9102
 
 # Servicios del host (npm run dev) en formato nombre:directorio:puerto.
-HOST_SERVICES := app:app:$(APP_PORT) backoffice:backoffice:$(BACKOFFICE_PORT)
+HOST_SERVICES := app:app:$(APP_PORT) backoffice:backoffice:$(BACKOFFICE_PORT) auth:auth:$(AUTH_PORT)
 # La API corre en Docker (infrastructure/compose.yml) detrás del gateway nginx,
 # que es lo que escucha en este puerto.
 API_SERVICE := backend:backend:$(BACKOFFICE_API_PORT)
 SERVICES := $(HOST_SERVICES) $(API_SERVICE)
+# auth se entrega como estáticos (dist/), sin imagen: solo los que tienen Dockerfile.
+IMAGE_SERVICES := $(foreach s,$(SERVICES),$(if $(wildcard $(word 2,$(subst :, ,$(s)))/Dockerfile),$(s)))
 HOST_DIRS := $(sort $(foreach s,$(HOST_SERVICES),$(word 2,$(subst :, ,$(s)))))
 # infrastructure/ también tiene .env (compose), así que entra en install y update.
 DIRS := $(sort $(foreach s,$(SERVICES),$(word 2,$(subst :, ,$(s)))) infrastructure)
@@ -199,9 +202,10 @@ update: ## Para el stack, actualiza repos o dependencias y lo vuelve a levantar 
 	if [ -n "$$was_up" ]; then $(MAKE) --no-print-directory up; \
 	else echo "El stack estaba parado y sigue parado (make up para levantarlo)."; fi
 
-# Cada proyecto construye su etapa `test` y la ejecuta en un contenedor: los tests no
-# necesitan Node ni Python en el host, aunque el make up previo arranca Vite en él.
-# Los smoke tests llaman al stack local (SMOKE_URL).
+# Cada proyecto con Dockerfile construye su etapa `test` y la ejecuta en un contenedor;
+# los que no tienen imagen (auth) pasan lint, build y tests con el Node del host.
+# Los smoke tests llaman al stack local (SMOKE_URL). El backend recibe además MinIO
+# (MINIO_URL y las credenciales de infrastructure/.env) para sus tests de almacenamiento.
 # Si no había nada levantado, se levanta antes y se apaga al terminar; si ya
 # había algo, se deja como estaba.
 tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acabar
@@ -212,8 +216,13 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 	started=; [ -n "$$any" ] || started=1; \
 	status=0; \
 	for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
+		if [ ! -f $$d/Dockerfile ]; then \
+			(cd $$d && npm run lint && npm run build && SMOKE_URL=http://localhost:$$p npm test) || { status=1; break; }; \
+			continue; \
+		fi; \
 		docker build -q --target test -t lush-$$n-test $$d >/dev/null || { status=1; break; }; \
-		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
+		extra=; [ -f $$d/manage.py ] && extra="--env-file infrastructure/.env -e MINIO_URL=http://localhost:$(MINIO_PORT)"; \
+		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p $$extra lush-$$n-test || { status=1; break; }; \
 	done; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status
@@ -224,9 +233,14 @@ check-state-bucket:
 tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 	@$(TF) init -input=false -backend-config="bucket=$(TF_STATE_BUCKET)" -backend-config="region=$(AWS_REGION)"
 
-# Imágenes de producción de los tres proyectos, etiquetadas lush-<servicio>:RELEASE.
-build: ## Construye las imágenes de producción (etapa prod) en contenedores
-	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
+# Imágenes de producción, etiquetadas lush-<servicio>:RELEASE, y estáticos (dist/) de
+# los proyectos sin imagen. VITE_APP_URL es la URL de la app a la que enlazan backoffice
+# y auth (redirección tras el MFA).
+build: ## Construye las imágenes de producción (etapa prod) y los estáticos de auth
+	@for r in $(filter-out $(IMAGE_SERVICES),$(SERVICES)); do IFS=: read n d p <<< "$$r"; \
+		VITE_APP_URL=$(VITE_APP_URL) npm --prefix $$d run build || exit 1; \
+	done
+	@for r in $(IMAGE_SERVICES); do IFS=: read n d p <<< "$$r"; \
 		docker build --platform $(PLATFORM) --target prod --build-arg VITE_APP_URL=$(VITE_APP_URL) -t lush-$$n:$(RELEASE) $$d || exit 1; \
 	done
 
@@ -235,7 +249,9 @@ build: ## Construye las imágenes de producción (etapa prod) en contenedores
 # backend. Necesita red para consultar las bases de vulnerabilidades.
 audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
-		if [ -f $$d/package.json ]; then \
+		if [ -f $$d/package.json ] && [ ! -f $$d/Dockerfile ]; then \
+			docker run --rm -v "$$PWD/$$d":/work:ro -w /work node:24-alpine npm audit --omit=dev --audit-level=high || exit 1; \
+		elif [ -f $$d/package.json ]; then \
 			docker build -q --target test -t lush-$$n-test $$d >/dev/null || exit 1; \
 			docker run --rm --entrypoint npm lush-$$n-test audit --omit=dev --audit-level=high || exit 1; \
 		fi; \
@@ -253,14 +269,14 @@ push: audit ## Sube las imágenes a PUBLISH_REGISTRY (si no está vacío)
 	case "$$host" in \
 		*.amazonaws.com) \
 			aws ecr get-login-password --region $(AWS_REGION) | docker login --username AWS --password-stdin $$host >/dev/null || exit 1; \
-			for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
+			for r in $(IMAGE_SERVICES); do IFS=: read n d p <<< "$$r"; \
 				aws ecr describe-repositories --region $(AWS_REGION) --repository-names lush-$$n >/dev/null 2>&1 || \
 				aws ecr create-repository --region $(AWS_REGION) --repository-name lush-$$n \
 					--image-tag-mutability IMMUTABLE --image-scanning-configuration scanOnPush=true \
 					--encryption-configuration encryptionType=AES256 >/dev/null || exit 1; \
 			done;; \
 	esac; \
-	for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
+	for r in $(IMAGE_SERVICES); do IFS=: read n d p <<< "$$r"; \
 		docker tag lush-$$n:$(RELEASE) $(PUBLISH_REGISTRY)/lush-$$n:$(RELEASE) && \
 		docker push $(PUBLISH_REGISTRY)/lush-$$n:$(RELEASE) || exit 1; \
 	done
