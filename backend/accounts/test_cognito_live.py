@@ -5,8 +5,9 @@ Comprueba el riesgo que no cubre test_cognito.py: que el `iss` y el `client_id` 
 lo valida con el mismo código que la API.
 
 Solo corre dentro del contenedor de la API, donde están las COGNITO_* y cognito-local es
-alcanzable (make up && docker compose -f infrastructure/compose.yml exec api python manage.py
-test). Fuera de ahí (p. ej. en make tests) se omite, como el smoke test de core/tests.py.
+alcanzable: make tests lo lanza ahí al final. A mano, con el stack levantado:
+docker compose -f infrastructure/compose.yml exec api python manage.py test accounts.test_cognito_live
+Fuera de ese contenedor (p. ej. en la etapa test de la imagen) se omite.
 """
 import json
 import os

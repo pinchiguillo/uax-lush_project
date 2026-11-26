@@ -24,8 +24,8 @@ desplegar, además, la CLI de AWS y Terraform.
 La API expone `GET /health` (estado ligero), `GET /health/deep` (comprueba Postgres, Redis y el bucket; 503 si alguno falla)
 y `GET /version` (versión, de `APP_VERSION`), públicos los tres. Los healthchecks de compose y del ALB usan
 `/health`, que no depende ni de la base de datos ni de Redis: una caída de cualquiera de las dos no saca la API del balanceador.
-Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
-iniciada, se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
+Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen un
+token de Cognito (`Authorization: Bearer`, ver más abajo), se identifican por `uuid`, se listan paginados (`?limit=` y `?offset=`) y los que solo
 escribe el sistema (stock, movimientos, alertas, eventos de salida, usuarios y auditoría) son de
 solo lectura.
 Las plantillas de configuración son `example.env` (raíz, puertos y publicación),
@@ -87,9 +87,9 @@ solo cambian las variables de entorno.
 El ADR-011 elegía `SessionAuthentication` (sesión con cookie). En #54 se revisa: la API
 acepta el token de Cognito **directamente como Bearer**, sin sesión. El motivo es que el
 front usa Amplify (que ya adjunta el token) y que las tareas de Fargate escalan mejor sin
-sesión compartida, y así se evita el baile de CSRF de una SPA. Se mantiene
-`SessionAuthentication` para el admin de Django, que sí usa sesión y cookie; se prueba
-Cognito primero para que un 401 lleve `WWW-Authenticate: Bearer`. (La decisión se refleja
+sesión compartida, y así se evita el baile de CSRF de una SPA. `SessionAuthentication`
+sigue detrás solo porque la usan los tests con `force_login` (no hay admin ni login por
+sesión); se prueba Cognito primero para que un 401 lleve `WWW-Authenticate: Bearer`. (La decisión se refleja
 también en el comentario de `backend/config/settings.py`.)
 
 El ADR-011 no está en este repositorio (vive en la documentación del proyecto): conviene
@@ -98,9 +98,10 @@ actualizarlo allí con esta revisión y con la ventana de revocación (ver más 
 ### Variables
 
 En desarrollo las inyecta `infrastructure/compose.yml` con los valores de cognito-local;
-en producción apuntan al pool real y las pasa Terraform (`cognito_*` en `variables.tf`). Las
-tres son obligatorias sin `DEBUG`: si falta alguna, la tarea falla al arrancar
-(`ImproperlyConfigured`) en vez de dar 401 en silencio.
+en producción apuntan al pool real y las pasa Terraform (`cognito_*` en `variables.tf`, como
+`TF_VAR_cognito_*` en `make deploy`). En Terraform no tienen valor por defecto y se validan, así
+que si falta alguna falla el plan, antes de tocar ECS. En Django son obligatorias sin `DEBUG`
+(`ImproperlyConfigured` al arrancar, también si `COGNITO_JWKS_URL` no empieza por `http(s)://`).
 
 | Variable | Para qué |
 |---|---|
@@ -114,9 +115,12 @@ El cliente manda `Authorization: Bearer <access token>`. La API
 (`accounts/authentication.py` → `accounts/cognito.py`):
 
 1. Verifica la firma **RS256** contra el JWKS con `jwt.PyJWKClient`. El JWKS se cachea en
-   memoria; un `kid` desconocido fuerza como mucho una recarga cada 30 s (cooldown), así que un
-   token con un `kid` inventado no dispara una descarga por petición. Las claves ya usadas se
-   conservan, de modo que una caída puntual del JWKS no afecta a los tokens con `kid` conocido.
+   memoria; con el JWKS sano, un `kid` desconocido fuerza como mucho una recarga cada 30 s
+   (cooldown), así que un token con un `kid` inventado no dispara una descarga por petición.
+   Tras un fallo al descargarlo tampoco se reintenta durante 30 s, así que con el JWKS caído un
+   `kid` inventado no deja un worker esperando el timeout en cada petición. Las claves ya usadas
+   se conservan, de modo que una caída del JWKS no afecta a los tokens con `kid` conocido.
+   Recién rotada una clave, un token firmado con ella puede tardar hasta 30 s en aceptarse.
 2. Comprueba `iss` (`COGNITO_ISSUER`), el cliente (`client_id`/`aud` = `COGNITO_APP_CLIENT_ID`),
    la caducidad (con un margen de reloj de 30 s) y el `token_use` (`access` o `id`).
 3. Enlaza la identidad (`iss` + `sub`) con un `accounts.User`, y lo crea la primera vez.
@@ -124,28 +128,27 @@ El cliente manda `Authorization: Bearer <access token>`. La API
 
 Un token inválido, caducado o de otro pool devuelve **401** con el formato de error de la
 API (`{"detail": "<motivo>"}`) y la cabecera `WWW-Authenticate: Bearer`. Si el JWKS no se
-puede cargar (fallo de red), la API responde **503**, no 401: es un fallo pasajero, no un token
-malo. `/health` y `/version` son públicos y no pasan por esta autenticación.
+puede cargar (fallo de red, una respuesta que no es un JWKS o una `COGNITO_JWKS_URL` mal puesta),
+la API responde **503**, no 401: es un fallo de infraestructura, no un token malo. `/health` y `/version` son públicos y no pasan por esta autenticación.
 
 **Revocación:** un access o id token sigue valiendo hasta su `exp` aunque se haga
 `GlobalSignOut` o `RevokeToken` (el id token no se puede revocar). Es aceptable porque los
-tokens de Cognito son de corta duración; la ventana es la vida del access token configurada en
-el pool. Si hiciera falta revocar al instante, habría que consultar Cognito en cada petición.
+tokens de Cognito son de corta duración; la ventana es la mayor de las vidas del access token
+y del id token configuradas en el pool (la API acepta los dos), más los 30 s de margen de reloj. Si hiciera falta revocar al instante, habría que consultar Cognito en cada petición.
 
 ### Cómo probarlo en local
 
-- **Automático (sin Docker):** `make tests` ejecuta `backend/accounts/test_cognito.py`, que
-  genera una clave RSA, la publica como JWKS simulado y firma los tokens en el propio test.
-  Cubre la caché del JWKS (cooldown y recargas), la validación, el enlace y el 401/503. No
+- **Unitarios:** `make tests` ejecuta `backend/accounts/test_cognito.py`, que genera una clave
+  RSA, la publica como JWKS simulado y firma los tokens en el propio test. Cubre la caché del
+  JWKS (cooldown, recargas, rotación y caídas), la validación, el enlace y el 401/503. No
   necesita cognito-local.
 - **Integración contra cognito-local:** `backend/accounts/test_cognito_live.py` pide un access
   token real a cognito-local y lo valida, para confirmar que el `iss` y el `client_id`
-  configurados coinciden con lo que emite. Se omite salvo dentro del contenedor de la API, donde
-  están las `COGNITO_*`:
+  configurados coinciden con lo que emite. `make tests` lo lanza dentro del contenedor de la API,
+  donde están las `COGNITO_*`; fuera de él se omite. A mano, con el stack levantado:
 
   ```sh
-  make up
-  docker compose -f infrastructure/compose.yml exec api python manage.py test --noinput
+  docker compose -f infrastructure/compose.yml exec api python manage.py test accounts.test_cognito_live --noinput
   ```
 - **Manual contra cognito-local** (con `make up`): pide un token a cognito-local con la
   cuenta de prueba `claude@lush.test` y llama a la API por el gateway:
@@ -155,7 +158,7 @@ el pool. Si hiciera falta revocar al instante, habría que consultar Cognito en 
     -H 'Content-Type: application/x-amz-json-1.1' \
     -H 'X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth' \
     -d '{"AuthFlow":"USER_PASSWORD_AUTH","ClientId":"lushlocalclient00001","AuthParameters":{"USERNAME":"claude@lush.test","PASSWORD":"claude@1"}}' \
-    | python3 -c 'import sys, json; print(json.load(sys.stdin)["AuthenticationResult"]["AccessToken"])')
+    | sed -E 's/.*"AccessToken" *: *"([^"]+)".*/\1/')
 
   curl -s http://localhost:8100/api/categories -H "Authorization: Bearer $TOKEN"
   ```
@@ -188,11 +191,17 @@ lo que construye este equipo.
 pide confirmación antes de cambiar nada.
 
 Hace falta `TF_STATE_BUCKET`, un bucket S3 para el estado remoto que tiene que existir
-antes del primer despliegue, y en `prod` el ARN de un certificado ACM, que el Makefile no
-pasa y va como `TF_VAR_certificate_arn`:
+antes del primer despliegue, las tres variables del pool de Cognito y, en `prod`, el ARN de
+un certificado ACM. El Makefile no pasa ni las de Cognito ni el certificado: van como
+`TF_VAR_cognito_issuer`, `TF_VAR_cognito_app_client_id`, `TF_VAR_cognito_jwks_url` y
+`TF_VAR_certificate_arn`:
 
 ```sh
-TF_VAR_certificate_arn=<arn-del-certificado> make deploy TF_STATE_BUCKET=mi-bucket-de-estado PUBLISH_REGISTRY=<cuenta>.dkr.ecr.eu-west-1.amazonaws.com
+TF_VAR_cognito_issuer=https://cognito-idp.eu-west-1.amazonaws.com/<pool> \
+TF_VAR_cognito_app_client_id=<cliente> \
+TF_VAR_cognito_jwks_url=https://cognito-idp.eu-west-1.amazonaws.com/<pool>/.well-known/jwks.json \
+TF_VAR_certificate_arn=<arn-del-certificado> \
+make deploy TF_STATE_BUCKET=mi-bucket-de-estado PUBLISH_REGISTRY=<cuenta>.dkr.ecr.eu-west-1.amazonaws.com
 ```
 
 ## Infraestructura
@@ -211,8 +220,7 @@ A la API solo se llega por el gateway. Dos redes:
   a Redis. En producción hará este papel cloudflared.
 - `api`: el backend con `Dockerfile.dev`, con `../backend` montado en `/app`
   y el runserver recargando al guardar. Es el único puente entre `edge` y `data`, y
-  sale a internet, como en producción con el NAT. Recibe `POSTGRES_*`, `REDIS_URL`, `S3_*` y `COGNITO_*`
-  (Django todavía no usa las de Cognito).
+  sale a internet, como en producción con el NAT. Recibe `POSTGRES_*`, `REDIS_URL`, `S3_*` y `COGNITO_*`.
 - `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
 - `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
   (Valkey), con `rediss://` y token en `REDIS_URL`. Django lo usa solo como caché (`CACHES`);

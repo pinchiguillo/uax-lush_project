@@ -206,6 +206,8 @@ update: ## Para el stack, actualiza repos o dependencias y lo vuelve a levantar 
 # los que no tienen imagen (auth) pasan lint, build y tests con el Node del host.
 # Los smoke tests llaman al stack local (SMOKE_URL). El backend recibe además MinIO
 # (MINIO_URL y las credenciales de infrastructure/.env) para sus tests de almacenamiento.
+# Al final, test_cognito_live corre dentro del contenedor api: es el único con las COGNITO_*
+# del compose y acceso a cognito-local, que es justo la configuración que comprueba.
 # Si no había nada levantado, se levanta antes y se apaga al terminar; si ya
 # había algo, se deja como estaba.
 tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acabar
@@ -224,6 +226,7 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 		extra=; [ -f $$d/manage.py ] && extra="--env-file infrastructure/.env -e MINIO_URL=http://localhost:$(MINIO_PORT)"; \
 		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p $$extra lush-$$n-test || { status=1; break; }; \
 	done; \
+	[ $$status -ne 0 ] || $(COMPOSE_NOSECRET) exec -T api python manage.py test accounts.test_cognito_live --noinput || status=1; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status
 
