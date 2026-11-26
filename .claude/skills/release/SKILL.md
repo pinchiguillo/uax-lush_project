@@ -14,7 +14,7 @@ Los comandos salen del `Makefile`; `RELEASE` sale de `VERSION`; `example.env` so
 - No leas ni edites ningún `.env`. Todo lo que la release necesita se pasa por línea de comandos.
 - `RELEASE` sale del fichero `VERSION` (va al repo). El Makefile lo lee después del `.env`, así que ningún `.env` local lo tapa.
 - Pregunta al usuario el registro de destino (`PUBLISH_REGISTRY`, por ejemplo `123456789012.dkr.ecr.eu-west-1.amazonaws.com`) y pásalo siempre en el comando. Si no da uno, para: sin registro, `make publish` solo deja imágenes locales y `make deploy` se niega.
-- Para desplegar hacen falta además el bucket del estado de Terraform (`TF_STATE_BUCKET`) y el ARN del certificado ACM: en `prod`, Terraform exige `certificate_arn` para servir la API por HTTPS. El Makefile no lo pasa; va como variable de entorno `TF_VAR_certificate_arn`.
+- Para desplegar hacen falta además el bucket del estado de Terraform (`TF_STATE_BUCKET`), los tres datos del pool de Cognito (issuer, ID del cliente de la app y URL del JWKS) y el ARN del certificado ACM: en `prod`, Terraform exige `certificate_arn` para servir la API por HTTPS. El Makefile no pasa ninguno de estos cuatro; van como variables de entorno `TF_VAR_cognito_issuer`, `TF_VAR_cognito_app_client_id`, `TF_VAR_cognito_jwks_url` y `TF_VAR_certificate_arn`.
 - Hace falta Docker en marcha y, para subir a ECR, credenciales de AWS válidas (`AWS_REGION` por defecto `eu-west-1`).
 
 ## Pasos
@@ -37,8 +37,8 @@ Los comandos salen del `Makefile`; `RELEASE` sale de `VERSION`; `example.env` so
 
 6. **PR de `develop` a `main`.** Abre el PR con `gh pr create --base main --head develop`, con el cuerpo en español y una línea `Closes #<n>` por cada issue incluido en la release (también el de la subida de versión). `main` es la rama por defecto: solo ahí cierran esas palabras, así que los issues se cerrarán al fusionar.
 
-7. **Desplegar, solo con confirmación explícita.** Antes, lanza el subagente `infra-reviewer` sobre `infrastructure/terraform/`: si su veredicto es `No aplicar todavía`, para y enseña los hallazgos. Después pregunta al usuario y espera un sí claro. Confirma antes que tienes el bucket y el ARN del certificado: `make deploy` solo comprueba el bucket después de `push`, y Terraform solo exige el certificado al planificar. Si falta algo, para sin lanzar el comando. Si todo está listo:
-   `TF_VAR_certificate_arn=<arn> make deploy PUBLISH_REGISTRY=<registro> TF_STATE_BUCKET=<bucket>`
+7. **Desplegar, solo con confirmación explícita.** Antes, lanza el subagente `infra-reviewer` sobre `infrastructure/terraform/`: si su veredicto es `No aplicar todavía`, para y enseña los hallazgos. Después pregunta al usuario y espera un sí claro. Confirma antes que tienes el bucket, los datos de Cognito y el ARN del certificado: `make deploy` comprueba las `TF_VAR_cognito_*` antes del `push`, pero el bucket solo después, y Terraform solo exige el certificado al planificar. Si falta algo, para sin lanzar el comando. Si todo está listo:
+   `TF_VAR_cognito_issuer=<issuer> TF_VAR_cognito_app_client_id=<cliente> TF_VAR_cognito_jwks_url=<jwks> TF_VAR_certificate_arn=<arn> make deploy PUBLISH_REGISTRY=<registro> TF_STATE_BUCKET=<bucket>`
    Sube las imágenes (con auditoría), inicializa Terraform y ejecuta `terraform apply`, que pide su propia confirmación; no la contestes por el usuario.
 
 ## Condiciones de parada

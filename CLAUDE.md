@@ -27,7 +27,7 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 | `make audit` | En contenedores: `npm audit` (falla con high o critical) y `pip-audit` (falla con cualquier vulnerabilidad). |
 | `make push` | Pasa por `audit` y sube las imágenes a `PUBLISH_REGISTRY` (no sube nada si está vacío). |
 | `make publish` | `tests`, `build` y `push`. |
-| `make deploy` | No construye: sube la imagen ya construida por `make publish` y ejecuta `terraform apply` (exige `PUBLISH_REGISTRY`, `TF_STATE_BUCKET` y, en `prod`, `TF_VAR_certificate_arn`). |
+| `make deploy` | No construye: sube la imagen ya construida por `make publish` y ejecuta `terraform apply` (exige `PUBLISH_REGISTRY`, `TF_STATE_BUCKET`, las `TF_VAR_cognito_*` del pool y, en `prod`, `TF_VAR_certificate_arn`). |
 | `make clear` | Borra `.env`, volúmenes de Docker y `.logs`. Destructivo; pide confirmación. |
 
 ## Puertos

@@ -208,6 +208,8 @@ update: ## Para el stack, actualiza repos o dependencias y lo vuelve a levantar 
 # (MINIO_URL y las credenciales de infrastructure/.env) para sus tests de almacenamiento.
 # Después se repite contra el Postgres del stack (red interna `data`): SQLite no tiene
 # bloqueos de fila, así que los tests de concurrencia solo corren ahí.
+# Al final, test_cognito_live corre dentro del contenedor api: es el único con las COGNITO_*
+# del compose y acceso a cognito-local, que es justo la configuración que comprueba.
 # Si no había nada levantado, se levanta antes y se apaga al terminar; si ya
 # había algo, se deja como estaba.
 tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acabar
@@ -229,6 +231,7 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 			docker run --rm --network infrastructure_data --env-file infrastructure/.env -e POSTGRES_HOST=postgres lush-$$n-test || { status=1; break; }; \
 		fi; \
 	done; \
+	[ $$status -ne 0 ] || $(COMPOSE_NOSECRET) exec -T api python manage.py test accounts.test_cognito_live --noinput || status=1; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status
 
@@ -294,6 +297,9 @@ publish: tests build push ## Tests, imágenes de producción, auditoría y subid
 check-images:
 	@[ -n "$(PUBLISH_REGISTRY)" ] || { echo "make deploy necesita PUBLISH_REGISTRY: ECS saca la imagen de ahí."; exit 1; }
 	@docker image inspect lush-backend:$(RELEASE) >/dev/null 2>&1 || { echo "No hay imagen local lush-backend:$(RELEASE). Ejecuta make publish antes."; exit 1; }
+	@# Antes del push (tag inmutable): sin ellas, terraform apply las pediría por pantalla.
+	@for v in TF_VAR_cognito_issuer TF_VAR_cognito_app_client_id TF_VAR_cognito_jwks_url; do \
+		[ -n "$$(printenv $$v)" ] || { echo "make deploy necesita $$v (datos del pool de Cognito)."; exit 1; }; done
 
 deploy: check-images push tf-init ## Sube la imagen ya construida y aplica Terraform en producción (pide confirmación)
 	@$(TF) apply -var region=$(AWS_REGION) -var image_tag=$(RELEASE) -var image_registry=$(PUBLISH_REGISTRY)

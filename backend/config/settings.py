@@ -262,8 +262,13 @@ REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
         'rest_framework.renderers.JSONRenderer',
     ],
-    # Sesión con cookie, como dice el ADR-011. Si Auth (#22) elige otro método, se cambia aquí.
+    # ADR-011 (revisado en #54): la API acepta el token de Cognito directamente (Bearer), sin
+    # estado de sesión, porque el front usa Amplify y las tareas de Fargate escalan mejor sin
+    # sesión compartida. SessionAuthentication sigue detrás porque la usan los tests con
+    # `force_login` (no hay admin ni login por sesión); se prueba Cognito primero para que un
+    # 401 lleve `WWW-Authenticate: Bearer`.
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        'accounts.authentication.CognitoAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     # Cerrado por defecto: un endpoint nuevo exige usuario autenticado salvo que diga lo contrario.
@@ -275,6 +280,27 @@ REST_FRAMEWORK = {
 
 # Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
 APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
+
+
+# Cognito
+# El mismo código vale para cognito-local y para el pool real: solo cambian estas variables.
+# En el stack de desarrollo las inyecta infrastructure/compose.yml (valores de cognito-local).
+COGNITO = {
+    # URL del JWKS con las claves públicas para verificar la firma (por la red interna en dev).
+    'JWKS_URL': os.environ.get('COGNITO_JWKS_URL', ''),
+    # `iss` que deben traer los tokens: la URL publicada del pool.
+    'ISSUER': os.environ.get('COGNITO_ISSUER', ''),
+    # Cliente de la app: `client_id` en el access token, `aud` en el id token.
+    'APP_CLIENT_ID': os.environ.get('COGNITO_APP_CLIENT_ID', ''),
+}
+
+# Falla pronto, como con DJANGO_SECRET_KEY: sin estas tres variables todo Bearer daría 401
+# en silencio. En DEBUG se dejan vacías para poder arrancar sin Cognito.
+if not DEBUG and not all((COGNITO['JWKS_URL'], COGNITO['ISSUER'], COGNITO['APP_CLIENT_ID'])):
+    raise ImproperlyConfigured('Faltan variables COGNITO_* (JWKS_URL, ISSUER, APP_CLIENT_ID): sin DEBUG son obligatorias.')
+# PyJWKClient rechaza cualquier otro esquema en cada petición: mejor que falle al arrancar.
+if not DEBUG and not COGNITO['JWKS_URL'].startswith(('http://', 'https://')):
+    raise ImproperlyConfigured('COGNITO_JWKS_URL debe empezar por http:// o https://.')
 
 
 # Email

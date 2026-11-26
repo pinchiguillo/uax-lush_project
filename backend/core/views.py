@@ -15,7 +15,8 @@ logger = logging.getLogger(__name__)
 # Ligero y a propósito sin tocar la base de datos: lo consultan el balanceador y el
 # healthcheck de la imagen, y un failover o reinicio de RDS no debe sacar todas las
 # tareas a la vez. Sin autenticación: SessionAuthentication cargaría la sesión desde
-# la base de datos y daría un 500 si está caída.
+# la base de datos y daría un 500 si está caída, un Bearer caducado no debe dar 401 en
+# un endpoint de estado, ni uno válido hacer que /health descargue el JWKS o cree un usuario.
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([AllowAny])
