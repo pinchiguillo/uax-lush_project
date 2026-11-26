@@ -15,7 +15,7 @@ from alerts.models import Alert
 from audit.models import AuditLog
 from catalog.models import Category, Product
 from common.api import exception_handler
-from common.testing import make_location, make_lot, make_product, make_user, make_warehouse
+from common.testing import make_location, make_lot, make_organization, make_product, make_user, make_warehouse
 from integrations.models import OutboxEvent
 from inventory.models import MovementType, StockItem, StockMovement
 from orders.models import Order, OrderStatus
@@ -66,6 +66,7 @@ class AuthenticationTests(APITestCase):
 
 class ApiTestCase(APITestCase):
     def setUp(self):
+        make_organization()  # las altas por la API caen aquí mientras no se filtre por organización
         self.user = make_user()
         self.client.force_login(self.user)
 
@@ -84,7 +85,8 @@ class ConventionTests(ApiTestCase):
         self.assertEqual(self.client.get(f"/api/products/{product['uuid']}").json(), product)
 
     def test_lists_are_paginated_with_a_limit_on_the_page_size(self):
-        Category.objects.bulk_create([Category(name=f"C{n:03}") for n in range(205)])
+        org = make_organization()
+        Category.objects.bulk_create([Category(name=f"C{n:03}", organization=org) for n in range(205)])
         page = self.client.get("/api/categories?limit=2&offset=2").json()
         self.assertEqual((page["count"], [c["name"] for c in page["results"]]), (205, ["C002", "C003"]))
         self.assertIn("offset=4", page["next"])
@@ -121,7 +123,7 @@ class CatalogApiTests(ApiTestCase):
     def test_the_sku_is_unique_ignoring_case(self):
         product = self.create("/api/products", {"sku": "ab-1", "name": "Water"})
         same = self.client.post("/api/products", {"sku": "ab-1", "name": "Other"}, format="json")
-        self.assertEqual((same.status_code, "sku" in same.json()), (400, True))
+        self.assertEqual((same.status_code, "non_field_errors" in same.json()), (400, True))
         other_case = self.client.post("/api/products", {"sku": "AB-1", "name": "Other"}, format="json")
         self.assertEqual((other_case.status_code, "non_field_errors" in other_case.json()), (400, True))
         # El propio producto sí puede cambiar las mayúsculas de su SKU.
@@ -138,11 +140,11 @@ class CatalogApiTests(ApiTestCase):
                 self.assertEqual(response.status_code, expected)
 
     def test_a_category_that_is_in_use_cannot_be_deleted(self):
-        category = Category.objects.create(name="Drinks")
+        category = Category.objects.create(name="Drinks", organization=make_organization())
         make_product(category=category)
         self.assertEqual(self.client.delete(f"/api/categories/{category.uuid}").status_code, 409)
         self.assertTrue(Category.objects.filter(pk=category.pk).exists())
-        unused = Category.objects.create(name="Empty")
+        unused = Category.objects.create(name="Empty", organization=make_organization())
         self.assertEqual(self.client.delete(f"/api/categories/{unused.uuid}").status_code, 204)
 
     def test_a_lot_code_is_unique_per_product(self):
@@ -331,7 +333,7 @@ class QueryCountTests(ApiTestCase):
         warehouse = make_warehouse()
 
         def add_row(n):
-            product = make_product(f"SKU-{n}", category=Category.objects.create(name=f"Category {n}"))
+            product = make_product(f"SKU-{n}", category=Category.objects.create(name=f"Category {n}", organization=make_organization()))
             location = make_location(warehouse, f"WH1-A-{n:02}")
             make_lot(product, f"L{n}")
             StockItem.objects.create(location=location, product=product, on_hand=D("5"))

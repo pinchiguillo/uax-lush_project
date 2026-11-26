@@ -64,6 +64,7 @@ INSTALLED_APPS = [
     'core',
     # Módulos de dominio. El orden no importa.
     'accounts',
+    'organizations',
     'catalog',
     'warehouses',
     'inventory',

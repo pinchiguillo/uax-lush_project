@@ -7,10 +7,16 @@ from django.db.models import Q
 
 class Warehouse(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
-    code = models.CharField(max_length=20, unique=True)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=20)
     name = models.CharField(max_length=120)
     city = models.CharField(max_length=80, blank=True)
     color_index = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "code"], name="warehouse_code_unique_per_org"),
+        ]
 
     def __str__(self) -> str:
         return self.code
@@ -48,9 +54,10 @@ class LocationStatus(models.TextChoices):
 class Location(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     zone = models.ForeignKey(Zone, on_delete=models.CASCADE, related_name="locations")
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
     # Único dentro del cliente. Las etiquetas llevan el prefijo del almacén, así que no
     # hace falta repetir el almacén en esta tabla.
-    code = models.CharField(max_length=30, unique=True)
+    code = models.CharField(max_length=30)
     aisle = models.CharField(max_length=10, blank=True)
     module = models.CharField(max_length=10, blank=True)
     level = models.CharField(max_length=10, blank=True)
@@ -64,6 +71,7 @@ class Location(models.Model):
 
     class Meta:
         constraints = [
+            models.UniqueConstraint(fields=["organization", "code"], name="location_code_unique_per_org"),
             # Regla de negocio del UC-12: un bloqueo siempre tiene un motivo.
             models.CheckConstraint(
                 condition=Q(status="AVAILABLE") | ~Q(block_reason=""),
@@ -75,6 +83,12 @@ class Location(models.Model):
 
     def __str__(self) -> str:
         return self.code
+
+    def save(self, *args, **kwargs):
+        # La ubicación es de la organización de su almacén; así nadie tiene que repetirla.
+        if self.organization_id is None:
+            self.organization_id = self.zone.warehouse.organization_id
+        super().save(*args, **kwargs)
 
     @property
     def warehouse(self) -> Warehouse:

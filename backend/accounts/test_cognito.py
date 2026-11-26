@@ -21,6 +21,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from accounts import cognito
 from accounts.models import CognitoIdentity, User
+from common.testing import make_organization
 
 ISSUER = "https://cognito.test/local_lush"
 CLIENT_ID = "test-client-123"
@@ -305,6 +306,7 @@ class BearerApiTests(FakeJwksMixin, APITestCase):
         super().setUp()
         cognito.set_jwks_client(self.jwks_client)
         self.addCleanup(cognito.set_jwks_client, None)
+        make_organization()  # las altas por la API caen aquí mientras no se filtre por organización
 
     def test_without_a_token_the_api_answers_401(self):
         response = self.client.get("/api/categories")

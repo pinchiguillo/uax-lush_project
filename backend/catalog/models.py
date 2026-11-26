@@ -8,10 +8,14 @@ from django.db.models.functions import Upper
 
 class Category(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
-    name = models.CharField(max_length=80, unique=True)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=80)
 
     class Meta:
         verbose_name_plural = "categories"
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "name"], name="category_name_unique_per_org"),
+        ]
 
     def __str__(self) -> str:
         return self.name
@@ -19,7 +23,13 @@ class Category(models.Model):
 
 class Supplier(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
-    name = models.CharField(max_length=120, unique=True)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
+    name = models.CharField(max_length=120)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "name"], name="supplier_name_unique_per_org"),
+        ]
 
     def __str__(self) -> str:
         return self.name
@@ -33,7 +43,8 @@ class AbcClass(models.TextChoices):
 
 class Product(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
-    sku = models.CharField(max_length=40, unique=True)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
+    sku = models.CharField(max_length=40)
     # GTIN-8, GTIN-12, GTIN-13 o GTIN-14. Texto, porque los ceros a la izquierda cuentan.
     ean = models.CharField(max_length=14, blank=True, db_index=True)
     name = models.CharField(max_length=200)
@@ -43,9 +54,12 @@ class Product(models.Model):
 
     class Meta:
         constraints = [
-            # El índice único exacto de arriba sirve para las búsquedas. Este hace que "ab-1" y "AB-1"
-            # sean el mismo SKU, como ya supone matches_sku.
-            models.UniqueConstraint(Upper("sku"), name="product_sku_unique_ignoring_case"),
+            # El índice exacto sirve para las búsquedas. El de Upper hace que "ab-1" y "AB-1"
+            # sean el mismo SKU dentro de la organización, como ya supone matches_sku.
+            models.UniqueConstraint(fields=["organization", "sku"], name="product_sku_unique_per_org"),
+            models.UniqueConstraint(
+                Upper("sku"), "organization", name="product_sku_unique_ignoring_case_per_org"
+            ),
             models.CheckConstraint(
                 condition=Q(ean="") | Q(ean__regex=r"^[0-9]{8,14}$"),
                 name="product_ean_is_digits",

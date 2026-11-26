@@ -28,11 +28,18 @@ class AuditLog(AppendOnlyModel):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
     )
     warehouse = models.ForeignKey(Warehouse, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    organization = models.ForeignKey(
+        "organizations.Organization", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
     action = models.CharField(max_length=60)
     target_ref = models.CharField(max_length=120)
     occurred_at = models.DateTimeField(default=timezone.now)
     prev_hash = models.CharField(max_length=64)
     hash = models.CharField(max_length=64, unique=True)
+
+    # Campos opcionales que entran en el hash solo si tienen valor, así las entradas anteriores
+    # conservan el suyo. Otro equipo (#58) añadirá aquí "reason".
+    HASHED_IF_SET = ("organization_id",)
 
     def compute_hash(self) -> str:
         body = {
@@ -44,15 +51,18 @@ class AuditLog(AppendOnlyModel):
             "occurred_at": self.occurred_at.astimezone(UTC).isoformat(),
             "prev_hash": self.prev_hash,
         }
+        for name in self.HASHED_IF_SET:
+            if getattr(self, name):
+                body[name] = str(getattr(self, name))
         return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     @classmethod
     @transaction.atomic
-    def append(cls, *, action: str, target_ref: str, actor_id=None, warehouse_id=None) -> "AuditLog":
+    def append(cls, *, action: str, target_ref: str, actor_id=None, warehouse_id=None, **fields) -> "AuditLog":
         head = AuditHead.objects.select_for_update().get_or_create(pk=1)[0]
         entry = cls(
             seq=head.last_seq + 1, actor_id=actor_id, warehouse_id=warehouse_id,
-            action=action, target_ref=target_ref, prev_hash=head.last_hash,
+            action=action, target_ref=target_ref, prev_hash=head.last_hash, **fields,
         )
         entry.hash = entry.compute_hash()
         entry.save()

@@ -15,6 +15,8 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import exception_handler as drf_exception_handler
 
+from organizations.models import Organization
+
 
 class Pagination(LimitOffsetPagination):
     # Sin tope, un solo GET de los movimientos o de la auditoría devolvería todas las filas.
@@ -36,6 +38,9 @@ class UuidSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
+        # Provisional hasta que la API se filtre por organización: las altas van a la primera.
+        if self.instance is None and any(f.name == "organization" for f in self.Meta.model._meta.fields):
+            attrs.setdefault("organization", Organization.objects.order_by("pk").first())
         # Se prueban las restricciones del modelo (CHECK y UNIQUE) sobre el dato tal como quedaría.
         # Así un SKU repetido o una cantidad negativa son un 400 con su motivo y no un error al guardar.
         candidate = copy(self.instance) if self.instance is not None else self.Meta.model()

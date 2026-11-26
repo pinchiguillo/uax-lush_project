@@ -20,6 +20,7 @@ class OrderStatus(models.TextChoices):
 
 class Order(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="orders")
     code = models.CharField(max_length=40)
     status = models.CharField(max_length=10, choices=OrderStatus, default=OrderStatus.PENDING)
@@ -36,15 +37,21 @@ class Order(models.Model):
             models.UniqueConstraint(fields=["warehouse", "code"], name="order_code_unique_per_warehouse"),
             # Un webhook entregado dos veces no puede crear dos pedidos.
             models.UniqueConstraint(
-                fields=["channel", "external_id"],
+                fields=["organization", "channel", "external_id"],
                 condition=~Q(external_id=""),
-                name="order_external_id_unique_per_channel",
+                name="order_external_id_unique_per_org_channel",
             ),
         ]
         indexes = [models.Index(fields=["warehouse", "status"], name="order_warehouse_status")]
 
     def __str__(self) -> str:
         return self.code
+
+    def save(self, *args, **kwargs):
+        # El pedido es de la organización de su almacén.
+        if self.organization_id is None:
+            self.organization_id = self.warehouse.organization_id
+        super().save(*args, **kwargs)
 
     def ready_for_dispatch(self) -> bool:
         lines = list(self.lines.all())

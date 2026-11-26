@@ -3,6 +3,8 @@ djangorestframework==3.18.3
 gunicorn==26.2.0
 psycopg[binary]==3.3.6
 redis==8.1.0
+# ImageField (logo de la organización) necesita Pillow.
+Pillow==13.0.0
 django-storages[s3]==1.14.6
 boto3==1.44.12
 # Validación de los JWT de Cognito (firma RS256 contra el JWKS). El extra [crypto] trae
