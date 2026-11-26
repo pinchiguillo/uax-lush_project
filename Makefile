@@ -204,7 +204,8 @@ update: ## Para el stack, actualiza repos o dependencias y lo vuelve a levantar 
 
 # Cada proyecto con Dockerfile construye su etapa `test` y la ejecuta en un contenedor;
 # los que no tienen imagen (auth) pasan lint, build y tests con el Node del host.
-# Los smoke tests llaman al stack local (SMOKE_URL).
+# Los smoke tests llaman al stack local (SMOKE_URL). El backend recibe además MinIO
+# (MINIO_URL y las credenciales de infrastructure/.env) para sus tests de almacenamiento.
 # Si no había nada levantado, se levanta antes y se apaga al terminar; si ya
 # había algo, se deja como estaba.
 tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acabar
@@ -220,7 +221,8 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 			continue; \
 		fi; \
 		docker build -q --target test -t lush-$$n-test $$d >/dev/null || { status=1; break; }; \
-		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p lush-$$n-test || { status=1; break; }; \
+		extra=; [ -f $$d/manage.py ] && extra="--env-file infrastructure/.env -e MINIO_URL=http://localhost:$(MINIO_PORT)"; \
+		docker run --rm --network host -e SMOKE_URL=http://localhost:$$p $$extra lush-$$n-test || { status=1; break; }; \
 	done; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status

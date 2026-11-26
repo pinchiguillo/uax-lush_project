@@ -62,14 +62,14 @@ class HealthDeepTests(TestCase):
     def test_health_deep_ok(self):
         response = self.client.get('/health/deep')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'status': 'ok', 'checks': {'database': 'ok', 'cache': 'ok'}})
+        self.assertEqual(response.json(), {'status': 'ok', 'checks': {'database': 'ok', 'cache': 'ok', 'storage': 'ok'}})
 
     def test_health_deep_503_si_la_base_de_datos_esta_caida(self):
         with patch('django.db.backends.base.base.BaseDatabaseWrapper.cursor', side_effect=OperationalError('connection refused')):
             with self.assertLogs('core.views', level='WARNING'):
                 response = self.client.get('/health/deep')
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json(), {'status': 'error', 'checks': {'database': 'error', 'cache': 'ok'}})
+        self.assertEqual(response.json(), {'status': 'error', 'checks': {'database': 'error', 'cache': 'ok', 'storage': 'ok'}})
 
     def test_health_deep_no_filtra_el_error_de_la_base_de_datos(self):
         with patch('django.db.backends.base.base.BaseDatabaseWrapper.cursor', side_effect=OperationalError('password=secreto host=10.0.0.5')):
@@ -100,7 +100,7 @@ class HealthDeepTests(TestCase):
         with self.assertLogs('core.views', level='WARNING'):
             response = self.client.get('/health/deep')
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json(), {'status': 'error', 'checks': {'database': 'ok', 'cache': 'error'}})
+        self.assertEqual(response.json(), {'status': 'error', 'checks': {'database': 'ok', 'cache': 'error', 'storage': 'ok'}})
 
 
 class VersionTests(TestCase):

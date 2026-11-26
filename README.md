@@ -21,7 +21,7 @@ desplegar, además, la CLI de AWS y Terraform.
 | `minio` | solo en `infrastructure/` | MinIO (como R2) | 9100 (S3), 9101 (consola) | `MINIO_PORT`, `MINIO_CONSOLE_PORT` |
 | `cognito-local` | solo en `infrastructure/` | Emulador de Cognito | 9102 | `COGNITO_LOCAL_PORT` |
 
-La API expone `GET /health` (estado ligero), `GET /health/deep` (comprueba Postgres y Redis; 503 si alguno falla)
+La API expone `GET /health` (estado ligero), `GET /health/deep` (comprueba Postgres, Redis y el bucket; 503 si alguno falla)
 y `GET /version` (versión, de `APP_VERSION`), públicos los tres. Los healthchecks de compose y del ALB usan
 `/health`, que no depende ni de la base de datos ni de Redis: una caída de cualquiera de las dos no saca la API del balanceador.
 Los recursos de los modelos cuelgan de `/api/` (por ejemplo `GET /api/products`): exigen sesión
@@ -67,6 +67,9 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
   render (`src/App.test.tsx`) y un smoke test contra el servidor (`tests/smoke.test.ts`).
 - **Backend**: `manage.py check` y `manage.py test`: tests unitarios de los endpoints
   y smoke tests contra `/health` y `/version` del servidor levantado.
+  Los de almacenamiento (`core/test_storage.py`) suben, abren la URL pública y la firmada
+  contra el MinIO del stack: reciben `MINIO_URL` y las credenciales de `infrastructure/.env`
+  y se omiten si falta `MINIO_URL`.
 
 Los smoke tests reciben `SMOKE_URL` y se omiten si no está definido. Si el stack no
 está levantado entero, `make tests` lo levanta, ejecuta los tests y lo apaga aunque
@@ -125,7 +128,7 @@ A la API solo se llega por el gateway. Dos redes:
 - `api`: el backend con `Dockerfile.dev`, con `../backend` montado en `/app`
   y el runserver recargando al guardar. Es el único puente entre `edge` y `data`, y
   sale a internet, como en producción con el NAT. Recibe `POSTGRES_*`, `REDIS_URL`, `S3_*` y `COGNITO_*`
-  (Django todavía no usa las tres últimas).
+  (Django todavía no usa las de Cognito).
 - `postgres`: Postgres 17 con volumen propio (`pgdata`). En producción, RDS.
 - `redis`: Valkey 8 con contraseña y sin persistencia. En producción, ElastiCache
   (Valkey), con `rediss://` y token en `REDIS_URL`. Django lo usa solo como caché (`CACHES`);
@@ -137,6 +140,11 @@ A la API solo se llega por el gateway. Dos redes:
   Cloudflare R2, publicado en `127.0.0.1:MINIO_PORT` (S3) y `MINIO_CONSOLE_PORT` (consola). `minio-init` crea el bucket `S3_BUCKET` al levantar y lo deja de
   lectura pública por objeto, sin listado, como un bucket público de R2. La API sube
   por `S3_ENDPOINT_URL` (interno) y los objetos públicos se sirven en `S3_PUBLIC_URL`.
+  Django lo usa como almacenamiento por defecto (`STORAGES`, django-storages) con región `auto` y firma v4,
+  como pide R2. Las URLs firmadas (`common.storage.signed_url`) se firman contra
+  `S3_SIGNING_ENDPOINT_URL` (`localhost:MINIO_PORT`): la firma incluye el host y el navegador no llega a
+  `minio:9000`. En R2 no hace falta, porque el endpoint ya es público. Sin `S3_ENDPOINT_URL`, los ficheros van
+  a `backend/media/`.
 - `cognito-local`: emulador del user pool, publicado en `127.0.0.1:COGNITO_LOCAL_PORT`,
   con el pool `local_lush` y una cuenta de prueba sembrados. Detalles en `infrastructure/cognito-local/README.md`.
 
