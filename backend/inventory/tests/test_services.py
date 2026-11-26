@@ -1,15 +1,17 @@
+import time
 from datetime import date
 from decimal import Decimal
 
-from django.db import connection
+from django.db import connection, transaction
 from django.test import TestCase, skipUnlessDBFeature
 
 from common.errors import DomainError
 from common.events import EventBus
 from common.testing import CommittingTestCase, make_location, make_lot, make_product, make_user, make_warehouse
 from inventory.events import StockMovementRecorded
-from inventory.models import MovementType, StockItem, StockMovement
+from inventory.models import MovementType, StockItem, StockMovement, StockStatus
 from inventory.services import InsufficientStock, LocationBlocked, StockSvc
+from warehouses.models import Location
 
 D = Decimal
 
@@ -113,6 +115,46 @@ class StockServiceTests(TestCase):
         self.assertEqual((item.on_hand, item.reserved), (D("7"), D("0")))
         self.assertEqual((movement.movement_type, movement.reference), (MovementType.EXIT, "ORD-1"))
 
+    def test_relocation_into_held_stock_is_refused(self):
+        # Solo hay una fila por (ubicación, producto, lote): sumarle stock disponible lo retendría.
+        self.enter("5", location=self.a1)
+        self.enter("1", location=self.a2)
+        StockItem.objects.filter(location=self.a2).update(status=StockStatus.QC_HOLD)
+        item = StockItem.objects.get(location=self.a1)
+        with self.assertRaises(DomainError):
+            self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("4"), actor=self.user)
+        self.assertEqual(StockItem.objects.get(location=self.a1).on_hand, D("5"))
+        self.assertEqual(StockItem.objects.get(location=self.a2).on_hand, D("1"))
+
+    def test_a_stale_location_object_does_not_skip_the_block(self):
+        self.enter("5", location=self.a1)
+        stale = Location.objects.get(pk=self.a2.pk)
+        self.svc.block_location(location=self.a2, reason="Damaged rack", actor=self.user)
+        item = StockItem.objects.get(location=self.a1)
+        with self.assertRaises(LocationBlocked):
+            self.enter("1", location=stale)
+        with self.assertRaises(LocationBlocked):
+            self.svc.relocate(stock_item_id=item.pk, to_location=stale, quantity=D("2"), actor=self.user)
+        self.assertFalse(StockItem.objects.filter(location=self.a2, on_hand__gt=0).exists())
+
+    def test_a_reservation_cannot_be_consumed_once_the_location_is_blocked(self):
+        self.enter("10")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+        self.svc.block_location(location=self.a1, reason="Contaminated", actor=self.user)
+        with self.assertRaises(LocationBlocked):
+            self.svc.consume_reserved(item=item, quantity=D("3"), actor=self.user)
+        item.refresh_from_db()
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("3")))
+
+    def test_a_reservation_of_held_stock_cannot_be_consumed(self):
+        self.enter("10")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+        StockItem.objects.filter(pk=item.pk).update(status=StockStatus.QC_HOLD)
+        with self.assertRaises(DomainError):
+            self.svc.consume_reserved(item=item, quantity=D("3"), actor=self.user)
+        item.refresh_from_db()
+        self.assertEqual(item.on_hand, D("10"))
+
 
 @skipUnlessDBFeature("has_select_for_update")
 class ConcurrencyTests(CommittingTestCase):
@@ -142,3 +184,37 @@ class ConcurrencyTests(CommittingTestCase):
         [t.join() for t in threads]
         self.assertEqual(sorted(results), ["ok", "refused", "refused", "refused"])
         self.assertEqual(StockItem.objects.get(location=loc).on_hand, D("2"))
+
+    def test_block_location_waits_for_an_entry_in_progress(self):
+        import threading
+
+        user = make_user()
+        wh = make_warehouse()
+        loc = make_location(wh, "WH1-A-01")
+        make_product()
+        entry_holds_lock, order = threading.Event(), []
+
+        def entry():
+            try:
+                with transaction.atomic():
+                    StockSvc().register_entry(warehouse=wh, sku="SKU-1", quantity=D("5"), location=loc, actor=user)
+                    entry_holds_lock.set()
+                    time.sleep(0.5)  # el bloqueo de ubicación llega mientras la entrada no ha hecho commit
+                order.append("entry")
+            finally:
+                connection.close()
+
+        def block():
+            try:
+                entry_holds_lock.wait(5)
+                StockSvc().block_location(location=Location.objects.get(pk=loc.pk), reason="Inspection", actor=user)
+                order.append("block")
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=entry), threading.Thread(target=block)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(order, ["entry", "block"])
+        with self.assertRaises(LocationBlocked):
+            StockSvc().register_entry(warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc, actor=user)
