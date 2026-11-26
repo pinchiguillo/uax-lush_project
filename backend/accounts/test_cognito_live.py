@@ -14,9 +14,11 @@ import os
 import urllib.request
 from unittest import skipUnless
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 
-from accounts import cognito
+from accounts import cognito, cognito_admin
+from accounts.models import CognitoIdentity
+from common.testing import make_user
 
 # Lo inyecta infrastructure/compose.yml; fuera del contenedor no está y el test se omite.
 ENDPOINT = os.environ.get('COGNITO_ENDPOINT_URL')
@@ -49,3 +51,20 @@ class CognitoLiveTests(SimpleTestCase):
         claims = cognito.validate_token(_access_token(), jwks_client=cognito.build_jwks_client())
         self.assertEqual(claims['iss'], os.environ['COGNITO_ISSUER'])
         self.assertEqual(claims['token_use'], 'access')
+
+
+@skipUnless(ENDPOINT, 'COGNITO_ENDPOINT_URL no definido: prueba contra cognito-local omitida')
+class CognitoAdminLiveTests(TestCase):
+    """Las acciones Admin* del backoffice llegan al pool con el sub como Username."""
+
+    def test_disable_and_enable_reach_the_seeded_user_and_leave_it_enabled(self):
+        claims = cognito.validate_token(_access_token(), jwks_client=cognito.build_jwks_client())
+        user = make_user()
+        CognitoIdentity.objects.create(user=user, issuer=claims['iss'], sub=claims['sub'])
+        try:
+            cognito_admin.call('admin_disable_user', user)
+            self.assertFalse(cognito_admin.call('admin_get_user', user)['Enabled'])
+        finally:
+            # El usuario sembrado lo usan las demás pruebas: se deja siempre habilitado.
+            cognito_admin.call('admin_enable_user', user)
+        self.assertTrue(cognito_admin.call('admin_get_user', user)['Enabled'])

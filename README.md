@@ -248,6 +248,46 @@ SELECT tax_id, count(*) FROM organizations_organizationsettings
 WHERE tax_id <> '' GROUP BY tax_id HAVING count(*) > 1;
 ```
 
+## API del backoffice (`/api/backoffice/`)
+
+La API que usa `backoffice/` vive bajo `/api/backoffice/` y su contrato es el esquema OpenAPI
+de `GET /api/schema`, generado por drf-spectacular. El esquema se pide con token como el resto
+de `/api/` (`?format=json` para JSON) y un test comprueba que sea válido y no genere avisos.
+
+### Roles de staff
+
+Cada endpoint exige un rol de staff (`backend/common/permissions.py`), así que queda cerrado
+por defecto. Sin token la respuesta es 401, y con un usuario sin rol (cualquier cuenta de
+Cognito que no sea staff), 403. Los roles son grupos de Django:
+
+| Rol | Puede |
+| --- | --- |
+| Cualquiera de los tres | Leer todo el backoffice y cambiar sus propias preferencias (`/me`). |
+| `staff:support` | Acciones sobre personas y sesiones de soporte. |
+| `staff:billing` | Plan, datos de facturación, suspensión y facturas. |
+| `staff:admin` | Todo: también el alta de organizaciones, el traspaso de gestor y la exportación. |
+
+No hay admin de Django: los roles se dan y se quitan con un comando, y cada cambio queda en la
+auditoría. El usuario existe en Django desde su primera petición con token; su `username` es
+el del token de Cognito.
+
+```sh
+docker compose -f infrastructure/compose.yml exec api python manage.py grant_staff <username|email> admin
+docker compose -f infrastructure/compose.yml exec api python manage.py grant_staff <username|email> admin --revoke
+```
+
+### Acciones sobre las cuentas de Cognito
+
+Las acciones del staff sobre personas usan la API Admin de Cognito (`backend/accounts/cognito_admin.py`):
+
+- En producción, la API usa el rol IAM de la tarea (`aws_iam_role.task` en `ecs.tf`), con
+  permisos solo sobre el pool de la app. El pool y la región salen de `COGNITO_ISSUER`.
+- En desarrollo, la API habla con cognito-local (`COGNITO_ENDPOINT_URL`) con unas credenciales
+  ficticias que no son secretos.
+
+Si Cognito falla, la respuesta es 503 y no se cambia nada. Una persona sin cuenta en el pool
+da 409.
+
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
