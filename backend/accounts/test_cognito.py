@@ -1,16 +1,21 @@
 """Validación de los JWT de Cognito con un JWKS simulado.
 
 No necesitan cognito-local: se genera una clave RSA en el propio test, se publica como
-JWKS y se firman los tokens con ella. El `jwt.PyJWKClient` real se usa con su `fetch_data`
-parcheado, para ejercer de verdad su caché y su cooldown sin tocar la red. La prueba contra
-cognito-local vive en ``test_cognito_live.py`` y solo corre con el stack levantado.
+JWKS y se firman los tokens con ella. El cliente real (`cognito.build_jwks_client()`) corre
+entero contra una red simulada, para ejercer de verdad su caché, su cooldown y su backoff.
+La prueba contra cognito-local vive en ``test_cognito_live.py`` y la lanza ``make tests``.
 """
+import io
 import json
 import time
+import types
+from unittest import mock
+from urllib.error import URLError
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.test import SimpleTestCase, TestCase, override_settings
+from jwt import api_jwk, jwk_set_cache, jwks_client
 from jwt.algorithms import RSAAlgorithm
 from rest_framework.test import APIClient, APITestCase
 
@@ -63,33 +68,47 @@ def make_token(key=_private_key, kid=KID, alg="RS256", headers=None, drop=(), **
     return jwt.encode(claims, key, algorithm=alg, headers=headers)
 
 
-def make_jwks_client(jwks=JWKS):
-    """PyJWKClient real con el JWKS servido desde memoria y un contador de descargas.
+class FakeJwksServer:
+    """Hace de red para `fetch_data`: sirve `body` (un dict, bytes o una excepción) y cuenta.
 
-    `client.calls` cuenta las descargas y `client.serve(nuevo)` simula una rotación o una
-    caída (una función que levante PyJWKClientConnectionError).
+    Se sustituye la red y no `fetch_data`, así que el cliente real (caché, cooldown y backoff)
+    corre entero.
     """
-    client = jwt.PyJWKClient(JWKS_URL, cache_keys=True, timeout=5)
-    state = {"jwks": jwks, "calls": 0}
 
-    def fetch():
-        state["calls"] += 1
-        return state["jwks"]
+    def __init__(self):
+        self.body = JWKS
+        self.calls = 0
 
-    client.fetch_data = fetch
-    client.calls_state = state
-    client.serve = lambda nuevo: state.__setitem__("jwks", nuevo)
-    return client
+    def open(self, request, timeout=None):
+        self.calls += 1
+        if isinstance(self.body, Exception):
+            raise self.body
+        return io.BytesIO(self.body if isinstance(self.body, bytes) else json.dumps(self.body).encode())
 
 
-def _fetch_count(client):
-    return client.calls_state["calls"]
+class FakeJwksMixin:
+    """JWKS falso y reloj propio para el cliente: el cooldown (30 s) y la caché (300 s) se
+    recorren moviendo `self.now`, sin esperar. Solo se cambia el reloj de PyJWT y de cognito.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.jwks = FakeJwksServer()
+        self.now = 1000.0
+        clock = types.SimpleNamespace(monotonic=lambda: self.now)
+        patchers = [mock.patch("urllib.request.build_opener", return_value=self.jwks)]
+        patchers += [mock.patch.object(module, "time", clock) for module in (jwks_client, jwk_set_cache, api_jwk, cognito)]
+        for patcher in patchers:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.jwks_client = cognito.build_jwks_client()
+
+    def validate(self, token):
+        return cognito.validate_token(token, jwks_client=self.jwks_client)
 
 
 @override_settings(COGNITO=COGNITO)
-class ValidateTokenTests(SimpleTestCase):
-    def validate(self, token, client=None):
-        return cognito.validate_token(token, jwks_client=client or make_jwks_client())
+class ValidateTokenTests(FakeJwksMixin, SimpleTestCase):
 
     def test_a_valid_access_token_passes(self):
         self.assertEqual(self.validate(make_token())["sub"], "sub-1")
@@ -164,44 +183,73 @@ class ValidateTokenTests(SimpleTestCase):
 
 
 @override_settings(COGNITO=COGNITO)
-class JwksClientTests(SimpleTestCase):
-    def test_many_unknown_kids_cause_very_few_downloads(self):
+class JwksClientTests(FakeJwksMixin, SimpleTestCase):
+    def test_many_unknown_kids_cause_a_single_download(self):
         # Un kid inventado no debe disparar una descarga por petición: el cooldown lo frena.
-        client = make_jwks_client()
         for i in range(10):
             with self.assertRaises(cognito.CognitoError):
-                cognito.validate_token(make_token(kid=f"ghost-{i}"), jwks_client=client)
-        self.assertLessEqual(_fetch_count(client), 2)
+                self.validate(make_token(kid=f"ghost-{i}"))
+        self.assertEqual(self.jwks.calls, 1)
 
-    def test_a_rotated_key_is_accepted_after_a_reload(self):
-        client = make_jwks_client()
-        # Primero un token con la clave conocida (carga y cachea el JWKS).
-        self.assertEqual(cognito.validate_token(make_token(), jwks_client=client)["sub"], "sub-1")
-        # Cognito rota: aparece una clave nueva. Un token firmado con ella se acepta tras recargar.
-        client.serve(JWKS_ROTADO)
+    def test_a_rotated_key_is_accepted_once_the_cooldown_ends(self):
+        self.assertEqual(self.validate(make_token())["sub"], "sub-1")  # carga y cachea el JWKS
+        # Cognito rota: aparece una clave nueva. Dentro del cooldown no se recarga (la
+        # contrapartida aceptada: hasta 30 s de retraso); pasado, se recarga y se acepta.
+        self.jwks.body = JWKS_ROTADO
         token = make_token(key=_other_key, kid=OTHER_KID)
-        self.assertEqual(cognito.validate_token(token, jwks_client=client)["sub"], "sub-1")
+        with self.assertRaisesMessage(cognito.CognitoError, "Signing key not found"):
+            self.validate(token)
+        self.now += 31
+        self.assertEqual(self.validate(token)["sub"], "sub-1")
+        self.assertEqual(self.jwks.calls, 2)
 
-    def test_a_cached_key_survives_a_jwks_outage(self):
-        client = make_jwks_client()
-        cognito.validate_token(make_token(), jwks_client=client)  # cachea la clave del kid
-
-        def caido():
-            raise jwt.PyJWKClientConnectionError("JWKS no disponible")
-
-        client.fetch_data = caido
+    def test_a_cached_key_survives_a_jwks_outage_after_the_cache_expires(self):
+        self.validate(make_token())  # cachea la clave del kid
+        self.jwks.body = URLError("JWKS no disponible")
+        self.now += 301  # caduca el JWKS cacheado (lifespan de 300 s)
         # El kid ya conocido se sigue validando sin tocar la red.
-        self.assertEqual(cognito.validate_token(make_token(), jwks_client=client)["sub"], "sub-1")
+        self.assertEqual(self.validate(make_token())["sub"], "sub-1")
+        self.assertEqual(self.jwks.calls, 1)
 
     def test_a_jwks_outage_for_an_unknown_kid_is_unavailable_not_invalid(self):
-        client = make_jwks_client()
-
-        def caido():
-            raise jwt.PyJWKClientConnectionError("JWKS no disponible")
-
-        client.fetch_data = caido
+        self.jwks.body = URLError("JWKS no disponible")
         with self.assertRaises(cognito.CognitoUnavailable):
-            cognito.validate_token(make_token(), jwks_client=client)
+            self.validate(make_token())
+
+    def test_after_a_failure_the_jwks_is_not_retried_for_a_while(self):
+        # Con el JWKS caído y la caché caducada, cada kid inventado iría a la red (hasta el
+        # timeout) y ocuparía un worker. Tras un fallo no se reintenta durante 30 s.
+        self.validate(make_token())
+        self.jwks.body = URLError("JWKS no disponible")
+        self.now += 301
+        for i in range(10):
+            with self.assertRaises(cognito.CognitoUnavailable):
+                self.validate(make_token(kid=f"ghost-{i}"))
+        self.assertEqual(self.jwks.calls, 2)
+        # Pasada la espera vuelve a intentarlo, y si el JWKS ha vuelto, funciona (con un kid que
+        # no está en la caché de claves, para que tenga que ir a la red).
+        self.jwks.body = JWKS_ROTADO
+        self.now += 31
+        self.assertEqual(self.validate(make_token(key=_other_key, kid=OTHER_KID))["sub"], "sub-1")
+        self.assertEqual(self.jwks.calls, 3)
+
+    def test_a_jwks_that_is_not_usable_is_unavailable_not_a_500(self):
+        # 200 pero sin claves, con HTML de un proxy o con algo que no es un objeto JSON.
+        for body in ({"keys": []}, b"<html>Bad gateway</html>", b"[]"):
+            with self.subTest(body=body):
+                self.jwks.body = body
+                self.jwks_client = cognito.build_jwks_client()
+                with self.assertRaises(cognito.CognitoUnavailable):
+                    self.validate(make_token())
+
+    def test_a_jwks_url_without_scheme_is_unavailable_not_a_500(self):
+        # En DEBUG se arranca sin COGNITO_*; sin DEBUG settings.py lo impide al arrancar.
+        cognito.set_jwks_client(None)
+        self.addCleanup(cognito.set_jwks_client, None)
+        for url in ("", "cognito-idp.eu-west-1.amazonaws.com/pool/.well-known/jwks.json"):
+            with self.subTest(url=url), override_settings(COGNITO={**COGNITO, "JWKS_URL": url}):
+                with self.assertRaises(cognito.CognitoUnavailable):
+                    cognito.validate_token(make_token())
 
 
 @override_settings(COGNITO=COGNITO)
@@ -250,14 +298,13 @@ class LinkUserTests(TestCase):
 
 
 @override_settings(COGNITO=COGNITO)
-class BearerApiTests(APITestCase):
+class BearerApiTests(FakeJwksMixin, APITestCase):
     """De punta a punta por la API: la cabecera Authorization: Bearer y el 401 con su formato."""
 
     def setUp(self):
-        cognito.set_jwks_client(make_jwks_client())
-
-    def tearDown(self):
-        cognito.set_jwks_client(None)
+        super().setUp()
+        cognito.set_jwks_client(self.jwks_client)
+        self.addCleanup(cognito.set_jwks_client, None)
 
     def test_without_a_token_the_api_answers_401(self):
         response = self.client.get("/api/categories")
@@ -285,14 +332,20 @@ class BearerApiTests(APITestCase):
         self.assertEqual(response.status_code, 201, response.content)
 
     def test_a_jwks_outage_answers_503_not_401(self):
-        def caido():
-            raise jwt.PyJWKClientConnectionError("JWKS no disponible")
-
-        client = make_jwks_client()
-        client.fetch_data = caido
-        cognito.set_jwks_client(client)
+        self.jwks.body = URLError("JWKS no disponible")
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}")
-        self.assertEqual(self.client.get("/api/categories").status_code, 503)
+        response = self.client.get("/api/categories")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(set(response.json()), {"detail"})
+
+    def test_an_inactive_user_answers_401(self):
+        user = cognito.get_or_link_user({"iss": ISSUER, "sub": "sub-1", "username": "ana"})
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}")
+        response = self.client.get("/api/categories")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json(), {"detail": "The user is inactive."})
 
     def test_health_ignores_a_bearer_token(self):
         # Público y sin autenticación: un Bearer caducado o inválido no debe dar 401 aquí.

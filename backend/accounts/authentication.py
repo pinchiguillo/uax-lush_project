@@ -16,7 +16,7 @@ class CognitoAuthentication(authentication.BaseAuthentication):
     """Valida el `Authorization: Bearer <jwt>` de Cognito y devuelve el usuario enlazado.
 
     Si no hay cabecera, o es de otro esquema, devuelve None para que lo intente la
-    siguiente clase (SessionAuthentication, que usa el admin de Django).
+    siguiente clase (SessionAuthentication, que solo usan los tests con `force_login`).
     """
 
     keyword = "Bearer"

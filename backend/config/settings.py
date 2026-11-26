@@ -264,8 +264,9 @@ REST_FRAMEWORK = {
     ],
     # ADR-011 (revisado en #54): la API acepta el token de Cognito directamente (Bearer), sin
     # estado de sesión, porque el front usa Amplify y las tareas de Fargate escalan mejor sin
-    # sesión compartida. Se mantiene SessionAuthentication para el admin de Django, que sí usa
-    # sesión y cookie; se prueba Cognito primero para que un 401 lleve `WWW-Authenticate: Bearer`.
+    # sesión compartida. SessionAuthentication sigue detrás porque la usan los tests con
+    # `force_login` (no hay admin ni login por sesión); se prueba Cognito primero para que un
+    # 401 lleve `WWW-Authenticate: Bearer`.
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'accounts.authentication.CognitoAuthentication',
         'rest_framework.authentication.SessionAuthentication',
@@ -297,6 +298,9 @@ COGNITO = {
 # en silencio. En DEBUG se dejan vacías para poder arrancar sin Cognito.
 if not DEBUG and not all((COGNITO['JWKS_URL'], COGNITO['ISSUER'], COGNITO['APP_CLIENT_ID'])):
     raise ImproperlyConfigured('Faltan variables COGNITO_* (JWKS_URL, ISSUER, APP_CLIENT_ID): sin DEBUG son obligatorias.')
+# PyJWKClient rechaza cualquier otro esquema en cada petición: mejor que falle al arrancar.
+if not DEBUG and not COGNITO['JWKS_URL'].startswith(('http://', 'https://')):
+    raise ImproperlyConfigured('COGNITO_JWKS_URL debe empezar por http:// o https://.')
 
 
 # Email

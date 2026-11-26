@@ -11,6 +11,7 @@ conserva las claves ya usadas aunque el JWKS caiga.
 from __future__ import annotations
 
 import threading
+import time
 from uuid import uuid4
 
 import jwt
@@ -37,19 +38,47 @@ _CLIENT_CLAIM = {"access": "client_id", "id": "aud"}
 _LEEWAY = 30
 
 
+# Tras un fallo al descargar el JWKS, segundos sin volver a intentarlo.
+_RETRY_AFTER = 30
+
+
+class JwksClient(jwt.PyJWKClient):
+    """`PyJWKClient` que no reintenta la descarga durante `_RETRY_AFTER` s tras un fallo.
+
+    El cooldown de PyJWT solo cuenta desde la última descarga buena: con el JWKS caído y su
+    caché caducada, cada `kid` inventado volvería a la red y ocuparía un worker hasta el
+    `timeout`. Una respuesta que no es un JWKS usable (HTML de un proxy, sin claves) cuenta
+    como caída: es un fallo de infraestructura, no del token.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._down_until = 0.0
+
+    def fetch_data(self):
+        # PyJWKClient llama a fetch_data con su lock tomado: `_down_until` no necesita otro.
+        if time.monotonic() < self._down_until:
+            raise jwt.PyJWKClientConnectionError("The JWKS failed recently; not retrying yet.")
+        try:
+            return super().fetch_data()
+        except (jwt.PyJWKClientError, jwt.PyJWKSetError, ValueError) as error:
+            self._down_until = time.monotonic() + _RETRY_AFTER
+            raise jwt.PyJWKClientConnectionError(str(error)) from error
+
+
 _jwks_client: jwt.PyJWKClient | None = None
 _jwks_lock = threading.Lock()
 
 
 def build_jwks_client() -> jwt.PyJWKClient:
-    """Cliente de JWKS de PyJWT. Uno por proceso; lleva su propio lock, caché y cooldown."""
-    return jwt.PyJWKClient(
+    """Cliente de JWKS. Uno por proceso; lleva su propio lock, caché y cooldown."""
+    return JwksClient(
         settings.COGNITO["JWKS_URL"],
         # Conserva las claves ya usadas: una caída del JWKS no afecta a un `kid` conocido.
         cache_keys=True,
         timeout=5,
-        # cooldown_duration=30 (por defecto): como mucho una recarga forzada cada 30 s, así un
-        # `kid` inventado no dispara una descarga por petición.
+        # cooldown_duration=30 (por defecto): con el JWKS sano, como mucho una recarga forzada
+        # cada 30 s, así un `kid` inventado no dispara una descarga por petición.
     )
 
 
@@ -71,7 +100,11 @@ def set_jwks_client(client: jwt.PyJWKClient | None) -> None:
 def validate_token(token: str, jwks_client: jwt.PyJWKClient | None = None) -> dict:
     """Devuelve las claims de un token válido o levanta CognitoError con un motivo claro."""
     conf = settings.COGNITO
-    client = jwks_client or _get_jwks_client()
+    try:
+        client = jwks_client or _get_jwks_client()
+    except jwt.PyJWKClientError as error:
+        # COGNITO_JWKS_URL vacía (DEBUG sin Cognito) o sin http(s)://: configuración, no token.
+        raise CognitoUnavailable("The Cognito signing keys are not configured.") from error
     try:
         kid = jwt.get_unverified_header(token).get("kid")
     except jwt.InvalidTokenError as error:
