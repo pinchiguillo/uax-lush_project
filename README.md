@@ -99,8 +99,8 @@ actualizarlo allí con esta revisión y con la ventana de revocación (ver más 
 
 En desarrollo las inyecta `infrastructure/compose.yml` con los valores de cognito-local;
 en producción apuntan al pool real y las pasa Terraform (`cognito_*` en `variables.tf`, como
-`TF_VAR_cognito_*` en `make deploy`). En Terraform no tienen valor por defecto y se validan, así
-que si falta alguna falla el plan, antes de tocar ECS. En Django son obligatorias sin `DEBUG`
+`TF_VAR_cognito_*` en `make deploy`). `make deploy` se niega a empezar si falta alguna, antes
+del push, y Terraform no les da valor por defecto y valida su formato. En Django son obligatorias sin `DEBUG`
 (`ImproperlyConfigured` al arrancar, también si `COGNITO_JWKS_URL` no empieza por `http(s)://`).
 
 | Variable | Para qué |
@@ -117,8 +117,8 @@ El cliente manda `Authorization: Bearer <access token>`. La API
 1. Verifica la firma **RS256** contra el JWKS con `jwt.PyJWKClient`. El JWKS se cachea en
    memoria; con el JWKS sano, un `kid` desconocido fuerza como mucho una recarga cada 30 s
    (cooldown), así que un token con un `kid` inventado no dispara una descarga por petición.
-   Tras un fallo al descargarlo tampoco se reintenta durante 30 s, así que con el JWKS caído un
-   `kid` inventado no deja un worker esperando el timeout en cada petición. Las claves ya usadas
+   Tras un fallo al descargarlo no se reintenta durante 5 s, así que con el JWKS caído un `kid`
+   inventado no deja un worker esperando el timeout en cada petición. Las claves ya usadas
    se conservan, de modo que una caída del JWKS no afecta a los tokens con `kid` conocido.
    Recién rotada una clave, un token firmado con ella puede tardar hasta 30 s en aceptarse.
 2. Comprueba `iss` (`COGNITO_ISSUER`), el cliente (`client_id`/`aud` = `COGNITO_APP_CLIENT_ID`),
@@ -158,7 +158,7 @@ y del id token configuradas en el pool (la API acepta los dos), más los 30 s de
     -H 'Content-Type: application/x-amz-json-1.1' \
     -H 'X-Amz-Target: AWSCognitoIdentityProviderService.InitiateAuth' \
     -d '{"AuthFlow":"USER_PASSWORD_AUTH","ClientId":"lushlocalclient00001","AuthParameters":{"USERNAME":"claude@lush.test","PASSWORD":"claude@1"}}' \
-    | sed -E 's/.*"AccessToken" *: *"([^"]+)".*/\1/')
+    | sed -nE 's/.*"AccessToken" *: *"([^"]+)".*/\1/p')
 
   curl -s http://localhost:8100/api/categories -H "Authorization: Bearer $TOKEN"
   ```

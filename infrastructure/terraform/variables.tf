@@ -122,8 +122,9 @@ variable "max_capacity" {
 
 # --- Cognito (Bearer) ---
 # El user pool no lo gestiona este Terraform (va con Amplify). Estas tres conectan la API con
-# el pool real. Sin default y validadas: si faltan, falla el plan, antes de tocar ECS, y no la
-# tarea al arrancar (ImproperlyConfigured). Van como TF_VAR_cognito_* en make deploy.
+# el pool real. Sin default y validadas, para que un valor vacío o mal formado falle en el plan
+# y no la tarea al arrancar (ImproperlyConfigured). Van como TF_VAR_cognito_* en make deploy,
+# que las exige antes del push.
 
 variable "cognito_issuer" {
   description = "iss de los tokens: la URL del pool, https://cognito-idp.<región>.amazonaws.com/<pool> (COGNITO_ISSUER)."

@@ -218,7 +218,7 @@ class JwksClientTests(FakeJwksMixin, SimpleTestCase):
 
     def test_after_a_failure_the_jwks_is_not_retried_for_a_while(self):
         # Con el JWKS caído y la caché caducada, cada kid inventado iría a la red (hasta el
-        # timeout) y ocuparía un worker. Tras un fallo no se reintenta durante 30 s.
+        # timeout) y ocuparía un worker. Tras un fallo no se reintenta durante 5 s.
         self.validate(make_token())
         self.jwks.body = URLError("JWKS no disponible")
         self.now += 301
@@ -229,7 +229,7 @@ class JwksClientTests(FakeJwksMixin, SimpleTestCase):
         # Pasada la espera vuelve a intentarlo, y si el JWKS ha vuelto, funciona (con un kid que
         # no está en la caché de claves, para que tenga que ir a la red).
         self.jwks.body = JWKS_ROTADO
-        self.now += 31
+        self.now += 6
         self.assertEqual(self.validate(make_token(key=_other_key, kid=OTHER_KID))["sub"], "sub-1")
         self.assertEqual(self.jwks.calls, 3)
 

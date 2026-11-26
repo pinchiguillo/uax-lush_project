@@ -26,7 +26,7 @@ class CognitoError(Exception):
 
 
 class CognitoUnavailable(Exception):
-    """No se pudo cargar el JWKS (fallo de red). La capa HTTP lo traduce en un 503, no un 401."""
+    """No se pudo cargar el JWKS (red, respuesta inútil o URL mal configurada): 503, no 401."""
 
 
 # El cliente de la app va en `client_id` en el access token y en `aud` en el id token;
@@ -38,8 +38,10 @@ _CLIENT_CLAIM = {"access": "client_id", "id": "aud"}
 _LEEWAY = 30
 
 
-# Tras un fallo al descargar el JWKS, segundos sin volver a intentarlo.
-_RETRY_AFTER = 30
+# Tras un fallo al descargar el JWKS, segundos sin volver a intentarlo. Del orden del
+# `timeout`: basta para que un worker no espere el timeout en cada petición, y un fallo
+# puntual en un worker recién arrancado (sin claves en caché) solo da unos segundos de 503.
+_RETRY_AFTER = 5
 
 
 class JwksClient(jwt.PyJWKClient):
@@ -47,7 +49,7 @@ class JwksClient(jwt.PyJWKClient):
 
     El cooldown de PyJWT solo cuenta desde la última descarga buena: con el JWKS caído y su
     caché caducada, cada `kid` inventado volvería a la red y ocuparía un worker hasta el
-    `timeout`. Una respuesta que no es un JWKS usable (HTML de un proxy, sin claves) cuenta
+    `timeout`. Una respuesta que no es un JWKS (HTML de un proxy, sin claves válidas) cuenta
     como caída: es un fallo de infraestructura, no del token.
     """
 
@@ -56,12 +58,13 @@ class JwksClient(jwt.PyJWKClient):
         self._down_until = 0.0
 
     def fetch_data(self):
-        # PyJWKClient llama a fetch_data con su lock tomado: `_down_until` no necesita otro.
+        # Solo se llama desde get_signing_key, que tiene el RLock: `_down_until` no necesita otro.
         if time.monotonic() < self._down_until:
             raise jwt.PyJWKClientConnectionError("The JWKS failed recently; not retrying yet.")
         try:
             return super().fetch_data()
-        except (jwt.PyJWKClientError, jwt.PyJWKSetError, ValueError) as error:
+        # OSError: un corte a mitad de leer el cuerpo (reset, SSL) no lo envuelve urllib.
+        except (jwt.PyJWKClientError, jwt.PyJWKSetError, ValueError, OSError) as error:
             self._down_until = time.monotonic() + _RETRY_AFTER
             raise jwt.PyJWKClientConnectionError(str(error)) from error
 
