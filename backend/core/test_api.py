@@ -123,13 +123,24 @@ class CatalogApiTests(ApiTestCase):
     def test_the_sku_is_unique_ignoring_case(self):
         product = self.create("/api/products", {"sku": "ab-1", "name": "Water"})
         same = self.client.post("/api/products", {"sku": "ab-1", "name": "Other"}, format="json")
-        self.assertEqual((same.status_code, "non_field_errors" in same.json()), (400, True))
+        self.assertEqual((same.status_code, "sku" in same.json()), (400, True))
         other_case = self.client.post("/api/products", {"sku": "AB-1", "name": "Other"}, format="json")
-        self.assertEqual((other_case.status_code, "non_field_errors" in other_case.json()), (400, True))
+        self.assertEqual((other_case.status_code, "sku" in other_case.json()), (400, True))
         # El propio producto sí puede cambiar las mayúsculas de su SKU.
         response = self.client.patch(f"/api/products/{product['uuid']}", {"sku": "AB-1"}, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Product.objects.get().sku, "AB-1")
+
+    def test_a_repeated_name_or_code_is_reported_on_its_field(self):
+        for path, field, body in (
+            ("/api/warehouses", "code", {"code": "WH9", "name": "Main"}),
+            ("/api/categories", "name", {"name": "Drinks"}),
+            ("/api/suppliers", "name", {"name": "Acme"}),
+        ):
+            with self.subTest(path=path):
+                self.create(path, body)
+                response = self.client.post(path, body, format="json")
+                self.assertEqual((response.status_code, field in response.json()), (400, True))
 
     def test_an_ean_must_be_made_of_digits(self):
         for n, (ean, expected) in enumerate((("12AB", 400), ("1234567", 400), ("12345678", 201), ("", 201))):

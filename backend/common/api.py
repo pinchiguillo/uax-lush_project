@@ -8,7 +8,7 @@ from copy import copy
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
-from django.db.models import ProtectedError, RestrictedError
+from django.db.models import F, ProtectedError, RestrictedError, UniqueConstraint
 from rest_framework import serializers, status, viewsets
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
@@ -50,11 +50,46 @@ class UuidSerializer(serializers.ModelSerializer):
             candidate.validate_constraints()
         except DjangoValidationError as error:
             errors = error.message_dict
+            self._move_unique_errors_to_field(candidate, errors)
             # Django llama __all__ a los errores del objeto entero. DRF los llama non_field_errors.
             if NON_FIELD_ERRORS in errors:
                 errors[api_settings.NON_FIELD_ERRORS_KEY] = errors.pop(NON_FIELD_ERRORS)
             raise serializers.ValidationError(errors)
         return attrs
+
+    @staticmethod
+    def _move_unique_errors_to_field(candidate, errors):
+        """Un UNIQUE que, sin la organización, afecta a un solo campo se informa en ese campo.
+
+        Django solo lo hace con los UNIQUE de un único campo; los de (organización, campo) y los
+        de expresión (Upper) salen como errores del objeto entero.
+        """
+        for constraint in candidate._meta.constraints:
+            if not isinstance(constraint, UniqueConstraint) or NON_FIELD_ERRORS not in errors:
+                continue
+            names = set(constraint.fields) | {
+                e.name for expr in constraint.expressions for e in _field_refs(expr)
+            }
+            names.discard("organization")
+            if len(names) != 1:
+                continue
+            try:
+                constraint.validate(type(candidate), candidate)
+            except DjangoValidationError as unique_error:
+                message = unique_error.messages
+                errors.setdefault(names.pop(), []).extend(message)
+                errors[NON_FIELD_ERRORS] = [m for m in errors[NON_FIELD_ERRORS] if m not in message]
+                if not errors[NON_FIELD_ERRORS]:
+                    del errors[NON_FIELD_ERRORS]
+
+
+def _field_refs(expression):
+    """Las referencias F() dentro de una expresión, p. ej. Upper("sku")."""
+    if isinstance(expression, F):
+        yield expression
+        return
+    for inner in expression.get_source_expressions():
+        yield from _field_refs(inner)
 
 
 # La paginación se declara aquí y no en los ajustes de DRF: DRF importaría esta clase al cargar
