@@ -1,4 +1,5 @@
 """Autenticación de la API con los tokens de Cognito (Bearer, ADR-011)."""
+from drf_spectacular.extensions import OpenApiAuthenticationExtension
 from rest_framework import authentication, exceptions, status
 
 from . import cognito
@@ -47,3 +48,13 @@ class CognitoAuthentication(authentication.BaseAuthentication):
     def authenticate_header(self, request):
         # Hace que DRF conteste 401 (y no 403) cuando falta o falla el Bearer.
         return self.keyword
+
+
+class CognitoAuthenticationScheme(OpenApiAuthenticationExtension):
+    """Describe el Bearer de Cognito en el esquema OpenAPI."""
+
+    target_class = CognitoAuthentication
+    name = "cognitoBearer"
+
+    def get_security_definition(self, auto_schema):
+        return {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}

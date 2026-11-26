@@ -7,15 +7,23 @@ from copy import copy
 
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import F, ProtectedError, RestrictedError, UniqueConstraint
+from drf_spectacular.openapi import AutoSchema
+from drf_spectacular.utils import OpenApiParameter
 from rest_framework import serializers, status, viewsets
+from rest_framework.exceptions import MethodNotAllowed
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.pagination import LimitOffsetPagination
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import exception_handler as drf_exception_handler
 
 from organizations.models import Organization
+
+from .errors import DomainError
+from .permissions import OrganizationMember, require_role
+from .tenancy import scope_of, scoped
 
 
 class Pagination(LimitOffsetPagination):
@@ -30,6 +38,12 @@ class UuidRelatedField(serializers.SlugRelatedField):
     def __init__(self, **kwargs):
         super().__init__(slug_field="uuid", **kwargs)
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        # Sin esto se podría enlazar un objeto de otra organización conociendo su uuid.
+        access = getattr(self.context.get("request"), "access", None)
+        return scoped(qs, access) if access else qs
+
 
 class UuidSerializer(serializers.ModelSerializer):
     """Serializer base: las relaciones van por uuid y el modelo comprueba sus restricciones antes de guardar."""
@@ -38,9 +52,12 @@ class UuidSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
-        # Provisional hasta que la API se filtre por organización: las altas van a la primera.
+        # La organización de un alta es la de la cabecera, nunca la que mande el cliente.
+        access = getattr(self.context.get("request"), "access", None)
         if self.instance is None and any(f.name == "organization" for f in self.Meta.model._meta.fields):
-            attrs.setdefault("organization", Organization.objects.order_by("pk").first())
+            # Provisional: los viewsets sin convertir (sin cabecera) siguen creando en la primera
+            # organización. La tarea que los convierte quita esta rama.
+            attrs["organization"] = access.organization if access else Organization.objects.order_by("pk").first()
         # Se prueban las restricciones del modelo (CHECK y UNIQUE) sobre el dato tal como quedaría.
         # Así un SKU repetido o una cantidad negativa son un 400 con su motivo y no un error al guardar.
         candidate = copy(self.instance) if self.instance is not None else self.Meta.model()
@@ -104,11 +121,78 @@ class UuidReadOnlyViewSet(viewsets.ReadOnlyModelViewSet):
     pagination_class = Pagination
 
 
+class OrgAutoSchema(AutoSchema):
+    def get_override_parameters(self):
+        header = OpenApiParameter("X-Organization", location=OpenApiParameter.HEADER, required=True, type=str)
+        return [*super().get_override_parameters(), header]
+
+
+class OrgScopedMixin:
+    """Filtra por organización y almacén, y exige el rol `write_role` para escribir (None = solo lectura)."""
+
+    # IsAuthenticated antes que OrganizationMember: sin sesión es 401 y no 404.
+    permission_classes = [IsAuthenticated, OrganizationMember]
+    schema = OrgAutoSchema()
+    write_role: str | None = None
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if getattr(self, "swagger_fake_view", False):
+            return qs.none()
+        return scoped(qs, self.request.access)
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if request.method not in SAFE_METHODS and self.write_role is None:
+            raise MethodNotAllowed(request.method)
+
+    def _warehouse_of(self, obj, creating=False):
+        path = scope_of(type(obj)).warehouse
+        # Un almacén recién creado aún no tiene accesos: su alta se decide por el rol de la organización.
+        if path is None or (creating and path == "pk"):
+            return None
+        value = obj
+        for part in path.split("__"):
+            value = getattr(value, part, None)
+            if value is None:
+                return None
+        return value
+
+    def _check_write(self, obj, creating=False):
+        require_role(self.request, self.write_role, self._warehouse_of(obj, creating))
+
+    def perform_create(self, serializer):
+        # Se comprueba tras guardar, cuando ya se sabe el almacén; si falla, se deshace.
+        with transaction.atomic():
+            self._check_write(serializer.save(), creating=True)
+
+    def perform_update(self, serializer):
+        # Antes y después: mover un objeto a otro almacén exige permiso en los dos.
+        with transaction.atomic():
+            self._check_write(serializer.instance)
+            self._check_write(serializer.save())
+
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            self._check_write(instance)
+            instance.delete()
+
+
+class OrgViewSet(OrgScopedMixin, UuidViewSet):
+    pass
+
+
+class OrgReadOnlyViewSet(OrgScopedMixin, UuidReadOnlyViewSet):
+    pass
+
+
 def exception_handler(exc, context):
     """Borrar algo que otros datos usan, o una carrera entre dos peticiones, es un 409 y no un 500."""
     response = drf_exception_handler(exc, context)
     if response is not None:
         return response
+    if isinstance(exc, DomainError):
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     if isinstance(exc, (ProtectedError, RestrictedError)):
         return Response({"detail": "The row is still used by other data."}, status=status.HTTP_409_CONFLICT)
     if isinstance(exc, IntegrityError):

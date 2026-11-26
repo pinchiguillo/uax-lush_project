@@ -61,6 +61,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'drf_spectacular',
     'core',
     # Módulos de dominio. El orden no importa.
     'accounts',
@@ -258,6 +259,9 @@ STATIC_URL = 'static/'
 
 # API (Django REST framework)
 
+# Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
+APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
+
 # Solo JSON: el renderer navegable de DRF usa templates.
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
@@ -277,10 +281,16 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ],
     'EXCEPTION_HANDLER': 'common.api.exception_handler',
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
-# Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
-APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
+# Esquema OpenAPI, acordado con el equipo de #58.
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Lush API',
+    'VERSION': APP_VERSION,
+    'SERVE_PERMISSIONS': ['rest_framework.permissions.IsAuthenticated'],
+    'SCHEMA_PATH_PREFIX': '/api/',
+}
 
 
 # Cognito

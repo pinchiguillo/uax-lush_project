@@ -12,9 +12,11 @@ Class-based views
     2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
 Including another URLconf
     1. Import the include() function: from django.urls import include, path
+from drf_spectacular.views import SpectacularAPIView
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.urls import include, path
+from drf_spectacular.views import SpectacularAPIView
 
 from core import views
 
@@ -22,6 +24,7 @@ urlpatterns = [
     path('health', views.health, name='health'),
     path('health/deep', views.health_deep, name='health-deep'),
     path('version', views.version, name='version'),
+    path('api/schema', SpectacularAPIView.as_view(), name='schema'),
     path('api/', include('accounts.urls')),
     path('api/', include('catalog.urls')),
     path('api/', include('warehouses.urls')),

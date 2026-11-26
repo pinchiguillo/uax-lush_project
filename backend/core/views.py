@@ -3,6 +3,7 @@ import logging
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
+from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -17,6 +18,8 @@ logger = logging.getLogger(__name__)
 # tareas a la vez. Sin autenticación: SessionAuthentication cargaría la sesión desde
 # la base de datos y daría un 500 si está caída, un Bearer caducado no debe dar 401 en
 # un endpoint de estado, ni uno válido hacer que /health descargue el JWKS o cree un usuario.
+# Sondas de infraestructura: no son parte de la API pública.
+@extend_schema(exclude=True)
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -27,6 +30,8 @@ def health(request):
 # Comprueba las dependencias. No lo usan ni el ALB ni compose: si Redis o el bucket cayeran, sacarían
 # todas las tareas del balanceador aunque la API pueda seguir sirviendo desde Postgres.
 # Es para monitorización. Solo dice qué falla, sin el detalle del error.
+# Sondas de infraestructura: no son parte de la API pública.
+@extend_schema(exclude=True)
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([AllowAny])
@@ -62,6 +67,8 @@ def _check_cache():
         raise RuntimeError('la caché no devuelve lo escrito')
 
 
+# Sondas de infraestructura: no son parte de la API pública.
+@extend_schema(exclude=True)
 @api_view(['GET'])
 @authentication_classes([])
 @permission_classes([AllowAny])
