@@ -19,8 +19,6 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import exception_handler as drf_exception_handler
 
-from organizations.models import Organization
-
 from .errors import DomainError
 from .permissions import OrganizationMember, require_role
 from .tenancy import scope_of, scoped
@@ -55,9 +53,7 @@ class UuidSerializer(serializers.ModelSerializer):
         # La organización de un alta es la de la cabecera, nunca la que mande el cliente.
         access = getattr(self.context.get("request"), "access", None)
         if self.instance is None and any(f.name == "organization" for f in self.Meta.model._meta.fields):
-            # Provisional: los viewsets sin convertir (sin cabecera) siguen creando en la primera
-            # organización. La tarea que los convierte quita esta rama.
-            attrs["organization"] = access.organization if access else Organization.objects.order_by("pk").first()
+            attrs["organization"] = access.organization
         # Se prueban las restricciones del modelo (CHECK y UNIQUE) sobre el dato tal como quedaría.
         # Así un SKU repetido o una cantidad negativa son un 400 con su motivo y no un error al guardar.
         candidate = copy(self.instance) if self.instance is not None else self.Meta.model()

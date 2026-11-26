@@ -25,7 +25,6 @@ urlpatterns = [
     path('health/deep', views.health_deep, name='health-deep'),
     path('version', views.version, name='version'),
     path('api/schema', SpectacularAPIView.as_view(), name='schema'),
-    path('api/', include('accounts.urls')),
     path('api/', include('catalog.urls')),
     path('api/', include('warehouses.urls')),
     path('api/', include('inventory.urls')),

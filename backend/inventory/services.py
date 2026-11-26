@@ -39,7 +39,7 @@ class StockSvc:
     ) -> StockMovement:
         self._check_positive(quantity)
         location = self._lock_location(location, warehouse)
-        product = Product.objects.get(sku=sku)
+        product = Product.objects.get(organization=warehouse.organization, sku=sku)
         lot = None
         if lot_code:
             lot, _ = Lot.objects.get_or_create(
@@ -60,7 +60,7 @@ class StockSvc:
     ) -> list[StockMovement]:
         """Saca la cantidad de tantas ubicaciones como haga falta, empezando por la caducidad más próxima."""
         self._check_positive(quantity)
-        product = Product.objects.get(sku=sku)
+        product = Product.objects.get(organization=warehouse.organization, sku=sku)
         # Primero se decide de dónde sale todo. Solo si se cubre la cantidad entera
         # se escribe algo, así que una salida rechazada no deja rastro.
         plan, remaining = [], quantity

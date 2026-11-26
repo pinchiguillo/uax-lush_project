@@ -5,7 +5,8 @@ ciclo de vida del pedido.
 """
 from rest_framework.routers import SimpleRouter
 
-from common.api import UuidSerializer, UuidViewSet
+from common.api import OrgViewSet, UuidSerializer
+from organizations.models import OrgRole
 
 from .models import Order, OrderLine
 
@@ -27,12 +28,14 @@ class OrderLineSerializer(UuidSerializer):
         read_only_fields = ["picked_qty", "reserved_item", "packed"]
 
 
-class OrderViewSet(UuidViewSet):
+class OrderViewSet(OrgViewSet):
+    write_role = OrgRole.OPERATOR
     queryset = Order.objects.select_related("warehouse").order_by("-created_at", "-id")
     serializer_class = OrderSerializer
 
 
-class OrderLineViewSet(UuidViewSet):
+class OrderLineViewSet(OrgViewSet):
+    write_role = OrgRole.OPERATOR
     queryset = OrderLine.objects.select_related("order", "product", "reserved_item").order_by("id")
     serializer_class = OrderLineSerializer
 

@@ -15,10 +15,12 @@ from alerts.models import Alert
 from audit.models import AuditLog
 from catalog.models import Category, Product
 from common.api import exception_handler
-from common.testing import make_location, make_lot, make_organization, make_product, make_user, make_warehouse
-from integrations.models import OutboxEvent
+from common.testing import (
+    make_location, make_lot, make_member, make_organization, make_product, make_user, make_warehouse,
+)
 from inventory.models import MovementType, StockItem, StockMovement
 from orders.models import Order, OrderStatus
+from organizations.models import OrgRole
 from warehouses.models import Location, Warehouse
 
 D = Decimal
@@ -53,7 +55,10 @@ class AuthenticationTests(APITestCase):
                     self.assertIn(response.status_code, (401, 403))
 
     def test_a_logged_in_session_is_accepted(self):
-        self.client.force_login(make_user())
+        user, org = make_user(), make_organization()
+        make_member(user, org, OrgRole.VIEWER)
+        self.client.force_login(user)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(org.uuid))
         self.assertEqual(self.client.get("/api/categories").status_code, 200)
 
     def test_a_write_with_a_session_needs_the_csrf_token(self):
@@ -66,9 +71,11 @@ class AuthenticationTests(APITestCase):
 
 class ApiTestCase(APITestCase):
     def setUp(self):
-        make_organization()  # las altas por la API caen aquí mientras no se filtre por organización
+        self.org = make_organization()
         self.user = make_user()
+        make_member(self.user, self.org, OrgRole.ADMINISTRATOR)
         self.client.force_login(self.user)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
 
     def create(self, path, body):
         response = self.client.post(path, body, format="json")
@@ -295,7 +302,6 @@ class ReadOnlyResourceTests(ApiTestCase):
         location = make_location(warehouse, "WH1-A-01")
         product = make_product()
         return {
-            "users": self.user,
             "stock-items": StockItem.objects.create(location=location, product=product, on_hand=D("5")),
             "stock-movements": StockMovement.objects.create(
                 warehouse=warehouse, movement_type=MovementType.ENTRY, product=product, quantity=D("5"),
@@ -304,9 +310,9 @@ class ReadOnlyResourceTests(ApiTestCase):
             "alerts": Alert.objects.create(
                 warehouse=warehouse, alert_type="OUT_OF_STOCK", severity="CRITICAL", target_ref="SKU-1"
             ),
-            "outbox-events": OutboxEvent.objects.create(topic="stock.changed", payload={"sku": "SKU-1"}),
             "audit-logs": AuditLog.append(
-                action="stock.entry", target_ref="SKU-1", actor_id=self.user.pk, warehouse_id=warehouse.pk
+                action="stock.entry", target_ref="SKU-1", actor_id=self.user.pk, warehouse_id=warehouse.pk,
+                organization=self.org,
             ),
         }
 
@@ -328,10 +334,6 @@ class ReadOnlyResourceTests(ApiTestCase):
             ):
                 with self.subTest(path=path, method=method):
                     self.assertEqual(getattr(self.client, method)(url, {}, format="json").status_code, 405)
-
-    def test_a_user_shows_no_credentials(self):
-        user = self.client.get(f"/api/users/{self.user.uuid}").json()
-        self.assertEqual(set(user), {"uuid", "username", "first_name", "last_name"})
 
 
 class QueryCountTests(ApiTestCase):

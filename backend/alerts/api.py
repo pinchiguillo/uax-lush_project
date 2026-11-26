@@ -1,7 +1,7 @@
 """Capa HTTP de las alertas. Solo lectura: las genera el sistema."""
 from rest_framework.routers import SimpleRouter
 
-from common.api import UuidReadOnlyViewSet, UuidSerializer
+from common.api import OrgReadOnlyViewSet, UuidSerializer
 
 from .models import Alert
 
@@ -12,7 +12,7 @@ class AlertSerializer(UuidSerializer):
         fields = ["uuid", "warehouse", "alert_type", "severity", "target_ref", "created_at", "resolved_at"]
 
 
-class AlertViewSet(UuidReadOnlyViewSet):
+class AlertViewSet(OrgReadOnlyViewSet):
     queryset = Alert.objects.select_related("warehouse").order_by("-created_at", "-id")
     serializer_class = AlertSerializer
 

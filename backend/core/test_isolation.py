@@ -1,0 +1,216 @@
+"""Aislamiento de la API entre organizaciones y entre almacenes, y roles de escritura."""
+from decimal import Decimal
+
+from django.urls import get_resolver
+from rest_framework.test import APITestCase
+
+from alerts.models import Alert
+from audit.models import AuditLog
+from catalog.models import Category, Product, Supplier
+from common.api import OrgScopedMixin
+from common.permissions import OrganizationMember
+from common.testing import (
+    make_location, make_lot, make_member, make_organization, make_product, make_user, make_warehouse,
+)
+from core.test_api import api_routes
+from integrations.models import ChannelConnection
+from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
+from orders.models import Order, OrderLine
+from organizations.models import OrgRole, WarehouseRole
+from warehouses.models import Zone
+
+
+def as_org(client, org):
+    client.credentials(HTTP_X_ORGANIZATION=str(org.uuid))
+
+
+class IsolationTestCase(APITestCase):
+    def setUp(self):
+        self.a = make_organization("Org A")
+        self.b = make_organization("Org B")
+        self.wa = make_warehouse("WA", self.a)
+        self.wb = make_warehouse("WB", self.b)
+        self.user = make_user("bea")
+        self.client.force_login(self.user)
+
+    def login(self, org, role, warehouses=None):
+        make_member(self.user, org, role, warehouses)
+        as_org(self.client, org)
+
+    def rows_of_a(self):
+        """Una fila de cada recurso de la API, en la organización A."""
+        wa, user = self.wa, self.user
+        loc = make_location(wa, "WA-A-01")
+        product = make_product("SKU-A", self.a)
+        order = Order.objects.create(
+            warehouse=wa, code="O-1", cutoff_at="2026-12-01T10:00:00Z", destination_address="Street 1"
+        )
+        return {
+            "warehouses": wa,
+            "zones": wa.zones.get(),
+            "locations": loc,
+            "categories": Category.objects.create(organization=self.a, name="Cat"),
+            "suppliers": Supplier.objects.create(organization=self.a, name="Sup"),
+            "products": product,
+            "lots": make_lot(product, "L1"),
+            "stock-items": StockItem.objects.create(location=loc, product=product, on_hand=Decimal("5")),
+            "stock-policies": StockPolicy.objects.create(
+                product=product, warehouse=wa, min_qty=Decimal("1"), max_qty=Decimal("9")
+            ),
+            "stock-movements": StockMovement.objects.create(
+                warehouse=wa, movement_type=MovementType.ENTRY, product=product, quantity=Decimal("5"),
+                actor=user, to_location=loc,
+            ),
+            "orders": order,
+            "order-lines": OrderLine.objects.create(order=order, product=product, quantity=Decimal("1")),
+            "alerts": Alert.objects.create(
+                warehouse=wa, alert_type="OUT_OF_STOCK", severity="CRITICAL", target_ref="SKU-A"
+            ),
+            "channel-connections": ChannelConnection.objects.create(
+                organization=self.a, kind="ESHOP", platform="shopify", secret_ref="X"
+            ),
+            "audit-logs": AuditLog.append(
+                action="x", target_ref="SKU-A", actor_id=user.pk, warehouse_id=wa.pk, organization=self.a
+            ),
+        }
+
+
+class CrossOrganizationTests(IsolationTestCase):
+    def test_every_route_hides_other_org_objects(self):
+        rows = self.rows_of_a()
+        self.login(self.b, OrgRole.ADMINISTRATOR)
+        seen = set()
+        for path in api_routes():
+            parts = path.split("/")  # ["", "api", "<recurso>", "<uuid>"?]
+            if parts[2] == "schema":
+                continue
+            row = rows[parts[2]]  # un KeyError aquí es un recurso nuevo sin fila de prueba
+            seen.add(parts[2])
+            with self.subTest(path=path):
+                if len(parts) == 4:
+                    for method in ("get", "patch", "delete"):
+                        response = getattr(self.client, method)(f"/api/{parts[2]}/{row.uuid}")
+                        # Los de solo lectura rechazan la escritura con 405 antes de buscar el objeto.
+                        self.assertIn(response.status_code, (404, 405) if method != "get" else (404,), method)
+                else:
+                    listing = self.client.get(path)
+                    self.assertEqual(listing.status_code, 200)
+                    self.assertNotIn(str(row.uuid), listing.content.decode())
+        self.assertEqual(seen, set(rows))
+
+    def test_relation_to_other_org_uuid_is_400(self):
+        rows = self.rows_of_a()
+        self.login(self.b, OrgRole.ADMINISTRATOR)
+        product_b = make_product("SKU-B", self.b)
+        order_b = Order.objects.create(
+            warehouse=self.wb, code="O-B", cutoff_at="2026-12-01T10:00:00Z", destination_address="Street 1"
+        )
+        cases = (
+            ("/api/products", {"sku": "X", "name": "X", "category": str(rows["categories"].uuid)}, "category"),
+            ("/api/stock-policies", {
+                "product": str(product_b.uuid), "warehouse": str(self.wa.uuid), "min_qty": "1", "max_qty": "2",
+            }, "warehouse"),
+            ("/api/order-lines", {
+                "order": str(order_b.uuid), "product": str(rows["products"].uuid), "quantity": "1",
+            }, "product"),
+            ("/api/locations", {
+                "zone": str(rows["zones"].uuid), "code": "C", "max_weight_kg": "1", "volume_m3": "1",
+            }, "zone"),
+        )
+        for path, body, field in cases:
+            with self.subTest(path=path):
+                response = self.client.post(path, body, format="json")
+                self.assertEqual(response.status_code, 400, response.content)
+                self.assertIn(field, response.json())
+
+    def test_member_of_two_orgs_cannot_mix_them(self):
+        product_a = make_product("SKU-A", self.a)
+        make_product("SKU-B", self.b)
+        self.login(self.a, OrgRole.ADMINISTRATOR)
+        make_member(self.user, self.b, OrgRole.ADMINISTRATOR)
+        skus = lambda: [p["sku"] for p in self.client.get("/api/products").json()["results"]]  # noqa: E731
+        self.assertEqual(skus(), ["SKU-A"])
+        as_org(self.client, self.b)
+        self.assertEqual(skus(), ["SKU-B"])
+        self.assertEqual(self.client.patch(f"/api/products/{product_a.uuid}", {"name": "n"}).status_code, 404)
+        created = self.client.post("/api/products", {"sku": "SKU-N", "name": "N"}, format="json")
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(Product.objects.filter(organization=self.b).count(), 2)
+        self.assertEqual(Product.objects.filter(organization=self.a).count(), 1)
+
+    def test_same_sku_in_two_orgs_ok_and_repeated_in_one_is_400(self):
+        make_product("SKU-1", self.a)
+        self.login(self.b, OrgRole.ADMINISTRATOR)
+        body = {"sku": "SKU-1", "name": "Water"}
+        self.assertEqual(self.client.post("/api/products", body, format="json").status_code, 201)
+        response = self.client.post("/api/products", body, format="json")
+        self.assertEqual((response.status_code, "sku" in response.json()), (400, True))
+
+
+class RoleTests(IsolationTestCase):
+    def test_patch_moving_to_viewer_only_warehouse_is_403_and_not_saved(self):
+        w2 = make_warehouse("WA2", self.a)
+        self.login(self.a, OrgRole.MANAGER, {self.wa: WarehouseRole.MANAGER, w2: WarehouseRole.VIEWER})
+        zone = Zone.objects.create(warehouse=self.wa, zone_type="STORAGE", name="Other")
+        response = self.client.patch(f"/api/zones/{zone.uuid}", {"warehouse": str(w2.uuid)}, format="json")
+        self.assertEqual(response.status_code, 403)
+        zone.refresh_from_db()
+        self.assertEqual(zone.warehouse, self.wa)
+
+    def test_viewer_cannot_write_and_operator_cannot_edit_layout(self):
+        self.login(self.a, OrgRole.VIEWER)
+        self.assertEqual(self.client.post("/api/categories", {"name": "C"}, format="json").status_code, 403)
+        self.assertEqual(self.client.get("/api/categories").status_code, 200)
+
+        user = make_user("op")
+        make_member(user, self.a, OrgRole.OPERATOR, {self.wa: WarehouseRole.OPERATOR})
+        self.client.force_login(user)
+        order = {
+            "warehouse": str(self.wa.uuid), "code": "O-1", "cutoff_at": "2026-12-01T10:00:00Z",
+            "destination_address": "Street 1",
+        }
+        self.assertEqual(self.client.post("/api/orders", order, format="json").status_code, 201)
+        zone = {"warehouse": str(self.wa.uuid), "zone_type": "COLD", "name": "Fridge"}
+        self.assertEqual(self.client.post("/api/zones", zone, format="json").status_code, 403)
+        self.assertEqual(
+            self.client.patch(f"/api/warehouses/{self.wa.uuid}", {"name": "n"}, format="json").status_code, 403
+        )
+        self.assertFalse(Zone.objects.filter(name="Fridge").exists())
+
+    def test_warehouse_without_access_is_invisible_but_admin_sees_all(self):
+        w2 = make_warehouse("WA2", self.a)
+        self.login(self.a, OrgRole.OPERATOR, {self.wa: WarehouseRole.OPERATOR})
+        codes = lambda: sorted(w["code"] for w in self.client.get("/api/warehouses").json()["results"])  # noqa: E731
+        self.assertEqual(codes(), ["WA"])
+        self.assertEqual(self.client.get(f"/api/warehouses/{w2.uuid}").status_code, 404)
+
+        admin = make_user("root")
+        make_member(admin, self.a, OrgRole.ADMINISTRATOR)
+        self.client.force_login(admin)
+        self.assertEqual(codes(), ["WA", "WA2"])
+
+
+class RouteCoverageTests(APITestCase):
+    def test_every_api_viewset_is_org_scoped_or_allowlisted(self):
+        # Rutas que funcionan sin la cabecera X-Organization (las de la tarea 4 se añaden con ella).
+        allowlist = {"schema"}
+
+        def leaves(patterns, prefix=""):
+            for pattern in patterns:
+                route = prefix + str(pattern.pattern).replace("^", "")
+                if hasattr(pattern, "url_patterns"):
+                    yield from leaves(pattern.url_patterns, route)
+                else:
+                    yield route, pattern.callback
+
+        checked = 0
+        for route, callback in leaves(get_resolver().url_patterns):
+            if not route.startswith("api/") or route.split("/")[1] in allowlist:
+                continue
+            cls = getattr(callback, "cls", None) or getattr(callback, "view_class", None)
+            with self.subTest(route=route):
+                self.assertTrue(
+                    issubclass(cls, OrgScopedMixin) or OrganizationMember in cls.permission_classes
+                )
+            checked += 1
+        self.assertGreater(checked, 20)

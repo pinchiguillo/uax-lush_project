@@ -1,7 +1,8 @@
 """Capa HTTP de los almacenes: almacenes, zonas y ubicaciones."""
 from rest_framework.routers import SimpleRouter
 
-from common.api import UuidSerializer, UuidViewSet
+from common.api import OrgViewSet, UuidSerializer
+from organizations.models import OrgRole
 
 from .models import Location, Warehouse, Zone
 
@@ -29,17 +30,20 @@ class LocationSerializer(UuidSerializer):
         read_only_fields = ["status", "block_reason", "blocked_by"]
 
 
-class WarehouseViewSet(UuidViewSet):
+class WarehouseViewSet(OrgViewSet):
+    write_role = OrgRole.ADMINISTRATOR
     queryset = Warehouse.objects.order_by("code")
     serializer_class = WarehouseSerializer
 
 
-class ZoneViewSet(UuidViewSet):
+class ZoneViewSet(OrgViewSet):
+    write_role = OrgRole.MANAGER
     queryset = Zone.objects.select_related("warehouse").order_by("id")
     serializer_class = ZoneSerializer
 
 
-class LocationViewSet(UuidViewSet):
+class LocationViewSet(OrgViewSet):
+    write_role = OrgRole.MANAGER
     queryset = Location.objects.select_related("zone", "blocked_by").order_by("code")
     serializer_class = LocationSerializer
 

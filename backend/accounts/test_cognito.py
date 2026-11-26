@@ -21,7 +21,8 @@ from rest_framework.test import APIClient, APITestCase
 
 from accounts import cognito
 from accounts.models import CognitoIdentity, User
-from common.testing import make_organization
+from common.testing import make_member, make_organization, make_user
+from organizations.models import OrgRole
 
 ISSUER = "https://cognito.test/local_lush"
 CLIENT_ID = "test-client-123"
@@ -306,7 +307,13 @@ class BearerApiTests(FakeJwksMixin, APITestCase):
         super().setUp()
         cognito.set_jwks_client(self.jwks_client)
         self.addCleanup(cognito.set_jwks_client, None)
-        make_organization()  # las altas por la API caen aquí mientras no se filtre por organización
+        self.org = make_organization()
+
+    def link_member(self):
+        # El usuario del token ya existe y es miembro, para que la API acepte la cabecera de organización.
+        user = make_user("sub-1")
+        CognitoIdentity.objects.create(user=user, issuer=ISSUER, sub="sub-1")
+        make_member(user, self.org, OrgRole.ADMINISTRATOR)
 
     def test_without_a_token_the_api_answers_401(self):
         response = self.client.get("/api/categories")
@@ -322,14 +329,16 @@ class BearerApiTests(FakeJwksMixin, APITestCase):
         self.assertTrue(response["WWW-Authenticate"].startswith("Bearer"))
 
     def test_a_valid_token_is_accepted_and_links_the_user(self):
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}")
+        self.link_member()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}", HTTP_X_ORGANIZATION=str(self.org.uuid))
         self.assertEqual(self.client.get("/api/categories").status_code, 200)
         self.assertEqual(CognitoIdentity.objects.filter(issuer=ISSUER, sub="sub-1").count(), 1)
 
     def test_a_write_with_a_bearer_token_needs_no_csrf(self):
         # Sin SessionAuthentication no hay CSRF: la escritura funciona aun exigiéndolo el cliente.
         client = APIClient(enforce_csrf_checks=True)
-        client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}")
+        self.link_member()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}", HTTP_X_ORGANIZATION=str(self.org.uuid))
         response = client.post("/api/categories", {"name": "Drinks"}, format="json")
         self.assertEqual(response.status_code, 201, response.content)
 

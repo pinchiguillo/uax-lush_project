@@ -6,7 +6,8 @@ y esos movimientos los registrarán los servicios de stock.
 from rest_framework import serializers
 from rest_framework.routers import SimpleRouter
 
-from common.api import UuidReadOnlyViewSet, UuidSerializer, UuidViewSet
+from common.api import OrgReadOnlyViewSet, OrgViewSet, UuidSerializer
+from organizations.models import OrgRole
 
 from .models import StockItem, StockMovement, StockPolicy
 
@@ -34,17 +35,18 @@ class StockMovementSerializer(UuidSerializer):
         ]
 
 
-class StockItemViewSet(UuidReadOnlyViewSet):
+class StockItemViewSet(OrgReadOnlyViewSet):
     queryset = StockItem.objects.select_related("location", "product", "lot").order_by("id")
     serializer_class = StockItemSerializer
 
 
-class StockPolicyViewSet(UuidViewSet):
+class StockPolicyViewSet(OrgViewSet):
+    write_role = OrgRole.MANAGER
     queryset = StockPolicy.objects.select_related("product", "warehouse").order_by("id")
     serializer_class = StockPolicySerializer
 
 
-class StockMovementViewSet(UuidReadOnlyViewSet):
+class StockMovementViewSet(OrgReadOnlyViewSet):
     queryset = StockMovement.objects.select_related(
         "warehouse", "product", "lot", "from_location", "to_location", "actor"
     ).order_by("-occurred_at", "-id")
