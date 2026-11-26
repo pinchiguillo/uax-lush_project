@@ -19,6 +19,23 @@ from django.core.exceptions import ImproperlyConfigured
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def load_env_file(path):
+    """Carga KEY=valor de path sin pisar lo que ya define el entorno (compose, ECS)."""
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding='utf-8').splitlines():
+        line = line.strip()
+        if line and not line.startswith('#') and '=' in line:
+            key, value = line.split('=', 1)
+            # shortcut: sin comillas ni escapes; basta para example.env, usar python-dotenv si hicieran falta.
+            os.environ.setdefault(key.strip(), value.strip())
+
+
+# backend/.env (copia de example.env) para correr la API fuera de Docker. Las imágenes
+# no lo llevan (.dockerignore) y en el compose mandan las variables del servicio.
+load_env_file(BASE_DIR / '.env')
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -90,7 +107,22 @@ if os.environ.get('POSTGRES_HOST'):
             'NAME': os.environ.get('POSTGRES_DB', 'backoffice'),
             'USER': os.environ.get('POSTGRES_USER', 'backoffice'),
             'PASSWORD': os.environ.get('POSTGRES_PASSWORD', ''),
+            # TLS: 'prefer' en local (el Postgres del compose no lo ofrece) y 'require'
+            # contra RDS. 'verify-full' exigiría empaquetar el certificado raíz de RDS y
+            # pasar 'sslrootcert'; todavía no está, así que de momento solo 'require'.
+            'OPTIONS': {
+                'sslmode': os.environ.get('POSTGRES_SSLMODE', 'prefer'),
+                # Por debajo del timeout del healthcheck (2 s): un Postgres que no
+                # contesta no debe dejar colgada la comprobación.
+                'connect_timeout': 2,
+            },
+            # Conexiones persistentes de 60 s: con 3 workers de gunicorn por tarea de ECS
+            # evitan un handshake (y TLS) por petición sin acercarse al límite de
+            # conexiones de RDS. Se queda corto a propósito: así RDS puede reiniciarse o
+            # hacer failover sin que la API arrastre conexiones muertas mucho tiempo.
             'CONN_MAX_AGE': 60,
+            # Antes de reutilizar una conexión se comprueba que sigue viva; si RDS la
+            # cortó, Django abre otra en vez de devolver un 500.
             'CONN_HEALTH_CHECKS': True,
         }
     }

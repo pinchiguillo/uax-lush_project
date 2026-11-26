@@ -104,6 +104,8 @@ resource "aws_ecs_task_definition" "backend" {
       { name = "POSTGRES_PORT", value = tostring(aws_db_instance.postgres.port) },
       { name = "POSTGRES_DB", value = var.db_name },
       { name = "POSTGRES_USER", value = var.db_username },
+      # RDS fuerza TLS (rds.force_ssl=1); 'require' hace que el cliente también lo exija.
+      { name = "POSTGRES_SSLMODE", value = "require" },
       # Cognito (Bearer). Vacías, la tarea falla al arrancar (fail closed): ver variables.tf.
       { name = "COGNITO_ISSUER", value = var.cognito_issuer },
       { name = "COGNITO_APP_CLIENT_ID", value = var.cognito_app_client_id },
