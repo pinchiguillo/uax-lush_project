@@ -238,8 +238,9 @@ class BackofficeLegalChangeRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = LegalChangeRequest
-        fields = ["uuid", "organization", "organization_name", "kind", "reason", "status", "requested_by",
-                  "created_at", "decided_by", "decided_at", "decision_reason"]
+        fields = ["uuid", "organization", "organization_name", "kind", "reason", "proposed", "status",
+                  "requested_by", "created_at", "decided_by", "decided_at", "decision_reason"]
+        read_only_fields = ["proposed"]
 
 
 class LegalChangeRequestViewSet(mixins.ListModelMixin, BackofficeViewSet):

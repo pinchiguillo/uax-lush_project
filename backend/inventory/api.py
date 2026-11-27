@@ -226,8 +226,11 @@ class CycleCountSerializer(UuidSerializer):
 
     class Meta:
         model = CycleCount
-        fields = ["uuid", "warehouse", "code", "zone", "aisle", "status", "rejection_reason", "lines"]
-        read_only_fields = ["status", "rejection_reason"]
+        fields = [
+            "uuid", "warehouse", "code", "zone", "aisle", "status", "rejection_reason", "counted_by", "created_at",
+            "lines",
+        ]
+        read_only_fields = ["status", "rejection_reason", "counted_by", "created_at"]
         # El UNIQUE (almacén, código) lo prueba UuidSerializer y lo informa en `code`; el validador de DRF lo daría como non_field.
         validators = []
 

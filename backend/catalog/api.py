@@ -33,7 +33,8 @@ class ProductSerializer(UuidSerializer):
 
     class Meta:
         model = Product
-        fields = ["uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "image_url"]
+        fields = ["uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "units_per_pallet", "unit_weight_kg",
+                  "image_url"]
 
     def get_image_url(self, product) -> str | None:
         return signed_url(product.image.name) if product.image else None

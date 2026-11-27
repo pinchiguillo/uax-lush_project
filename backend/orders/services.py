@@ -2,6 +2,7 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.utils import timezone
 
 from common.errors import DomainError
 from inventory.models import StockItem
@@ -71,8 +72,10 @@ class OrderService:
             self._stock.consume_reserved(
                 item=line.reserved_item, quantity=line.quantity, actor=actor, reference=locked.code
             )
-        locked.tracking_reference = tracking_reference
-        return self._finish(locked, OrderStatus.SHIPPED, "order.ship", actor, ["tracking_reference"])
+        # Sin referencia se conserva la que ya tuviera el pedido.
+        locked.tracking_reference = tracking_reference or locked.tracking_reference
+        locked.shipped_at = timezone.now()
+        return self._finish(locked, OrderStatus.SHIPPED, "order.ship", actor, ["tracking_reference", "shipped_at"])
 
     @transaction.atomic
     def cancel(self, order: Order, actor) -> Order:

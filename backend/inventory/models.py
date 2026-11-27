@@ -185,6 +185,7 @@ class AdjustmentReason(models.TextChoices):
     COUNT_ERROR = "COUNT_ERROR"
     DAMAGE = "DAMAGE"
     LOSS = "LOSS"
+    EXPIRED = "EXPIRED"
     OTHER = "OTHER"
 
 

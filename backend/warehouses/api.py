@@ -22,6 +22,12 @@ def check_inbound_dock(dock, warehouse, field: str = "dock"):
         raise serializers.ValidationError({field: ["The dock must be an inbound dock of the receiving warehouse."]})
 
 
+def check_outbound_dock(dock, warehouse, field: str = "dock"):
+    """El muelle de una salida debe ser de salida y estar en el almacén que envía."""
+    if dock is not None and (dock.direction != DockDirection.OUTBOUND or dock.warehouse_id != warehouse.pk):
+        raise serializers.ValidationError({field: ["The dock must be an outbound dock of the shipping warehouse."]})
+
+
 class WarehouseLayoutSerializer(UuidSerializer):
     class Meta:
         model = Warehouse

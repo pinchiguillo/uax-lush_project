@@ -443,12 +443,35 @@ class SettingsTests(ApiCase):
         self.assertEqual(self.actions("settings.update").count(), 1)
 
     def test_legal_fields_are_read_only_but_the_version_still_goes_up(self):
-        OrganizationSettings.objects.update(tax_id="B111", city="Sevilla")
-        body = {"version": 1, "tax_id": "B999", "city": "Madrid", "trade_name": "Acme SL"}
+        OrganizationSettings.objects.update(tax_id="B111", legal_name="Acme SA")
+        body = {"version": 1, "tax_id": "B999", "legal_name": "Otra", "trade_name": "Acme SL"}
         response = self.client.put("/api/organization-settings", body, format="json")
         self.assertEqual(response.status_code, 200, response.content)
         row = OrganizationSettings.objects.get()
-        self.assertEqual((row.tax_id, row.city, row.trade_name, row.version), ("B111", "Sevilla", "Acme SL", 2))
+        self.assertEqual((row.tax_id, row.legal_name, row.trade_name, row.version), ("B111", "Acme SA", "Acme SL", 2))
+
+    def test_admin_edits_address_and_privacy_but_not_tax_id(self):
+        OrganizationSettings.objects.update(tax_id="B111", legal_name="Acme SL")
+        body = {
+            "version": 1, "tax_id": "B999", "legal_name": "Otra", "country_code": "FR", "fiscal_address": "Calle 1",
+            "address_line2": "2B", "postal_code": "41001", "city": "Sevilla", "province": "Sevilla",
+            "privacy_email": "dpo@acme.test", "billing_contact_name": "Ana",
+        }
+        response = self.client.put("/api/organization-settings", body, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        row = OrganizationSettings.objects.get()
+        self.assertEqual((row.tax_id, row.legal_name, row.country_code), ("B111", "Acme SL", "ES"))
+        self.assertEqual(
+            (row.fiscal_address, row.address_line2, row.postal_code, row.city, row.province, row.privacy_email,
+             row.billing_contact_name),
+            ("Calle 1", "2B", "41001", "Sevilla", "Sevilla", "dpo@acme.test", "Ana"),
+        )
+
+    def test_unknown_province_is_400(self):
+        response = self.client.put("/api/organization-settings", {"version": 1, "province": "Atlantis"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("province", response.json())
+        self.assertEqual(OrganizationSettings.objects.get().version, 1)
 
     def test_a_stale_version_is_409_and_changes_nothing(self):
         self.client.put("/api/organization-settings", {"version": 1, "trade_name": "A"}, format="json")
@@ -468,12 +491,41 @@ class LegalChangeTests(ApiCase):
 
     def test_an_administrator_requests_a_change_and_it_is_audited(self):
         response = self.client.post(
-            "/api/legal-change-requests", {"kind": "IDENTITY", "reason": "Cambio de razón social"}, format="json"
+            "/api/legal-change-requests",
+            {"kind": "IDENTITY", "reason": "Cambio de razón social",
+             "proposed": {"legal_name": "Nueva SL", "tax_id": "B12345674"}},
+            format="json",
         )
         self.assertEqual(response.status_code, 201, response.content)
         request = LegalChangeRequest.objects.get()
         self.assertEqual((request.requested_by, request.status, request.organization), (self.admin, "PENDING", self.org))
         self.assertEqual(self.actions("legal_change.request").get().target_ref, str(request.uuid))
+
+    def post(self, kind, proposed, reason="x"):
+        return self.client.post(
+            "/api/legal-change-requests", {"kind": kind, "reason": reason, "proposed": proposed}, format="json"
+        )
+
+    def test_identity_request_validates_proposed_nif(self):
+        for proposed in ({}, {"legal_name": "Nueva SL"}, {"legal_name": "Nueva SL", "tax_id": "B1234567X"},
+                         {"legal_name": "", "tax_id": "B12345674"}, {"legal_name": "N", "tax_id": "B12345674", "x": 1}):
+            response = self.post("IDENTITY", proposed)
+            self.assertEqual(response.status_code, 400, proposed)
+            self.assertIn("proposed", response.json())
+        response = self.post("PRIVACY", {"legal_name": "N"})
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(LegalChangeRequest.objects.exists())
+        self.assertEqual(self.post("IDENTITY", {"legal_name": "Nueva SL", "tax_id": "b-1234567-4"}).status_code, 201)
+        self.assertEqual(LegalChangeRequest.objects.get().proposed, {"legal_name": "Nueva SL", "tax_id": "B12345674"})
+
+    def test_one_pending_request_per_kind(self):
+        self.assertEqual(self.post("PRIVACY", {}).status_code, 201)
+        response = self.post("PRIVACY", {})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("kind", response.json())
+        self.assertEqual(self.post("IDENTITY", {"legal_name": "N", "tax_id": "B12345674"}).status_code, 201)
+        LegalChangeRequest.objects.filter(kind="PRIVACY").update(status="REJECTED")
+        self.assertEqual(self.post("PRIVACY", {}).status_code, 201)
 
     def test_a_blank_reason_is_400(self):
         for reason in ("", "   "):

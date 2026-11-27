@@ -88,7 +88,7 @@ class ConventionTests(ApiTestCase):
     def test_a_resource_is_named_by_uuid_and_never_by_id(self):
         category = self.create("/api/categories", {"name": "Drinks"})
         product = self.create("/api/products", {"sku": "SKU-1", "name": "Water", "category": category["uuid"]})
-        self.assertEqual(set(product), {"uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "image_url"})
+        self.assertEqual(set(product), {"uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "units_per_pallet", "unit_weight_kg", "image_url"})
         self.assertEqual(product["category"], category["uuid"])
         self.assertEqual(self.client.get(f"/api/products/{product['uuid']}").json(), product)
 
@@ -118,6 +118,16 @@ class ConventionTests(ApiTestCase):
 
 
 class CatalogApiTests(ApiTestCase):
+    def test_unit_weight_must_be_positive(self):
+        for weight in ("0", "-1"):
+            response = self.client.post(
+                "/api/products", {"sku": "S", "name": "N", "unit_weight_kg": weight}, format="json"
+            )
+            self.assertEqual(response.status_code, 400, weight)
+            self.assertIn("unit_weight_kg", response.json())
+        product = self.create("/api/products", {"sku": "S", "name": "N", "unit_weight_kg": "1.250", "units_per_pallet": 40})
+        self.assertEqual((product["unit_weight_kg"], product["units_per_pallet"]), ("1.250", 40))
+
     def test_a_product_can_be_created_changed_and_deleted(self):
         product = self.create("/api/products", {"sku": "SKU-1", "name": "Water"})
         url = f"/api/products/{product['uuid']}"

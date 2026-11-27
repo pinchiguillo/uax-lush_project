@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from uuid import uuid4
 
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
 from django.db.models.functions import Upper
@@ -55,12 +56,18 @@ class Product(models.Model):
     abc_class = models.CharField(max_length=1, choices=AbcClass, default=AbcClass.C)
     image = models.ImageField(null=True, blank=True)
     unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    units_per_pallet = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)])
+    unit_weight_kg = models.DecimalField(max_digits=9, decimal_places=3, null=True, blank=True)
 
     class Meta:
         constraints = [
             models.CheckConstraint(
                 condition=Q(unit_cost__isnull=True) | Q(unit_cost__gte=0), name="product_unit_cost_not_negative",
                 violation_error_message="The unit cost cannot be negative."
+            ),
+            models.CheckConstraint(
+                condition=Q(unit_weight_kg__isnull=True) | Q(unit_weight_kg__gt=0), name="product_unit_weight_positive",
+                violation_error_message="The unit weight must be greater than zero.",
             ),
             # El índice exacto sirve para las búsquedas. El de Upper hace que "ab-1" y "AB-1"
             # sean el mismo SKU dentro de la organización, como ya supone matches_sku.

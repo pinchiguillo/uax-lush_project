@@ -8,6 +8,7 @@ from common.testing import make_location, make_member, make_organization, make_p
 from inventory.models import MovementType, StockItem, StockMovement
 from orders.models import Order, OrderLine, OrderStatus
 from organizations.models import OrgRole
+from warehouses.models import Dock, DockDirection
 
 D = Decimal
 
@@ -67,7 +68,6 @@ class LifecycleTests(OrderCase):
         self.assertEqual(self.pick(order).status_code, 200)
         self.assertEqual(self.act(order, "pack").status_code, 200)
         self.assertTrue(order.lines.get().packed)
-        self.assertEqual(self.act(order, "ship", {"tracking_reference": " "}).status_code, 400)
         self.assertEqual(self.act(order, "ship", {"tracking_reference": "TRK-1"}).status_code, 200)
         order.refresh_from_db()
         self.assertEqual((order.status, order.tracking_reference), (OrderStatus.SHIPPED, "TRK-1"))
@@ -141,6 +141,38 @@ class LifecycleTests(OrderCase):
         self.assertEqual(self.act(order, "cancel").status_code, 403)
         order.refresh_from_db()
         self.assertEqual(order.status, OrderStatus.PENDING)
+
+
+class NewFieldsTests(OrderCase):
+    def test_order_dock_must_be_outbound_of_its_warehouse(self):
+        other = make_warehouse("WH2", self.org)
+        docks = {
+            "inbound": Dock.objects.create(warehouse=self.wh, code="D1", direction=DockDirection.INBOUND),
+            "foreign": Dock.objects.create(warehouse=other, code="D2", direction=DockDirection.OUTBOUND),
+            "ok": Dock.objects.create(warehouse=self.wh, code="D3", direction=DockDirection.OUTBOUND),
+        }
+        order = self.order()
+        url = f"/api/orders/{order.uuid}"
+        for name in ("inbound", "foreign"):
+            response = self.client.patch(url, {"dock": str(docks[name].uuid)}, format="json")
+            self.assertEqual(response.status_code, 400, name)
+            self.assertIn("dock", response.json())
+        body = {"dock": str(docks["ok"].uuid), "customer": "Ana", "carrier": "SEUR", "service": "24h", "notes": "n"}
+        response = self.client.patch(url, body, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["dock"], str(docks["ok"].uuid))
+
+    def test_ship_without_tracking_sets_shipped_at(self):
+        order = self.order()
+        self.wave(order)
+        self.pick(order)
+        self.act(order, "pack")
+        response = self.act(order, "ship")
+        self.assertEqual(response.status_code, 200, response.content)
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.tracking_reference), (OrderStatus.SHIPPED, ""))
+        self.assertIsNotNone(order.shipped_at)
+        self.assertIsNotNone(response.json()["shipped_at"])
 
 
 class EditOnlyWhilePendingTests(OrderCase):

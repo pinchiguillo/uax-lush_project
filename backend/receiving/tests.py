@@ -61,6 +61,18 @@ class ReceptionTests(ReceptionCase):
         self.assertEqual(StockMovement.objects.filter(movement_type=MovementType.ENTRY).count(), 2)
         self.assertEqual(AuditLog.objects.filter(action="reception.confirm", warehouse=self.wh).count(), 1)
 
+    def test_confirm_sets_received_at_and_by(self):
+        reception = Reception.objects.get(uuid=self.create(asn="ASN-1", carrier="DHL").json()["uuid"])
+        self.assertEqual((reception.asn, reception.carrier, reception.received_at), ("ASN-1", "DHL", None))
+        response = self.client.post(
+            f"/api/receptions/{reception.uuid}/confirm", self.confirm_body(reception, "10", "5"), format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        reception.refresh_from_db()
+        self.assertEqual(reception.received_by, self.user)
+        self.assertIsNotNone(reception.received_at)
+        self.assertEqual(response.json()["received_by"], str(self.user.uuid))
+
     def test_zero_lines_are_skipped_and_double_confirm_is_400(self):
         reception = Reception.objects.get(uuid=self.create().json()["uuid"])
         body = self.confirm_body(reception, "10", "0")

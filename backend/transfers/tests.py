@@ -58,6 +58,17 @@ class TransferCase(APITestCase):
 
 
 class TransferTests(TransferCase):
+    def test_transfer_records_creator(self):
+        response = self.client.post("/api/transfers", {
+            "code": "TR-9", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+            "instructions": "Fragile", "created_by": str(self.src_op.uuid), "lines": [],
+        }, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        transfer = Transfer.objects.get(uuid=response.json()["uuid"])
+        self.assertEqual((transfer.created_by, transfer.instructions), (self.manager, "Fragile"))
+        self.assertEqual(response.json()["created_by"], str(self.manager.uuid))
+        self.assertIn("created_at", response.json())
+
     def test_transfer_line_over_available_is_error_and_confirm_is_400(self):
         transfer = self.transfer("11")
         issues = self.client.get(f"/api/transfers/{transfer.uuid}/validate").json()
