@@ -9,7 +9,7 @@ from django.utils import timezone
 from catalog.models import Lot, Product
 from common.append_only import AppendOnlyModel
 from common.errors import DomainError
-from warehouses.models import Location, Warehouse
+from warehouses.models import Location, Warehouse, Zone
 
 ZERO = Decimal("0")
 
@@ -110,9 +110,12 @@ class StockPolicy(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["product", "warehouse"], name="stockpolicy_unique_pair"),
-            models.CheckConstraint(condition=Q(min_qty__gte=0), name="stockpolicy_min_not_negative"),
-            models.CheckConstraint(condition=Q(max_qty__gte=F("min_qty")), name="stockpolicy_max_not_below_min"),
+            models.UniqueConstraint(fields=["product", "warehouse"], name="stockpolicy_unique_pair",
+                violation_error_message="This product already has a stock policy in this warehouse."),
+            models.CheckConstraint(condition=Q(min_qty__gte=0), name="stockpolicy_min_not_negative",
+                violation_error_message="The minimum quantity cannot be negative."),
+            models.CheckConstraint(condition=Q(max_qty__gte=F("min_qty")), name="stockpolicy_max_not_below_min",
+                violation_error_message="The maximum quantity cannot be below the minimum."),
         ]
 
     def is_below_min(self, quantity: Decimal) -> bool:
@@ -175,4 +178,102 @@ class StockMovement(AppendOnlyModel):
         indexes = [
             models.Index(fields=["warehouse", "occurred_at"], name="movement_warehouse_time"),
             models.Index(fields=["product", "occurred_at"], name="movement_product_time"),
+        ]
+
+
+class AdjustmentReason(models.TextChoices):
+    COUNT_ERROR = "COUNT_ERROR"
+    DAMAGE = "DAMAGE"
+    LOSS = "LOSS"
+    OTHER = "OTHER"
+
+
+class AdjustmentStatus(models.TextChoices):
+    PROPOSED = "PROPOSED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class StockAdjustment(models.Model):
+    """Corrección de stock propuesta por un operario. Solo al aprobarla se registra el movimiento."""
+
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    stock_item = models.ForeignKey(StockItem, on_delete=models.PROTECT, related_name="adjustments")
+    delta = models.DecimalField(max_digits=14, decimal_places=3)
+    reason = models.CharField(max_length=20, choices=AdjustmentReason)
+    justification = models.TextField()
+    proposed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    status = models.CharField(max_length=10, choices=AdjustmentStatus, default=AdjustmentStatus.PROPOSED)
+    rejection_reason = models.TextField(blank=True)
+    movement = models.ForeignKey(StockMovement, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=~Q(delta=0), name="adjustment_delta_not_zero",
+                violation_error_message="The adjustment cannot be zero."),
+            models.CheckConstraint(condition=~Q(justification=""), name="adjustment_justification_not_blank",
+                violation_error_message="The adjustment needs a justification."),
+        ]
+
+
+class CountStatus(models.TextChoices):
+    OPEN = "OPEN"
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class CycleCount(models.Model):
+    """Recuento de una zona o de un pasillo. Sus líneas son la foto del stock al empezar."""
+
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="cycle_counts")
+    code = models.CharField(max_length=40)
+    # El alcance es una zona o un pasillo del almacén, nunca los dos.
+    zone = models.ForeignKey(Zone, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    aisle = models.CharField(max_length=10, blank=True)
+    counted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    status = models.CharField(max_length=20, choices=CountStatus, default=CountStatus.OPEN)
+    rejection_reason = models.TextField(blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["warehouse", "code"], name="cyclecount_code_unique_per_warehouse",
+                violation_error_message="A count with this code already exists in the warehouse."),
+            models.CheckConstraint(
+                condition=(Q(zone__isnull=False) & Q(aisle="")) | (Q(zone__isnull=True) & ~Q(aisle="")),
+                name="cyclecount_zone_xor_aisle",
+                violation_error_message="Provide exactly one of zone or aisle.",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.code
+
+
+class CountLine(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    count = models.ForeignKey(CycleCount, on_delete=models.CASCADE, related_name="lines")
+    location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="+")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="+")
+    lot = models.ForeignKey(Lot, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    expected_qty = models.DecimalField(max_digits=14, decimal_places=3)
+    counted_qty = models.DecimalField(max_digits=14, decimal_places=3, null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(counted_qty__isnull=True) | Q(counted_qty__gte=0),
+                name="countline_counted_not_negative",
+                violation_error_message="The counted quantity cannot be negative."),
         ]

@@ -12,6 +12,10 @@ class User(AbstractUser):
     """
 
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    auto_enter_last_organization = models.BooleanField(default=False)
+    last_organization = models.ForeignKey(
+        "organizations.Organization", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
 
 
 class CognitoIdentity(models.Model):

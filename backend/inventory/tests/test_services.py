@@ -218,3 +218,50 @@ class ConcurrencyTests(CommittingTestCase):
         self.assertEqual(order, ["entry", "block"])
         with self.assertRaises(LocationBlocked):
             StockSvc().register_entry(warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc, actor=user)
+
+
+class AdjustAndStatusTests(TestCase):
+    def setUp(self):
+        self.svc = StockSvc(EventBus())
+        self.user = make_user()
+        self.wh = make_warehouse()
+        self.loc = make_location(self.wh, "WH1-A-01")
+        self.product = make_product()
+        self.svc.register_entry(
+            warehouse=self.wh, sku="SKU-1", quantity=D("10"), location=self.loc, actor=self.user
+        )
+        self.item = StockItem.objects.get()
+
+    def test_adjust_up_records_an_adjustment_into_the_location_with_its_justification(self):
+        movement = self.svc.adjust(self.item, D("3"), self.user, "Found a box")
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand, D("13"))
+        self.assertEqual((movement.movement_type, movement.to_location, movement.from_location),
+                         (MovementType.ADJUSTMENT, self.loc, None))
+        self.assertEqual((movement.quantity, movement.justification), (D("3"), "Found a box"))
+
+    def test_adjust_down_leaves_from_location_and_cannot_touch_reserved_units(self):
+        self.item.reserve(D("4"))
+        self.item.save()
+        movement = self.svc.adjust(self.item, D("-6"), self.user, "Damaged")
+        self.assertEqual((movement.from_location, movement.to_location, movement.quantity), (self.loc, None, D("6")))
+        with self.assertRaises(DomainError):
+            self.svc.adjust(self.item, D("-1"), self.user, "Too much")
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand, D("4"))
+
+    def test_adjust_by_zero_is_refused(self):
+        with self.assertRaises(DomainError):
+            self.svc.adjust(self.item, D("0"), self.user, "Nothing")
+
+    def test_unblock_clears_the_block(self):
+        self.svc.block_location(location=self.loc, reason="Rack", actor=self.user)
+        self.svc.unblock_location(location=self.loc, actor=self.user)
+        self.loc.refresh_from_db()
+        self.assertFalse(self.loc.is_blocked)
+        self.assertEqual(self.loc.block_reason, "")
+
+    def test_set_item_status_holds_the_stock_back(self):
+        self.svc.set_item_status(self.item, StockStatus.QC_HOLD, self.user)
+        self.item.refresh_from_db()
+        self.assertEqual((self.item.status, self.item.available), (StockStatus.QC_HOLD, D("0")))

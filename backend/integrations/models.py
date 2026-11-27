@@ -24,6 +24,7 @@ class ChannelConnection(models.Model):
     """
 
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
     kind = models.CharField(max_length=10, choices=ConnectionKind)
     platform = models.CharField(max_length=30)
     status = models.CharField(max_length=10, choices=ConnectionStatus, default=ConnectionStatus.ACTIVE)

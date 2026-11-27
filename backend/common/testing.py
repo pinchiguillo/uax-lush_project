@@ -7,15 +7,29 @@ from django.test import TransactionTestCase
 
 from accounts.models import User
 from catalog.models import Lot, Product
+from organizations.models import Membership, Organization, WarehouseAccess
 from warehouses.models import Location, Warehouse, Zone, ZoneType
+
+
+def make_organization(name: str = "Org") -> Organization:
+    return Organization.objects.get_or_create(name=name)[0]
 
 
 def make_user(username: str = "ana") -> User:
     return User.objects.create(username=username)
 
 
-def make_warehouse(code: str = "WH1") -> Warehouse:
-    warehouse = Warehouse.objects.create(code=code, name=f"Warehouse {code}")
+def make_member(user: User, organization: Organization, role: str, warehouses: dict | None = None) -> Membership:
+    membership = Membership.objects.create(user=user, organization=organization, role=role)
+    for warehouse, warehouse_role in (warehouses or {}).items():
+        WarehouseAccess.objects.create(membership=membership, warehouse=warehouse, role=warehouse_role)
+    return membership
+
+
+def make_warehouse(code: str = "WH1", organization: Organization | None = None) -> Warehouse:
+    warehouse = Warehouse.objects.create(
+        code=code, name=f"Warehouse {code}", organization=organization or make_organization()
+    )
     Zone.objects.create(warehouse=warehouse, zone_type=ZoneType.STORAGE, name="Storage")
     return warehouse
 
@@ -27,8 +41,10 @@ def make_location(warehouse: Warehouse, code: str) -> Location:
     )
 
 
-def make_product(sku: str = "SKU-1", **extra) -> Product:
-    return Product.objects.create(sku=sku, name=f"Product {sku}", **extra)
+def make_product(sku: str = "SKU-1", organization: Organization | None = None, **extra) -> Product:
+    return Product.objects.create(
+        sku=sku, name=f"Product {sku}", organization=organization or make_organization(), **extra
+    )
 
 
 def make_lot(product: Product, code: str, expires: date | None = None) -> Lot:

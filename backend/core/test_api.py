@@ -15,10 +15,13 @@ from alerts.models import Alert
 from audit.models import AuditLog
 from catalog.models import Category, Product
 from common.api import exception_handler
-from common.testing import make_location, make_lot, make_product, make_user, make_warehouse
-from integrations.models import OutboxEvent
+from common.testing import (
+    make_location, make_lot, make_member, make_organization, make_product, make_user, make_warehouse,
+)
+from integrations.models import ChannelConnection
 from inventory.models import MovementType, StockItem, StockMovement
 from orders.models import Order, OrderStatus
+from organizations.models import OrgRole
 from warehouses.models import Location, Warehouse
 
 D = Decimal
@@ -37,7 +40,7 @@ def api_routes():
 
     for route in walk(get_resolver().url_patterns):
         if route.startswith("api/"):
-            route = re.sub(r"\(\?P<uuid>[^)]*\)", str(uuid4()), route)
+            route = re.sub(r"\(\?P<\w*uuid>[^)]*\)", str(uuid4()), route)
             yield "/" + route.replace("^", "").replace("$", "")
 
 
@@ -53,7 +56,10 @@ class AuthenticationTests(APITestCase):
                     self.assertIn(response.status_code, (401, 403))
 
     def test_a_logged_in_session_is_accepted(self):
-        self.client.force_login(make_user())
+        user, org = make_user(), make_organization()
+        make_member(user, org, OrgRole.VIEWER)
+        self.client.force_login(user)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(org.uuid))
         self.assertEqual(self.client.get("/api/categories").status_code, 200)
 
     def test_a_write_with_a_session_needs_the_csrf_token(self):
@@ -66,8 +72,11 @@ class AuthenticationTests(APITestCase):
 
 class ApiTestCase(APITestCase):
     def setUp(self):
+        self.org = make_organization()
         self.user = make_user()
+        make_member(self.user, self.org, OrgRole.ADMINISTRATOR)
         self.client.force_login(self.user)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
 
     def create(self, path, body):
         response = self.client.post(path, body, format="json")
@@ -79,12 +88,13 @@ class ConventionTests(ApiTestCase):
     def test_a_resource_is_named_by_uuid_and_never_by_id(self):
         category = self.create("/api/categories", {"name": "Drinks"})
         product = self.create("/api/products", {"sku": "SKU-1", "name": "Water", "category": category["uuid"]})
-        self.assertEqual(set(product), {"uuid", "sku", "ean", "name", "category", "supplier", "abc_class"})
+        self.assertEqual(set(product), {"uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "image_url"})
         self.assertEqual(product["category"], category["uuid"])
         self.assertEqual(self.client.get(f"/api/products/{product['uuid']}").json(), product)
 
     def test_lists_are_paginated_with_a_limit_on_the_page_size(self):
-        Category.objects.bulk_create([Category(name=f"C{n:03}") for n in range(205)])
+        org = make_organization()
+        Category.objects.bulk_create([Category(name=f"C{n:03}", organization=org) for n in range(205)])
         page = self.client.get("/api/categories?limit=2&offset=2").json()
         self.assertEqual((page["count"], [c["name"] for c in page["results"]]), (205, ["C002", "C003"]))
         self.assertIn("offset=4", page["next"])
@@ -123,11 +133,22 @@ class CatalogApiTests(ApiTestCase):
         same = self.client.post("/api/products", {"sku": "ab-1", "name": "Other"}, format="json")
         self.assertEqual((same.status_code, "sku" in same.json()), (400, True))
         other_case = self.client.post("/api/products", {"sku": "AB-1", "name": "Other"}, format="json")
-        self.assertEqual((other_case.status_code, "non_field_errors" in other_case.json()), (400, True))
+        self.assertEqual((other_case.status_code, "sku" in other_case.json()), (400, True))
         # El propio producto sí puede cambiar las mayúsculas de su SKU.
         response = self.client.patch(f"/api/products/{product['uuid']}", {"sku": "AB-1"}, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Product.objects.get().sku, "AB-1")
+
+    def test_a_repeated_name_or_code_is_reported_on_its_field(self):
+        for path, field, body in (
+            ("/api/warehouses", "code", {"code": "WH9", "name": "Main"}),
+            ("/api/categories", "name", {"name": "Drinks"}),
+            ("/api/suppliers", "name", {"name": "Acme"}),
+        ):
+            with self.subTest(path=path):
+                self.create(path, body)
+                response = self.client.post(path, body, format="json")
+                self.assertEqual((response.status_code, field in response.json()), (400, True))
 
     def test_an_ean_must_be_made_of_digits(self):
         for n, (ean, expected) in enumerate((("12AB", 400), ("1234567", 400), ("12345678", 201), ("", 201))):
@@ -138,11 +159,11 @@ class CatalogApiTests(ApiTestCase):
                 self.assertEqual(response.status_code, expected)
 
     def test_a_category_that_is_in_use_cannot_be_deleted(self):
-        category = Category.objects.create(name="Drinks")
+        category = Category.objects.create(name="Drinks", organization=make_organization())
         make_product(category=category)
         self.assertEqual(self.client.delete(f"/api/categories/{category.uuid}").status_code, 409)
         self.assertTrue(Category.objects.filter(pk=category.pk).exists())
-        unused = Category.objects.create(name="Empty")
+        unused = Category.objects.create(name="Empty", organization=make_organization())
         self.assertEqual(self.client.delete(f"/api/categories/{unused.uuid}").status_code, 204)
 
     def test_a_lot_code_is_unique_per_product(self):
@@ -275,6 +296,16 @@ class IntegrationApiTests(ApiTestCase):
         self.assertEqual(changed.json()["created_at"], created["created_at"])
         self.assertEqual(self.client.delete(url).status_code, 204)
 
+    def test_secret_ref_is_read_only_in_the_app_api(self):
+        body = {"kind": "ESHOP", "platform": "shopify", "secret_ref": "SHOPIFY_TOKEN"}
+        created = self.create("/api/channel-connections", body)
+        self.assertEqual(created["secret_ref"], "")
+        row = ChannelConnection.objects.get(uuid=created["uuid"])
+        ChannelConnection.objects.filter(pk=row.pk).update(secret_ref="FROM_STAFF")
+        self.client.patch(f"/api/channel-connections/{row.uuid}", {"secret_ref": "HACK", "status": "REVOKED"}, format="json")
+        row.refresh_from_db()
+        self.assertEqual((row.secret_ref, row.status), ("FROM_STAFF", "REVOKED"))
+
 
 class ReadOnlyResourceTests(ApiTestCase):
     def one_row_of_each(self):
@@ -282,7 +313,6 @@ class ReadOnlyResourceTests(ApiTestCase):
         location = make_location(warehouse, "WH1-A-01")
         product = make_product()
         return {
-            "users": self.user,
             "stock-items": StockItem.objects.create(location=location, product=product, on_hand=D("5")),
             "stock-movements": StockMovement.objects.create(
                 warehouse=warehouse, movement_type=MovementType.ENTRY, product=product, quantity=D("5"),
@@ -291,9 +321,9 @@ class ReadOnlyResourceTests(ApiTestCase):
             "alerts": Alert.objects.create(
                 warehouse=warehouse, alert_type="OUT_OF_STOCK", severity="CRITICAL", target_ref="SKU-1"
             ),
-            "outbox-events": OutboxEvent.objects.create(topic="stock.changed", payload={"sku": "SKU-1"}),
             "audit-logs": AuditLog.append(
-                action="stock.entry", target_ref="SKU-1", actor_id=self.user.pk, warehouse_id=warehouse.pk
+                action="stock.entry", target_ref="SKU-1", actor_id=self.user.pk, warehouse_id=warehouse.pk,
+                organization=self.org,
             ),
         }
 
@@ -316,10 +346,6 @@ class ReadOnlyResourceTests(ApiTestCase):
                 with self.subTest(path=path, method=method):
                     self.assertEqual(getattr(self.client, method)(url, {}, format="json").status_code, 405)
 
-    def test_a_user_shows_no_credentials(self):
-        user = self.client.get(f"/api/users/{self.user.uuid}").json()
-        self.assertEqual(set(user), {"uuid", "username", "first_name", "last_name"})
-
 
 class QueryCountTests(ApiTestCase):
     def queries(self, path):
@@ -331,7 +357,7 @@ class QueryCountTests(ApiTestCase):
         warehouse = make_warehouse()
 
         def add_row(n):
-            product = make_product(f"SKU-{n}", category=Category.objects.create(name=f"Category {n}"))
+            product = make_product(f"SKU-{n}", category=Category.objects.create(name=f"Category {n}", organization=make_organization()))
             location = make_location(warehouse, f"WH1-A-{n:02}")
             make_lot(product, f"L{n}")
             StockItem.objects.create(location=location, product=product, on_hand=D("5"))

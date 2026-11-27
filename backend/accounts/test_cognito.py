@@ -21,6 +21,8 @@ from rest_framework.test import APIClient, APITestCase
 
 from accounts import cognito
 from accounts.models import CognitoIdentity, User
+from common.testing import make_member, make_organization, make_user
+from organizations.models import OrgRole
 
 ISSUER = "https://cognito.test/local_lush"
 CLIENT_ID = "test-client-123"
@@ -281,6 +283,35 @@ class LinkUserTests(TestCase):
         self.assertNotEqual(a.pk, b.pk)
         self.assertEqual(User.objects.count(), 2)
 
+    def test_a_verified_email_and_the_names_are_saved_on_every_authentication(self):
+        claims = {"iss": ISSUER, "sub": "abc", "username": "ana", "email": "ana@lush.test",
+                  "email_verified": "True", "given_name": "Ana", "family_name": "Pérez"}
+        user = cognito.get_or_link_user(claims)
+        user.refresh_from_db()
+        self.assertEqual((user.email, user.first_name, user.last_name), ("ana@lush.test", "Ana", "Pérez"))
+        # Un correo nuevo en una autenticación posterior lo actualiza, y solo guarda lo que cambia.
+        with self.assertNumQueries(2):  # busca la identidad y guarda el correo
+            cognito.get_or_link_user({**claims, "email": "ana2@lush.test", "email_verified": True})
+        user.refresh_from_db()
+        self.assertEqual(user.email, "ana2@lush.test")
+
+    def test_a_name_saved_by_the_user_survives_the_next_authentication(self):
+        claims = {"iss": ISSUER, "sub": "abc", "username": "ana", "given_name": "Ana", "family_name": "Pérez"}
+        user = cognito.get_or_link_user(claims)
+        user.first_name = "Anita"
+        user.save()
+        cognito.get_or_link_user({**claims, "given_name": "Otra"})
+        user.refresh_from_db()
+        self.assertEqual((user.first_name, user.last_name), ("Anita", "Pérez"))
+
+    def test_an_unverified_email_is_never_saved(self):
+        for verified in (False, "false", None):
+            with self.subTest(verified=verified):
+                claims = {"iss": ISSUER, "sub": f"s-{verified}", "username": f"u{verified}", "email": "x@lush.test"}
+                if verified is not None:
+                    claims["email_verified"] = verified
+                self.assertEqual(cognito.get_or_link_user(claims).email, "")
+
     def test_a_username_collision_still_links_a_distinct_user(self):
         cognito.get_or_link_user({"iss": ISSUER, "sub": "sub-one-1111", "username": "ana"})
         other = cognito.get_or_link_user({"iss": ISSUER, "sub": "sub-two-2222", "username": "ana"})
@@ -305,6 +336,13 @@ class BearerApiTests(FakeJwksMixin, APITestCase):
         super().setUp()
         cognito.set_jwks_client(self.jwks_client)
         self.addCleanup(cognito.set_jwks_client, None)
+        self.org = make_organization()
+
+    def link_member(self):
+        # El usuario del token ya existe y es miembro, para que la API acepte la cabecera de organización.
+        user = make_user("sub-1")
+        CognitoIdentity.objects.create(user=user, issuer=ISSUER, sub="sub-1")
+        make_member(user, self.org, OrgRole.ADMINISTRATOR)
 
     def test_without_a_token_the_api_answers_401(self):
         response = self.client.get("/api/categories")
@@ -320,14 +358,16 @@ class BearerApiTests(FakeJwksMixin, APITestCase):
         self.assertTrue(response["WWW-Authenticate"].startswith("Bearer"))
 
     def test_a_valid_token_is_accepted_and_links_the_user(self):
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}")
+        self.link_member()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}", HTTP_X_ORGANIZATION=str(self.org.uuid))
         self.assertEqual(self.client.get("/api/categories").status_code, 200)
         self.assertEqual(CognitoIdentity.objects.filter(issuer=ISSUER, sub="sub-1").count(), 1)
 
     def test_a_write_with_a_bearer_token_needs_no_csrf(self):
         # Sin SessionAuthentication no hay CSRF: la escritura funciona aun exigiéndolo el cliente.
         client = APIClient(enforce_csrf_checks=True)
-        client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}")
+        self.link_member()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}", HTTP_X_ORGANIZATION=str(self.org.uuid))
         response = client.post("/api/categories", {"name": "Drinks"}, format="json")
         self.assertEqual(response.status_code, 201, response.content)
 

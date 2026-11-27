@@ -7,10 +7,33 @@ from django.db.models import Q
 
 class Warehouse(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
-    code = models.CharField(max_length=20, unique=True)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=20)
     name = models.CharField(max_length=120)
     city = models.CharField(max_length=80, blank=True)
     color_index = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    # Plano del almacén tal como lo dibuja el cliente: el servidor no mira su forma interna.
+    layout = models.JSONField(default=dict, blank=True)
+    occupancy_warning_pct = models.PositiveSmallIntegerField(default=85)
+    expiry_warning_days = models.PositiveSmallIntegerField(default=30)
+    expiry_critical_days = models.PositiveSmallIntegerField(default=7)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "code"], name="warehouse_code_unique_per_org",
+                violation_error_message="A warehouse with this code already exists in the organization."),
+            models.CheckConstraint(
+                condition=Q(occupancy_warning_pct__gte=0, occupancy_warning_pct__lte=100),
+                name="warehouse_occupancy_pct_range",
+                violation_error_message="The occupancy warning must be between 0 and 100.",
+            ),
+            models.CheckConstraint(
+                condition=Q(expiry_critical_days__lte=models.F("expiry_warning_days")),
+                name="warehouse_expiry_critical_within_warning",
+                violation_error_message="The critical expiry days cannot exceed the warning days.",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.code
@@ -33,7 +56,8 @@ class Zone(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["warehouse", "name"], name="zone_name_unique_per_warehouse"),
+            models.UniqueConstraint(fields=["warehouse", "name"], name="zone_name_unique_per_warehouse",
+                violation_error_message="This warehouse already has a zone with this name."),
         ]
 
     def __str__(self) -> str:
@@ -48,9 +72,10 @@ class LocationStatus(models.TextChoices):
 class Location(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     zone = models.ForeignKey(Zone, on_delete=models.CASCADE, related_name="locations")
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
     # Único dentro del cliente. Las etiquetas llevan el prefijo del almacén, así que no
     # hace falta repetir el almacén en esta tabla.
-    code = models.CharField(max_length=30, unique=True)
+    code = models.CharField(max_length=30)
     aisle = models.CharField(max_length=10, blank=True)
     module = models.CharField(max_length=10, blank=True)
     level = models.CharField(max_length=10, blank=True)
@@ -64,17 +89,28 @@ class Location(models.Model):
 
     class Meta:
         constraints = [
+            models.UniqueConstraint(fields=["organization", "code"], name="location_code_unique_per_org",
+                violation_error_message="A location with this code already exists in the organization."),
             # Regla de negocio del UC-12: un bloqueo siempre tiene un motivo.
             models.CheckConstraint(
                 condition=Q(status="AVAILABLE") | ~Q(block_reason=""),
                 name="location_block_needs_reason",
+                violation_error_message="A blocked location needs a reason.",
             ),
-            models.CheckConstraint(condition=Q(max_weight_kg__gt=0), name="location_weight_positive"),
-            models.CheckConstraint(condition=Q(volume_m3__gt=0), name="location_volume_positive"),
+            models.CheckConstraint(condition=Q(max_weight_kg__gt=0), name="location_weight_positive",
+                violation_error_message="The maximum weight must be greater than zero."),
+            models.CheckConstraint(condition=Q(volume_m3__gt=0), name="location_volume_positive",
+                violation_error_message="The volume must be greater than zero."),
         ]
 
     def __str__(self) -> str:
         return self.code
+
+    def save(self, *args, **kwargs):
+        # La ubicación es de la organización de su almacén; así nadie tiene que repetirla.
+        if self.organization_id is None:
+            self.organization_id = self.zone.warehouse.organization_id
+        super().save(*args, **kwargs)
 
     @property
     def warehouse(self) -> Warehouse:
@@ -97,3 +133,24 @@ class Location(models.Model):
         self.block_reason = ""
         self.blocked_by = None
         self.save(update_fields=["status", "block_reason", "blocked_by"])
+
+
+class DockDirection(models.TextChoices):
+    INBOUND = "INBOUND"
+    OUTBOUND = "OUTBOUND"
+
+
+class Dock(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="docks")
+    code = models.CharField(max_length=20)
+    direction = models.CharField(max_length=10, choices=DockDirection)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["warehouse", "code"], name="dock_code_unique_per_warehouse",
+                violation_error_message="This warehouse already has a dock with this code."),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.warehouse.code}/{self.code}"

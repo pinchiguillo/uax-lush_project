@@ -35,11 +35,11 @@ class StockSvc:
     @transaction.atomic
     def register_entry(
         self, *, warehouse: Warehouse, sku: str, quantity: Decimal, location: Location, actor,
-        lot_code: str = "", expires_at=None, reference: str = "",
+        lot_code: str = "", expires_at=None, reference: str = "", movement_type=MovementType.ENTRY,
     ) -> StockMovement:
         self._check_positive(quantity)
         location = self._lock_location(location, warehouse)
-        product = Product.objects.get(sku=sku)
+        product = Product.objects.get(organization=warehouse.organization, sku=sku)
         lot = None
         if lot_code:
             lot, _ = Lot.objects.get_or_create(
@@ -49,7 +49,7 @@ class StockSvc:
         item.increase(quantity)
         item.save(update_fields=["on_hand"])
         return self._record(
-            MovementType.ENTRY, warehouse, product, lot, quantity, actor,
+            movement_type, warehouse, product, lot, quantity, actor,
             to_location=location, reference=reference,
         )
 
@@ -60,7 +60,7 @@ class StockSvc:
     ) -> list[StockMovement]:
         """Saca la cantidad de tantas ubicaciones como haga falta, empezando por la caducidad más próxima."""
         self._check_positive(quantity)
-        product = Product.objects.get(sku=sku)
+        product = Product.objects.get(organization=warehouse.organization, sku=sku)
         # Primero se decide de dónde sale todo. Solo si se cubre la cantidad entera
         # se escribe algo, así que una salida rechazada no deja rastro.
         plan, remaining = [], quantity
@@ -139,7 +139,9 @@ class StockSvc:
         locked.save(update_fields=["reserved"])
 
     @transaction.atomic
-    def consume_reserved(self, *, item: StockItem, quantity: Decimal, actor, reference: str = "") -> StockMovement:
+    def consume_reserved(
+        self, *, item: StockItem, quantity: Decimal, actor, reference: str = "", movement_type=MovementType.EXIT
+    ) -> StockMovement:
         """Convierte una reserva en una salida."""
         self._lock_locations([item.location_id])
         locked = StockItem.objects.select_for_update(of=("self",)).select_related("location__zone").get(pk=item.pk)
@@ -152,7 +154,7 @@ class StockSvc:
         locked.decrease(quantity)
         locked.save(update_fields=["reserved", "on_hand"])
         return self._record(
-            MovementType.EXIT, locked.location.zone.warehouse, locked.product, locked.lot, quantity, actor,
+            movement_type, locked.location.zone.warehouse, locked.product, locked.lot, quantity, actor,
             from_location=locked.location, reference=reference,
         )
 
@@ -162,6 +164,41 @@ class StockSvc:
         # Espera a que acaben las operaciones que ya tienen la ubicación bloqueada.
         self._lock_locations([location.pk])
         location.block(reason, actor)
+
+    @transaction.atomic
+    def unblock_location(self, *, location: Location, actor) -> None:
+        self._lock_locations([location.pk])
+        location.unblock()
+
+    # ------------------------------------------------------------------ estado
+    @transaction.atomic
+    def set_item_status(self, item: StockItem, status: str, actor) -> StockItem:
+        self._lock_locations([item.location_id])
+        locked = StockItem.objects.select_for_update(of=("self",)).select_related("location").get(pk=item.pk)
+        locked.status = status
+        locked.save(update_fields=["status"])
+        return locked
+
+    # ----------------------------------------------------------------- ajustes
+    @transaction.atomic
+    def adjust(
+        self, item: StockItem, delta: Decimal, actor, justification: str, movement_type=MovementType.ADJUSTMENT
+    ) -> StockMovement:
+        """Corrige la cantidad de una fila: sube con delta > 0 y baja, sin tocar lo reservado, con delta < 0."""
+        if delta == 0:
+            raise DomainError("The adjustment cannot be zero")
+        self._lock_locations([item.location_id])
+        locked = (
+            StockItem.objects.select_for_update(of=("self",))
+            .select_related("location__zone__warehouse", "product", "lot").get(pk=item.pk)
+        )
+        place = {"to_location": locked.location} if delta > 0 else {"from_location": locked.location}
+        (locked.increase if delta > 0 else locked.decrease)(abs(delta))
+        locked.save(update_fields=["on_hand"])
+        return self._record(
+            movement_type, locked.location.zone.warehouse, locked.product, locked.lot, abs(delta),
+            actor, justification=justification, **place,
+        )
 
     # -------------------------------------------------------------- auxiliares
     @staticmethod

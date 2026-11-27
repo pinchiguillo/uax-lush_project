@@ -1,0 +1,220 @@
+"""Reglas de identidad y acceso: organizaciones, miembros, invitaciones y ajustes.
+
+Cada operación va en una transacción y deja su entrada en la auditoría.
+"""
+from datetime import timedelta
+
+from django.conf import settings
+from django.core.mail import send_mail
+from django.db import transaction
+from django.utils import timezone
+from rest_framework import serializers
+from rest_framework.exceptions import APIException
+
+from accounts.models import User
+from audit.models import AuditLog
+from common.errors import DomainError
+from warehouses.models import Warehouse
+
+from .models import (
+    ROLE_LEVEL, Invitation, InvitationStatus, Membership, Organization, OrganizationSettings, OrgRole,
+    WarehouseAccess,
+)
+
+INVITATION_DAYS = 7
+
+
+class VersionConflict(APIException):
+    status_code = 409
+    default_detail = "The settings changed since they were loaded."
+    default_code = "conflict"
+
+
+def audit(action, target, actor, organization, **extra):
+    AuditLog.append(
+        action=action, target_ref=str(target.uuid), actor_id=actor.pk, organization_id=organization.pk, **extra
+    )
+
+
+def _grant_errors(role, grants):
+    """Un grant de almacén no puede superar al rol de la organización: el 400 señala ese grant."""
+    if grants and role == OrgRole.ADMINISTRATOR:
+        raise DomainError("An administrator already has access to every warehouse.")
+    errors = [
+        {"role": ["A warehouse role cannot be above the organization role."]}
+        if ROLE_LEVEL[g["role"]] > ROLE_LEVEL[role] else {}
+        for g in grants
+    ]
+    if any(errors):
+        raise serializers.ValidationError({"grants": errors})
+
+
+class AccessSvc:
+    # Organizaciones
+
+    @transaction.atomic
+    def create_organization(self, user: User, name: str) -> Organization:
+        org = Organization.objects.create(name=name)
+        Membership.objects.create(user=user, organization=org, role=OrgRole.ADMINISTRATOR)
+        OrganizationSettings.objects.create(organization=org)
+        audit("organization.create", org, user, org)
+        return org
+
+    # Miembros
+
+    def _lock_admins(self, org) -> list[Membership]:
+        # Bloquear las filas de los administradores serializa los cambios que podrían dejar la organización sin ninguno.
+        return list(Membership.objects.select_for_update().filter(organization=org, role=OrgRole.ADMINISTRATOR).order_by("pk"))
+
+    @transaction.atomic
+    def update_member(self, membership, actor, *, role=None, job_title=None) -> Membership:
+        admins = self._lock_admins(membership.organization_id)
+        membership.refresh_from_db()
+        if role is not None:
+            if membership.role == OrgRole.ADMINISTRATOR and role != OrgRole.ADMINISTRATOR and len(admins) <= 1:
+                raise DomainError("The organization must keep at least one administrator.")
+            membership.role = role
+        if job_title is not None:
+            membership.job_title = job_title
+        membership.save()
+        audit("member.update", membership, actor, membership.organization)
+        return membership
+
+    @transaction.atomic
+    def remove_member(self, membership, actor) -> None:
+        admins = self._lock_admins(membership.organization_id)
+        membership.refresh_from_db()
+        if membership.role == OrgRole.ADMINISTRATOR and len(admins) <= 1:
+            raise DomainError("The organization must keep at least one administrator.")
+        User.objects.filter(pk=membership.user_id, last_organization=membership.organization).update(
+            last_organization=None
+        )
+        membership.delete()
+        audit("member.remove", membership, actor, membership.organization)
+
+    @transaction.atomic
+    def set_warehouse_role(self, membership, warehouse, role, actor) -> None:
+        membership = Membership.objects.select_for_update(of=("self",)).select_related("organization").get(pk=membership.pk)
+        if membership.role == OrgRole.ADMINISTRATOR:
+            raise DomainError("An administrator has access to every warehouse.")
+        if ROLE_LEVEL[role] > ROLE_LEVEL[membership.role]:
+            raise serializers.ValidationError({"role": ["A warehouse role cannot be above the organization role."]})
+        WarehouseAccess.objects.update_or_create(membership=membership, warehouse=warehouse, defaults={"role": role})
+        audit("warehouse_access.set", membership, actor, membership.organization, warehouse_id=warehouse.pk)
+
+    # Invitaciones
+
+    @transaction.atomic
+    def create_invitation(self, org, actor, *, email, role, grants=()) -> Invitation:
+        grants = list(grants)
+        _grant_errors(role, grants)
+        if Membership.objects.filter(organization=org, user__email__iexact=email).exists():
+            raise DomainError("That person is already a member.")
+        live = Invitation.objects.select_for_update().filter(
+            organization=org, email__iexact=email, status=InvitationStatus.PENDING
+        ).first()
+        if live is not None:
+            if live.expires_at > timezone.now():
+                raise DomainError("There is already a pending invitation for that email.")
+            # La caducada sigue PENDING y chocaría con la restricción de una viva por correo.
+            live.status = InvitationStatus.REVOKED
+            live.save(update_fields=["status"])
+        invitation = Invitation.objects.create(
+            organization=org, email=email, role=role, grants=grants, invited_by=actor,
+            expires_at=timezone.now() + timedelta(days=INVITATION_DAYS),
+        )
+        audit("invitation.create", invitation, actor, org)
+        self._send_email(invitation)
+        return invitation
+
+    def _pending(self, invitation) -> Invitation:
+        locked = Invitation.objects.select_for_update(of=("self",)).select_related("organization").get(pk=invitation.pk)
+        if locked.status != InvitationStatus.PENDING:
+            raise DomainError("The invitation is not pending.")
+        return locked
+
+    def _live(self, invitation, user) -> Invitation:
+        locked = self._pending(invitation)
+        if locked.expires_at <= timezone.now():
+            raise DomainError("The invitation has expired.")
+        if not user.email or user.email.lower() != locked.email.lower():
+            raise DomainError("The invitation is for another email.")
+        return locked
+
+    @transaction.atomic
+    def revoke_invitation(self, invitation, actor) -> Invitation:
+        locked = self._pending(invitation)
+        locked.status = InvitationStatus.REVOKED
+        locked.save(update_fields=["status"])
+        audit("invitation.revoke", locked, actor, locked.organization)
+        return locked
+
+    @transaction.atomic
+    def resend_invitation(self, invitation, actor, reason: str = "") -> Invitation:
+        """Alarga la caducidad y vuelve a enviar el correo. También lo usa el staff (#58)."""
+        locked = self._pending(invitation)
+        locked.expires_at = timezone.now() + timedelta(days=INVITATION_DAYS)
+        locked.save(update_fields=["expires_at"])
+        # shortcut: AuditLog.reason llega con #58; hasta entonces un motivo no vacío fallaría.
+        extra = {"reason": reason} if reason else {}
+        audit("invitation.resend", locked, actor, locked.organization, **extra)
+        self._send_email(locked)
+        return locked
+
+    @transaction.atomic
+    def accept_invitation(self, invitation, user) -> Membership:
+        locked = self._live(invitation, user)
+        org = locked.organization
+        if Membership.objects.filter(user=user, organization=org).exists():
+            raise DomainError("You are already a member of this organization.")
+        membership = Membership.objects.create(user=user, organization=org, role=locked.role)
+        warehouses = dict(Warehouse.objects.filter(organization=org).values_list("uuid", "pk"))
+        for grant in locked.grants:
+            # Un almacén borrado desde la invitación se ignora.
+            pk = next((v for k, v in warehouses.items() if str(k) == grant["warehouse"]), None)
+            if pk is not None:
+                WarehouseAccess.objects.create(membership=membership, warehouse_id=pk, role=grant["role"])
+        locked.status = InvitationStatus.ACCEPTED
+        locked.save(update_fields=["status"])
+        audit("invitation.accept", locked, user, org)
+        return membership
+
+    @transaction.atomic
+    def reject_invitation(self, invitation, user) -> Invitation:
+        locked = self._live(invitation, user)
+        locked.status = InvitationStatus.REJECTED
+        locked.save(update_fields=["status"])
+        audit("invitation.reject", locked, user, locked.organization)
+        return locked
+
+    def _send_email(self, invitation) -> None:
+        org_name, role, to = invitation.organization.name, invitation.role, invitation.email
+        expires = invitation.expires_at.strftime("%d/%m/%Y")
+        body = (
+            f"Te han invitado a unirte a {org_name} en Lush con el rol {role}.\n\n"
+            f"Entra con este correo para aceptar o rechazar la invitación: {settings.APP_PUBLIC_URL}\n\n"
+            f"La invitación caduca el {expires}."
+        )
+        # Tras el commit: si la transacción se deshace no sale ningún correo. Un fallo del envío no tumba la petición.
+        transaction.on_commit(
+            lambda: send_mail(f"Invitación a {org_name} en Lush", body, None, [to]), robust=True
+        )
+
+    # Ajustes
+
+    @transaction.atomic
+    def update_settings(self, org, actor, data) -> OrganizationSettings:
+        data = dict(data)
+        version = data.pop("version")
+        OrganizationSettings.objects.get_or_create(organization=org)
+        row = OrganizationSettings.objects.select_for_update().get(organization=org)
+        if row.version != version:
+            raise VersionConflict()
+        for field, value in data.items():
+            setattr(row, field, value)
+        row.version += 1
+        row.save()
+        AuditLog.append(
+            action="settings.update", target_ref=str(org.uuid), actor_id=actor.pk, organization_id=org.pk
+        )
+        return row

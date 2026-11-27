@@ -1,36 +1,25 @@
-"""Capa HTTP de las integraciones: las conexiones se configuran y los eventos de salida solo se leen."""
+"""Capa HTTP de las integraciones: las conexiones se configuran."""
 from rest_framework.routers import SimpleRouter
 
-from common.api import UuidReadOnlyViewSet, UuidSerializer, UuidViewSet
+from common.api import OrgViewSet, UuidSerializer
+from organizations.models import OrgRole
 
-from .models import ChannelConnection, OutboxEvent
+from .models import ChannelConnection
 
 
 class ChannelConnectionSerializer(UuidSerializer):
     class Meta:
         model = ChannelConnection
         fields = ["uuid", "kind", "platform", "status", "settings", "secret_ref", "created_at"]
-        read_only_fields = ["created_at"]
+        # secret_ref lo fija el personal (equipo del backoffice): en la API de la app no se escribe y nace vacío.
+        read_only_fields = ["created_at", "secret_ref"]
 
 
-class OutboxEventSerializer(UuidSerializer):
-    class Meta:
-        model = OutboxEvent
-        fields = [
-            "uuid", "topic", "payload", "created_at", "published_at", "attempts", "next_attempt_at", "last_error",
-        ]
-
-
-class ChannelConnectionViewSet(UuidViewSet):
+class ChannelConnectionViewSet(OrgViewSet):
+    write_role = OrgRole.ADMINISTRATOR
     queryset = ChannelConnection.objects.order_by("id")
     serializer_class = ChannelConnectionSerializer
 
 
-class OutboxEventViewSet(UuidReadOnlyViewSet):
-    queryset = OutboxEvent.objects.order_by("-created_at", "-id")
-    serializer_class = OutboxEventSerializer
-
-
 router = SimpleRouter(trailing_slash=False)
 router.register("channel-connections", ChannelConnectionViewSet)
-router.register("outbox-events", OutboxEventViewSet)

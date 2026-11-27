@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -60,24 +61,42 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'corsheaders',
     'rest_framework',
+    'drf_spectacular',
     'core',
     # Módulos de dominio. El orden no importa.
     'accounts',
+    'organizations',
     'catalog',
     'warehouses',
     'inventory',
     'orders',
+    'receiving',
+    'transfers',
     'integrations',
     'alerts',
     'audit',
+    'reports',
 ]
+
+# Enlace a la app en los correos (invitaciones).
+APP_PUBLIC_URL = os.environ.get('APP_PUBLIC_URL', 'http://localhost:5190')
+
+# CORS: lista cerrada de orígenes (coma), vacía por defecto; nunca CORS_ALLOW_ALL_ORIGINS.
+# Sin credenciales: la API usa Bearer, no cookies.
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOW_HEADERS = (*default_headers, 'x-organization')
 
 # Definido antes de la primera migración: cambiarlo después es muy costoso en Django.
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Antes de CommonMiddleware y de cualquier cosa que pueda responder: el preflight
+    # (OPTIONS) no lleva token y lo contesta este middleware.
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -257,6 +276,9 @@ STATIC_URL = 'static/'
 
 # API (Django REST framework)
 
+# Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
+APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
+
 # Solo JSON: el renderer navegable de DRF usa templates.
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
@@ -276,10 +298,28 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ],
     'EXCEPTION_HANDLER': 'common.api.exception_handler',
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
-# Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
-APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
+# Esquema OpenAPI, acordado con el equipo de #58.
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Lush API',
+    'VERSION': APP_VERSION,
+    'SERVE_PERMISSIONS': ['rest_framework.permissions.IsAuthenticated'],
+    'SCHEMA_PATH_PREFIX': '/api/',
+    'PREPROCESSING_HOOKS': ['common.schema.only_api'],
+    'COMPONENT_SPLIT_REQUEST': True,
+    # Los enums que comparten el nombre del campo (rol, status) se nombran para que no choquen.
+    'ENUM_NAME_OVERRIDES': {
+        'OrgRoleEnum': 'organizations.models.OrgRole',
+        'WarehouseRoleEnum': 'organizations.models.WarehouseRole',
+        'AdjustmentStatusEnum': 'inventory.models.AdjustmentStatus',
+        'StockStatusEnum': 'inventory.models.StockStatus',
+        'CountStatusEnum': 'inventory.models.CountStatus',
+        'ConnectionKindEnum': 'integrations.models.ConnectionKind',
+        'LegalChangeKindEnum': 'organizations.models.LegalChangeKind',
+    },
+}
 
 
 # Cognito

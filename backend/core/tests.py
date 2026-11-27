@@ -13,7 +13,9 @@ from django.core.cache import cache
 from django.db import OperationalError, connection
 from django.test import SimpleTestCase, TestCase, override_settings
 
+from common.testing import make_member, make_organization
 from config.settings import load_env_file
+from organizations.models import OrgRole
 
 SMOKE_URL = os.environ.get('SMOKE_URL')
 
@@ -156,8 +158,12 @@ class CacheTests(TestCase):
     # Las sesiones van a Postgres: con Redis caído, la API sigue atendiendo a quien ha iniciado sesión.
     @override_settings(CACHES=REDIS_CAIDO)
     def test_la_sesion_no_depende_de_redis(self):
-        self.client.force_login(get_user_model().objects.create_user(username='cache', password='x'))
-        self.assertEqual(self.client.get('/api/categories').status_code, 200)
+        user = get_user_model().objects.create_user(username='cache', password='x')
+        org = make_organization()
+        make_member(user, org, OrgRole.VIEWER)
+        self.client.force_login(user)
+        response = self.client.get('/api/categories', HTTP_X_ORGANIZATION=str(org.uuid))
+        self.assertEqual(response.status_code, 200)
 
 
 @skipUnless(SMOKE_URL, 'SMOKE_URL no definido: smoke test omitido')
