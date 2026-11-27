@@ -83,6 +83,12 @@ function GlobalSearch() {
     if (open) input.current?.focus();
   }, [open]);
 
+  // Las personas se cargan al enfocar el buscador, no al arrancar.
+  const searchPeople = preferences.search.people;
+  useEffect(() => {
+    if (open && searchPeople) void backofficeConsumer.ensure("people");
+  }, [open, searchPeople]);
+
   const results = useMemo(
     () =>
       globalSearch(

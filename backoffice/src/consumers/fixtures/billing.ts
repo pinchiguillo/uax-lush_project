@@ -2,6 +2,14 @@ import type { InvoiceRecord } from "../../types";
 import { organizationIds } from "./ids";
 import type { OrganizationCode } from "./ids";
 
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+/* «27 oct» -> «2026-10-27». */
+const iso = (label: string) => {
+  const [day, month] = label.split(" ");
+  return `2026-${String(MONTHS.indexOf(month) + 1).padStart(2, "0")}-${day.padStart(2, "0")}`;
+};
+
 const invoice = (
   code: string,
   date: string,
@@ -15,6 +23,7 @@ const invoice = (
   next = "",
   note = "",
 ): InvoiceRecord => ({
+  id: `00000000-0000-4000-9000-${code.replace(/\D/g, "").slice(-12).padStart(12, "0")}`,
   code,
   date,
   org,
@@ -25,6 +34,7 @@ const invoice = (
   reason,
   attempts,
   next,
+  nextOn: next ? iso(next) : null,
   note,
 });
 
@@ -40,9 +50,3 @@ export const invoices: InvoiceRecord[] = [
   invoice("FAC-2026-1331", "12 oct", "Norvia Distribución", "ORG-0412", "Empresa", 543.29, "Pagada"),
   invoice("FAC-2026-1298", "3 oct", "Agroval Cooperativa", "ORG-0377", "Profesional", 180.29, "Pagada"),
 ];
-
-/* Totales de la plataforma: la lista de arriba es una muestra. */
-export const billingTotals = { pending: 12, recovered: 1321.32, recoveredCount: 8, recoveredPeriod: "octubre" };
-
-/* Política de reintentos de la plataforma. */
-export const billingPolicy = { retryDays: [7, 14, 21], maxAttempts: 4 };

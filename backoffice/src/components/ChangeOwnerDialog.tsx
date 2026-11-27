@@ -8,6 +8,7 @@ import {
 import type { ChangeErrors } from "../consumers/organizationForm";
 import type { OrganizationRecord } from "../types";
 import { EsDialog, EsOrgContext } from "./es";
+import { ownerLine } from "./helpers";
 import { EsIcon } from "./icons";
 
 export function ChangeOwnerDialog({
@@ -20,9 +21,7 @@ export function ChangeOwnerDialog({
   onRequested: (organization: OrganizationRecord) => void;
 }) {
   const { accountManagers, accountPolicy } = useBackoffice();
-  const current = accountManagers.find((m) => m.name === org.owner);
-  const managers = accountManagers.map((m) => m.name);
-  const others = managers.filter((m) => m !== org.owner);
+  const others = accountManagers.filter((m) => m.id !== org.ownerId);
   const [owner, setOwner] = useState("");
   const [reason, setReason] = useState("");
   const [errors, setErrors] = useState<ChangeErrors>({});
@@ -40,7 +39,11 @@ export function ChangeOwnerDialog({
     event.preventDefault();
     if (saving) return;
     setFailure("");
-    const found = validateOwnerChange(org, owner, managers);
+    const found = validateOwnerChange(
+      org,
+      owner,
+      accountManagers.map((m) => m.id),
+    );
     if (Object.keys(found).length) {
       focusPending.current = true;
       return setErrors(found);
@@ -95,20 +98,23 @@ export function ChangeOwnerDialog({
     >
       <form id="co-form" className="ao-form" noValidate onSubmit={submit}>
         <p id="co-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
-          Ahora lleva la cuenta <strong>{org.owner}</strong>.
+          {org.ownerId ? (
+            <>
+              Ahora lleva la cuenta <strong>{org.owner}</strong>.
+            </>
+          ) : (
+            "Todavía no tiene gestor de cuenta."
+          )}
         </p>
         <EsOrgContext name={org.name} code={org.code} />
 
         <div className="es-alert" role="note">
           <EsIcon name="mail" />
           <div className="es-alert__body">
-            <span className="es-alert__title">El gestor actual debe confirmar</span>
+            <span className="es-alert__title">El traspaso no se aplica solo</span>
             <span className="es-alert__text">
-              {org.owner}
-              {current ? ` (${current.email})` : ""} recibirá un correo para
-              confirmar el traspaso. Si no responde en{" "}
-              {accountPolicy.ownerTransferDays} días, se aplicará. Hasta
-              entonces sigue llevando la cuenta.
+              Tiene un plazo de {accountPolicy.ownerTransferDays} días. Hasta que
+              se resuelva, {ownerLine(org)}.
             </span>
           </div>
         </div>
@@ -141,7 +147,9 @@ export function ChangeOwnerDialog({
           >
             <option value="">Elige un gestor</option>
             {others.map((m) => (
-              <option key={m}>{m}</option>
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
             ))}
           </select>
           {errors.owner && (

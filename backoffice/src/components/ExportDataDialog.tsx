@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
+import { backofficeConsumer } from "../consumers/backoffice";
 import type { OrganizationRecord } from "../types";
 import { EsDialog, EsOrgContext } from "./es";
+import { downloadBlob } from "./helpers";
 import { EsIcon } from "./icons";
 
 export function ExportDataDialog({
@@ -11,10 +12,8 @@ export function ExportDataDialog({
 }: {
   org: OrganizationRecord;
   onClose: () => void;
-  onRequested: (organization: OrganizationRecord, email: string) => void;
+  onRequested: (organization: OrganizationRecord, filename: string) => void;
 }) {
-  const { accountManagers } = useBackoffice();
-  const manager = accountManagers.find((m) => m.name === org.owner);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
 
@@ -23,8 +22,9 @@ export function ExportDataDialog({
     setFailure("");
     setSaving(true);
     try {
-      const recipient = await backofficeConsumer.requestOrganizationExport(org.id);
-      onRequested(org, recipient.email);
+      const { blob, filename } = await backofficeConsumer.requestOrganizationExport(org.id);
+      downloadBlob(filename, blob);
+      onRequested(org, filename);
     } catch (error) {
       setSaving(false);
       setFailure(
@@ -38,7 +38,7 @@ export function ExportDataDialog({
   return (
     <EsDialog
       title="Exportar sus datos"
-      describedBy={manager ? "ex-desc" : "ex-desc ex-recipient"}
+      describedBy="ex-desc"
       onClose={() => {
         if (!saving) onClose();
       }}
@@ -55,11 +55,8 @@ export function ExportDataDialog({
           <button
             className="es-btn es-btn--primary"
             type="button"
-            aria-disabled={saving || !manager}
-            aria-describedby={manager ? undefined : "ex-recipient"}
-            onClick={() => {
-              if (manager) void submit();
-            }}
+            aria-disabled={saving}
+            onClick={() => void submit()}
           >
             <EsIcon name="download" />
             Exportar datos
@@ -69,7 +66,8 @@ export function ExportDataDialog({
     >
       <div className="ao-form">
         <p id="ex-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
-          La exportación incluirá su ficha, sus almacenes y sus personas.
+          Se descarga un fichero JSON con los datos de la organización. Queda en
+          Auditoría.
         </p>
         <EsOrgContext name={org.name} code={org.code} />
 
@@ -82,20 +80,6 @@ export function ExportDataDialog({
             </div>
           </div>
         )}
-
-        <div className="es-alert">
-          <EsIcon name="mail" />
-          <div className="es-alert__body">
-            <span className="es-alert__title">
-              Los datos se enviarán al correo del gestor de la cuenta
-            </span>
-            <span className="es-alert__text" id="ex-recipient">
-              {manager
-                ? `${manager.name}, ${manager.email}`
-                : "Esta organización no tiene gestor con correo."}
-            </span>
-          </div>
-        </div>
       </div>
     </EsDialog>
   );

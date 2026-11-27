@@ -1,8 +1,7 @@
 /*
  * Identificadores de las semillas: UUID v4 fijos, para que no cambien entre recargas
  * ni en los tests. El código visible («ORG-0412») es el `code` de la organización; el
- * id (UUID) es lo que enruta y relaciona. Ambas tablas sirven también para migrar la
- * caché guardada con los ids antiguos.
+ * id (UUID) es lo que enruta y relaciona.
  */
 export const organizationIds = {
   "ORG-0412": "7973966a-63d8-435a-bcd3-7a2da852d556",
@@ -21,7 +20,12 @@ export const organizationIds = {
   "ORG-0184": "79336f1d-86aa-4ab6-bab3-a68163550ecd",
 } as const;
 
-/* Ids que tenían las personas antes de pasar a UUID. */
+export const managerIds = {
+  "Óscar Pita": "5b0f1f3e-6a1d-4c57-9d5e-0a3a2c8e7f10",
+  "Sara Llorente": "8c2d9e44-1b7a-4f0e-a6b3-3d5f7e9a1c22",
+} as const;
+
+/* Ids de las personas de ejemplo. */
 export const personIds = {
   jr: "0d41f139-7c61-44ad-a327-9a93a308cc95",
   jm: "e9c4db49-8f02-4ace-abba-042adaa96faf",

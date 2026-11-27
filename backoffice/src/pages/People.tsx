@@ -6,9 +6,10 @@ import { initials, usePopover } from "../components/helpers";
 import { EsIcon } from "../components/icons";
 import type { EsIconName } from "../components/icons";
 import { PersonActionDialog } from "../components/PersonActionDialog";
-import { useBackoffice } from "../consumers/backoffice";
+import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { filterPeople, normalizeSearch } from "../consumers/filters";
 import { hasActiveMfa, personActionBlocked } from "../consumers/personActions";
+import { useCan } from "../consumers/roles";
 import { personPill } from "../consumers/status";
 import type { DirectoryPerson, PersonActionKind } from "../types";
 import "./People.css";
@@ -36,7 +37,7 @@ const MENU: {
     kind: "close-sessions",
     label: "Cerrar sesiones abiertas",
     icon: "logout",
-    shown: (p) => p.openSessions > 0,
+    shown: (p) => p.status !== "Invitación pendiente",
   },
   {
     kind: "password-link",
@@ -54,7 +55,7 @@ const MENU: {
     kind: "block",
     label: "Bloquear acceso",
     icon: "ban",
-    shown: (p) => p.status !== "Bloqueada",
+    shown: (p) => p.status === "Activa",
   },
   {
     kind: "unblock",
@@ -100,7 +101,8 @@ function Avatar({
 }
 
 export function People() {
-  const { people, peopleTotals, organizationTotals } = useBackoffice();
+  const { people, organizationTotals, status } = useBackoffice();
+  const can = useCan();
   const [params, setParams] = useSearchParams();
   const urlQuery = params.get("q");
   const [q, setQ] = useState(urlQuery ?? "");
@@ -132,6 +134,14 @@ export function People() {
   const needle = normalizeSearch(q.trim());
   const match = filterPeople(people, q);
   const cur = match.find((p) => p.id === selId) ?? null;
+  // El MFA solo viene con el detalle de la persona (Cognito): se pide al abrirla o si caduca.
+  const detailKey = cur && cur.mfa !== "" ? `person:${cur.id}` : "";
+  const detailStale = detailKey !== "" && status[detailKey]?.stale;
+  // Sin esto, un fallo del detalle dejaría «Cargando…» para siempre.
+  const detailError = detailKey !== "" ? status[detailKey]?.error : null;
+  useEffect(() => {
+    if (detailKey) void backofficeConsumer.ensure(detailKey);
+  }, [detailKey, detailStale]);
   const resumen = !needle
     ? "Escribe un nombre o un correo para buscar en todas las organizaciones."
     : match.length === 0
@@ -305,7 +315,7 @@ export function People() {
             <h1 className="es-page-title">Personas</h1>
             <p className="es-page-sub">
               <span>
-                {peopleTotals.people} personas en {organizationTotals.Todas}{" "}
+                {people.filter((p) => p.status !== "Invitación pendiente").length} personas en {organizationTotals.Todas}{" "}
                 organizaciones
               </span>
             </p>
@@ -543,10 +553,27 @@ export function People() {
                 <dd>{cur.joined}</dd>
                 <dt>Último acceso</dt>
                 <dd>{cur.last}</dd>
-                <dt>Verificación en dos pasos</dt>
-                <dd>{cur.mfa}</dd>
-                <dt>Sesiones abiertas</dt>
-                <dd>{cur.sessions}</dd>
+                {cur.mfa && (
+                  <>
+                    <dt>Verificación en dos pasos</dt>
+                    <dd>
+                      {detailError ? (
+                        <>
+                          No disponible. {detailError.detail}{" "}
+                          <button
+                            className="es-btn es-btn--sm"
+                            type="button"
+                            onClick={() => void backofficeConsumer.retry(detailKey)}
+                          >
+                            Reintentar
+                          </button>
+                        </>
+                      ) : (
+                        cur.mfa
+                      )}
+                    </dd>
+                  </>
+                )}
               </dl>
             </section>
 
@@ -613,6 +640,7 @@ export function People() {
               ))}
             </section>
           </div>
+          {can("personAccess") && (
           <div className="es-drawer__foot">
             <div
               style={{ position: "relative", marginRight: "auto" }}
@@ -694,6 +722,7 @@ export function People() {
               {cur.action.label}
             </button>
           </div>
+          )}
         </aside>
       )}
 

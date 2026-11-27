@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { EsStatMore } from "../components/es";
+import { EsEmpty, EsStatMore } from "../components/es";
 import { EsIcon } from "../components/icons";
 import type { EsIconName } from "../components/icons";
 import { initials } from "../components/helpers";
+import { buildDashboard } from "../consumers/adapters";
 import { useBackoffice } from "../consumers/backoffice";
 import { splitAlerts } from "../consumers/filters";
 import { isFailing } from "../consumers/status";
@@ -63,29 +64,36 @@ const buildKpis = (
 
 export function Dashboard() {
   const {
-    dashboard,
     organizationTotals,
     organizations,
     invoices,
     teamActions,
-    support,
+    supportViews,
   } = useBackoffice();
-  const session = support.session;
-  const sessionOrg = organizations.find((o) => o.id === session.orgId);
+  const [now] = useState(() => new Date());
+  const dashboard = buildDashboard(organizations, invoices, now);
+  // La API no lista sesiones: solo se conocen las abiertas desde esta pestaña.
+  const open = Object.values(supportViews).filter(
+    (v) => v.session.active && new Date(v.session.endsAt) > now,
+  );
   const attention = [
     ...dashboard.attention,
-    ...(sessionOrg
-      ? [
-          {
-            icon: "eye" as const,
-            tone: "staff" as const,
-            title: `Tienes una sesión de soporte abierta en ${sessionOrg.name}`,
-            detail: `En solo lectura, como ${session.person}. Quedan ${session.minutes} min.`,
-            cta: "Volver a la sesión",
-            to: "/support-preview",
-          },
-        ]
-      : []),
+    ...open.flatMap(({ session }) => {
+      const org = organizations.find((o) => o.id === session.orgId);
+      const left = Math.ceil((new Date(session.endsAt).getTime() - now.getTime()) / 60_000);
+      return org
+        ? [
+            {
+              icon: "eye" as const,
+              tone: "staff" as const,
+              title: `Tienes una sesión de soporte abierta en ${org.name}`,
+              detail: `En solo lectura, como ${session.person}. Quedan ${left} min.`,
+              cta: "Volver a la sesión",
+              to: `/support-preview?session=${session.id}`,
+            },
+          ]
+        : [];
+    }),
   ];
   const [showAll, setShowAll] = useState(false);
   const { visible, extra } = splitAlerts(attention, ALERT_LIMIT);
@@ -114,9 +122,6 @@ export function Dashboard() {
           <h1 className="es-page-title">Inicio</h1>
           <p className="es-page-sub">
             <span>{dashboard.dateLabel}</span>
-            <span style={{ color: "var(--ink-tertiary)" }}>
-              {dashboard.updatedLabel}
-            </span>
           </p>
         </div>
       </div>
@@ -247,6 +252,9 @@ export function Dashboard() {
                 <span className="es-sr-only"> demos activas</span>
               </Link>
             </div>
+            {dashboard.trials.length === 0 ? (
+              <EsEmpty icon="calendar-clock" title="No hay demos activas" />
+            ) : (
             <div style={{ overflowX: "auto" }}>
               <table
                 className="es-table es-table--compact"
@@ -257,7 +265,6 @@ export function Dashboard() {
                   <tr>
                     <th scope="col">Organización</th>
                     <th scope="col">Termina</th>
-                    <th scope="col">Puesta en marcha</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -287,50 +294,13 @@ export function Dashboard() {
                         >
                           {trial.ends}
                         </td>
-                        <td>
-                          <div
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 8,
-                            }}
-                            role="img"
-                            aria-label={`Puesta en marcha: ${trial.steps} de 4 pasos`}
-                          >
-                            <span className="bo-steps" aria-hidden="true">
-                              {[0, 1, 2, 3].map((i) => (
-                                <span
-                                  key={i}
-                                  className={i < trial.steps ? "is-done" : ""}
-                                />
-                              ))}
-                            </span>
-                            <span
-                              className="body-sm es-num"
-                              style={{
-                                color: "var(--ink-secondary)",
-                                whiteSpace: "nowrap",
-                              }}
-                            >
-                              {trial.steps} de 4
-                            </span>
-                          </div>
-                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
             </div>
-            <div className="es-card__foot">
-              <span
-                className="caption"
-                style={{ color: "var(--ink-tertiary)" }}
-              >
-                Pasos: almacén creado, artículos importados, equipo invitado y
-                primer movimiento.
-              </span>
-            </div>
+            )}
           </section>
 
           <section className="es-card" aria-labelledby="t-equipo">
@@ -339,6 +309,9 @@ export function Dashboard() {
                 Últimas acciones del equipo
               </h2>
             </div>
+            {teamActions.length === 0 ? (
+              <EsEmpty icon="audit" title="Sin acciones recientes del equipo" />
+            ) : (
             <ul
               style={{
                 display: "flex",
@@ -381,6 +354,7 @@ export function Dashboard() {
                 </li>
               ))}
             </ul>
+            )}
             <div className="es-card__foot">
               <Link className="es-link" to="/audit" style={{ fontSize: 13 }}>
                 Ver auditoría
