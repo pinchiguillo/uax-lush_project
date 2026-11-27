@@ -51,9 +51,14 @@ class Product(models.Model):
     category = models.ForeignKey(Category, null=True, blank=True, on_delete=models.PROTECT)
     supplier = models.ForeignKey(Supplier, null=True, blank=True, on_delete=models.PROTECT)
     abc_class = models.CharField(max_length=1, choices=AbcClass, default=AbcClass.C)
+    image = models.ImageField(null=True, blank=True)
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
 
     class Meta:
         constraints = [
+            models.CheckConstraint(
+                condition=Q(unit_cost__isnull=True) | Q(unit_cost__gte=0), name="product_unit_cost_not_negative"
+            ),
             # El índice exacto sirve para las búsquedas. El de Upper hace que "ab-1" y "AB-1"
             # sean el mismo SKU dentro de la organización, como ya supone matches_sku.
             models.UniqueConstraint(fields=["organization", "sku"], name="product_sku_unique_per_org"),

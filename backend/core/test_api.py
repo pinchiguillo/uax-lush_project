@@ -87,7 +87,7 @@ class ConventionTests(ApiTestCase):
     def test_a_resource_is_named_by_uuid_and_never_by_id(self):
         category = self.create("/api/categories", {"name": "Drinks"})
         product = self.create("/api/products", {"sku": "SKU-1", "name": "Water", "category": category["uuid"]})
-        self.assertEqual(set(product), {"uuid", "sku", "ean", "name", "category", "supplier", "abc_class"})
+        self.assertEqual(set(product), {"uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "image_url"})
         self.assertEqual(product["category"], category["uuid"])
         self.assertEqual(self.client.get(f"/api/products/{product['uuid']}").json(), product)
 

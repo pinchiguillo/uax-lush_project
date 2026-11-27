@@ -1,0 +1,63 @@
+"""Subida de imágenes (logo, foto de producto) al almacenamiento por defecto."""
+import warnings
+from uuid import uuid4
+
+from django.core.files.storage import default_storage
+from django.db import transaction
+from PIL import Image
+from rest_framework.exceptions import ValidationError
+
+MAX_BYTES = 2 * 1024 * 1024
+MAX_SIDE = 4096
+EXTENSIONS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}
+
+
+def _invalid(message):
+    return ValidationError({"file": [message]})
+
+
+def store_image(upload, prefix: str) -> str:
+    """Valida la imagen por su contenido (nunca por nombre o Content-Type) y devuelve la clave guardada."""
+    if upload is None:
+        raise _invalid("No file was submitted.")
+    if upload.size > MAX_BYTES:
+        raise _invalid("The image is larger than 2 MB.")
+    try:
+        # Una bomba de descompresión avisa antes de fallar: el aviso también es un rechazo.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(upload) as image:
+                image.verify()
+                fmt, size = image.format, image.size
+    except Exception:
+        raise _invalid("The file is not a valid image.") from None
+    if fmt not in EXTENSIONS:
+        raise _invalid("Only PNG, JPEG and WEBP images are accepted.")
+    if max(size) > MAX_SIDE:
+        raise _invalid("The image is larger than 4096 px on a side.")
+    upload.seek(0)
+    return default_storage.save(f"{prefix}/{uuid4().hex}.{EXTENSIONS[fmt]}", upload)
+
+
+def _delete_after_commit(name):
+    if name:
+        transaction.on_commit(lambda: default_storage.delete(name))
+
+
+def replace_image(instance, field: str, upload, prefix: str):
+    """Guarda la nueva y borra la anterior solo cuando la transacción se confirma."""
+    previous = getattr(instance, field).name
+    setattr(instance, field, store_image(upload, prefix))
+    instance.save(update_fields=[field])
+    _delete_after_commit(previous)
+
+
+def clear_image(instance, field: str) -> bool:
+    """Quita la imagen y borra su fichero al confirmar. False si no había."""
+    previous = getattr(instance, field).name
+    if not previous:
+        return False
+    setattr(instance, field, None)
+    instance.save(update_fields=[field])
+    _delete_after_commit(previous)
+    return True

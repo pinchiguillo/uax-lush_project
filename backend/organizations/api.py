@@ -10,6 +10,7 @@ from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import MethodNotAllowed, PermissionDenied
 from rest_framework.generics import get_object_or_404
+from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
@@ -17,6 +18,7 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from common.api import OrgAutoSchema, OrgViewSet, UuidSerializer, UuidViewSet
+from common.images import clear_image, replace_image
 from common.permissions import OrganizationMember, require_role
 from common.storage import signed_url
 from warehouses.models import Warehouse
@@ -154,7 +156,7 @@ class OrganizationSerializer(serializers.ModelSerializer):
 
 
 class OrganizationViewSet(UuidViewSet):
-    http_method_names = ["get", "post", "patch", "head", "options"]
+    http_method_names = ["get", "post", "patch", "put", "delete", "head", "options"]
     permission_classes = [IsAuthenticated]
     serializer_class = OrganizationSerializer
     queryset = Organization.objects.order_by("name")
@@ -183,6 +185,37 @@ class OrganizationViewSet(UuidViewSet):
             request.user.last_organization = org
             request.user.save(update_fields=["last_organization"])
             audit("organization.enter", org, request.user, org)
+        return Response(status=204)
+
+
+    def _admin_org(self):
+        """La organización de la URL, solo si soy su ADMINISTRATOR (no miembro: 404, otro rol: 403)."""
+        org = self.get_object()
+        if not Membership.objects.filter(user=self.request.user, organization=org, role=ADMIN).exists():
+            raise PermissionDenied()
+        return org
+
+    @extend_schema(
+        request={"multipart/form-data": {
+            "type": "object", "properties": {"file": {"type": "string", "format": "binary"}}, "required": ["file"],
+        }},
+        responses=OrganizationSerializer,
+    )
+    @action(detail=True, methods=["put"], url_path="logo", parser_classes=[MultiPartParser])
+    def put_logo(self, request, uuid=None):
+        org = self._admin_org()  # antes de guardar nada: un 403 no deja ficheros
+        with transaction.atomic():
+            replace_image(org, "logo", request.FILES.get("file"), "logos")
+            audit("organization.logo.update", org, request.user, org)
+        return Response(self.get_serializer(org).data)
+
+    @put_logo.mapping.delete
+    @extend_schema(responses={204: None})
+    def delete_logo(self, request, uuid=None):
+        org = self._admin_org()
+        with transaction.atomic():
+            if clear_image(org, "logo"):
+                audit("organization.logo.delete", org, request.user, org)
         return Response(status=204)
 
 
