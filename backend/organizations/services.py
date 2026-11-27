@@ -150,12 +150,14 @@ class AccessSvc:
         return locked
 
     @transaction.atomic
-    def resend_invitation(self, invitation, actor) -> Invitation:
+    def resend_invitation(self, invitation, actor, reason: str = "") -> Invitation:
         """Alarga la caducidad y vuelve a enviar el correo. También lo usa el staff (#58)."""
         locked = self._pending(invitation)
         locked.expires_at = timezone.now() + timedelta(days=INVITATION_DAYS)
         locked.save(update_fields=["expires_at"])
-        audit("invitation.resend", locked, actor, locked.organization)
+        # shortcut: AuditLog.reason llega con #58; hasta entonces un motivo no vacío fallaría.
+        extra = {"reason": reason} if reason else {}
+        audit("invitation.resend", locked, actor, locked.organization, **extra)
         self._send_email(locked)
         return locked
 
