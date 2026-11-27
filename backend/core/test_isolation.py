@@ -16,7 +16,7 @@ from core.test_api import api_routes
 from integrations.models import ChannelConnection
 from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
-from organizations.models import OrgRole, WarehouseRole
+from organizations.models import Invitation, LegalChangeRequest, OrgRole, WarehouseRole
 from warehouses.models import Zone
 
 
@@ -69,6 +69,14 @@ class IsolationTestCase(APITestCase):
             "channel-connections": ChannelConnection.objects.create(
                 organization=self.a, kind="ESHOP", platform="shopify", secret_ref="X"
             ),
+            "members": make_member(make_user("carl"), self.a, OrgRole.VIEWER),
+            "invitations": Invitation.objects.create(
+                organization=self.a, email="x@lush.test", role="VIEWER", invited_by=user,
+                expires_at="2026-12-01T10:00:00Z",
+            ),
+            "legal-change-requests": LegalChangeRequest.objects.create(
+                organization=self.a, kind="IDENTITY", reason="x", requested_by=user
+            ),
             "audit-logs": AuditLog.append(
                 action="x", target_ref="SKU-A", actor_id=user.pk, warehouse_id=wa.pk, organization=self.a
             ),
@@ -82,10 +90,13 @@ class CrossOrganizationTests(IsolationTestCase):
         seen = set()
         for path in api_routes():
             parts = path.split("/")  # ["", "api", "<recurso>", "<uuid>"?]
-            if parts[2] == "schema":
+            # Las de sesión no llevan cabecera y los ajustes son un singleton de la organización activa.
+            if parts[2] in ("schema", "organizations", "me", "my-invitations", "organization-settings"):
+                continue
+            seen.add(parts[2])
+            if len(parts) > 4:  # acciones anidadas (p. ej. almacenes de un miembro)
                 continue
             row = rows[parts[2]]  # un KeyError aquí es un recurso nuevo sin fila de prueba
-            seen.add(parts[2])
             with self.subTest(path=path):
                 if len(parts) == 4:
                     for method in ("get", "patch", "delete"):
@@ -192,8 +203,9 @@ class RoleTests(IsolationTestCase):
 
 class RouteCoverageTests(APITestCase):
     def test_every_api_viewset_is_org_scoped_or_allowlisted(self):
-        # Rutas que funcionan sin la cabecera X-Organization (las de la tarea 4 se añaden con ella).
-        allowlist = {"schema"}
+        # Rutas que funcionan sin la cabecera X-Organization: el esquema y la sesión, que tratan de la
+        # persona y no de una organización (elegir, crear y aceptar invitaciones a una).
+        allowlist = {"schema", "organizations", "me", "my-invitations"}
 
         def leaves(patterns, prefix=""):
             for pattern in patterns:
@@ -205,7 +217,7 @@ class RouteCoverageTests(APITestCase):
 
         checked = 0
         for route, callback in leaves(get_resolver().url_patterns):
-            if not route.startswith("api/") or route.split("/")[1] in allowlist:
+            if not route.startswith("api/") or route.split("/")[1].rstrip("$") in allowlist:
                 continue
             cls = getattr(callback, "cls", None) or getattr(callback, "view_class", None)
             with self.subTest(route=route):

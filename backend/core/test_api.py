@@ -39,7 +39,7 @@ def api_routes():
 
     for route in walk(get_resolver().url_patterns):
         if route.startswith("api/"):
-            route = re.sub(r"\(\?P<uuid>[^)]*\)", str(uuid4()), route)
+            route = re.sub(r"\(\?P<\w*uuid>[^)]*\)", str(uuid4()), route)
             yield "/" + route.replace("^", "").replace("$", "")
 
 

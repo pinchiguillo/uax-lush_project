@@ -283,6 +283,26 @@ class LinkUserTests(TestCase):
         self.assertNotEqual(a.pk, b.pk)
         self.assertEqual(User.objects.count(), 2)
 
+    def test_a_verified_email_and_the_names_are_saved_on_every_authentication(self):
+        claims = {"iss": ISSUER, "sub": "abc", "username": "ana", "email": "ana@lush.test",
+                  "email_verified": "True", "given_name": "Ana", "family_name": "Pérez"}
+        user = cognito.get_or_link_user(claims)
+        user.refresh_from_db()
+        self.assertEqual((user.email, user.first_name, user.last_name), ("ana@lush.test", "Ana", "Pérez"))
+        # Un correo nuevo en una autenticación posterior lo actualiza, y solo guarda lo que cambia.
+        with self.assertNumQueries(2):  # busca la identidad y guarda el correo
+            cognito.get_or_link_user({**claims, "email": "ana2@lush.test", "email_verified": True})
+        user.refresh_from_db()
+        self.assertEqual(user.email, "ana2@lush.test")
+
+    def test_an_unverified_email_is_never_saved(self):
+        for verified in (False, "false", None):
+            with self.subTest(verified=verified):
+                claims = {"iss": ISSUER, "sub": f"s-{verified}", "username": f"u{verified}", "email": "x@lush.test"}
+                if verified is not None:
+                    claims["email_verified"] = verified
+                self.assertEqual(cognito.get_or_link_user(claims).email, "")
+
     def test_a_username_collision_still_links_a_distinct_user(self):
         cognito.get_or_link_user({"iss": ISSUER, "sub": "sub-one-1111", "username": "ana"})
         other = cognito.get_or_link_user({"iss": ISSUER, "sub": "sub-two-2222", "username": "ana"})

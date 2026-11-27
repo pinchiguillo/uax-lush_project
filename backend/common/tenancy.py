@@ -11,7 +11,10 @@ from catalog.models import Category, Lot, Product, Supplier
 from integrations.models import ChannelConnection
 from inventory.models import StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
-from organizations.models import ROLE_LEVEL, Membership, Organization, OrgRole, WarehouseAccess
+from organizations.models import (
+    ROLE_LEVEL, Invitation, LegalChangeRequest, Membership, Organization, OrganizationSettings, OrgRole,
+    WarehouseAccess,
+)
 from warehouses.models import Location, Warehouse, Zone
 
 
@@ -45,6 +48,9 @@ SCOPES: dict[type[Model], Scope] = {
     AuditLog: Scope("organization", "warehouse"),
     Membership: Scope("organization"),
     WarehouseAccess: Scope("membership__organization", "warehouse"),
+    Invitation: Scope("organization"),
+    LegalChangeRequest: Scope("organization"),
+    OrganizationSettings: Scope("organization"),
 }
 
 

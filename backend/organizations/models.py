@@ -135,3 +135,9 @@ class LegalChangeRequest(models.Model):
     requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
     status = models.CharField(max_length=10, choices=LegalChangeStatus, default=LegalChangeStatus.PENDING)
     created_at = models.DateTimeField(default=timezone.now)
+    # Los rellena el staff (#58) al aprobar o rechazar.
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_reason = models.TextField(blank=True)

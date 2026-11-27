@@ -157,6 +157,7 @@ def get_or_link_user(claims: dict) -> User:
     issuer, sub = claims["iss"], claims["sub"]
     identity = CognitoIdentity.objects.select_related("user").filter(issuer=issuer, sub=sub).first()
     if identity is not None:
+        _sync_profile(identity.user, claims)
         return identity.user
 
     # Se prueban varios nombres: el "bonito" y, si choca con otro usuario, sufijos únicos.
@@ -167,6 +168,7 @@ def get_or_link_user(claims: dict) -> User:
                 user.set_unusable_password()  # entra solo por Cognito; no tiene contraseña local.
                 user.save(update_fields=["password"])
                 CognitoIdentity.objects.create(user=user, issuer=issuer, sub=sub)
+            _sync_profile(user, claims)
             return user
         except IntegrityError:
             # Un IntegrityError puede ser una carrera (otra petición creó esta identidad) o un
@@ -177,6 +179,24 @@ def get_or_link_user(claims: dict) -> User:
                 return identity.user
     # Inalcanzable en la práctica: los sufijos aleatorios agotados sin encontrar hueco.
     raise CognitoError("Could not assign a username to the identity.")
+
+
+def _sync_profile(user: User, claims: dict) -> None:
+    """Copia correo y nombre del token al usuario, guardando solo lo que cambia.
+
+    El correo solo se acepta verificado: las invitaciones se casan por él.
+    """
+    values = {}
+    if str(claims.get("email_verified")).lower() == "true" and claims.get("email"):
+        values["email"] = claims["email"]
+    for field, claim in (("first_name", "given_name"), ("last_name", "family_name")):
+        if claims.get(claim):
+            values[field] = claims[claim]
+    changed = [f for f, v in values.items() if getattr(user, f) != v]
+    if changed:
+        for f in changed:
+            setattr(user, f, values[f])
+        user.save(update_fields=changed)
 
 
 def _username_candidates(claims: dict, sub: str):

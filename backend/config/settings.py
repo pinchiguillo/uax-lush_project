@@ -76,6 +76,9 @@ INSTALLED_APPS = [
 ]
 
 # Definido antes de la primera migración: cambiarlo después es muy costoso en Django.
+# Enlace a la app en los correos (invitaciones).
+APP_PUBLIC_URL = os.environ.get('APP_PUBLIC_URL', 'http://localhost:5190')
+
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
@@ -290,6 +293,11 @@ SPECTACULAR_SETTINGS = {
     'VERSION': APP_VERSION,
     'SERVE_PERMISSIONS': ['rest_framework.permissions.IsAuthenticated'],
     'SCHEMA_PATH_PREFIX': '/api/',
+    # Los dos enums de rol comparten el nombre del campo: se nombran para que no choquen.
+    'ENUM_NAME_OVERRIDES': {
+        'OrgRoleEnum': 'organizations.models.OrgRole',
+        'WarehouseRoleEnum': 'organizations.models.WarehouseRole',
+    },
 }
 
 
