@@ -151,3 +151,24 @@ class ImageTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         response = self.client.patch(f"/api/products/{self.product.uuid}", {"unit_cost": "2.50"}, format="json")
         self.assertEqual(response.json()["unit_cost"], "2.50")
+
+    def test_content_type_is_set_from_detected_format(self):
+        upload = image_file()
+        upload.content_type = "text/html"
+        with mock.patch.object(default_storage, "save", wraps=default_storage.save) as save:
+            self.assertEqual(self.put(self.image_path, upload).status_code, 200)
+        self.assertEqual(save.call_args.args[1].content_type, "image/png")
+
+    def test_other_organization_product_is_404_and_stores_nothing(self):
+        other = make_product("SKU-9", organization=make_organization("Other"))
+        self.assertEqual(self.put(f"/api/products/{other.uuid}/image", image_file()).status_code, 404)
+        self.assertEqual(stored(), [])
+
+    def test_organization_itself_cannot_be_put_or_deleted(self):
+        path = f"/api/organizations/{self.org.uuid}"
+        for role in (OrgRole.ADMINISTRATOR, OrgRole.VIEWER):
+            self.member.role = role
+            self.member.save()
+            self.assertEqual(self.client.delete(path).status_code, 405)
+            self.assertEqual(self.client.put(path, {"name": "X"}, format="json").status_code, 405)
+        self.assertTrue(type(self.org).objects.filter(pk=self.org.pk).exists())

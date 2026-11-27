@@ -188,6 +188,15 @@ class OrganizationViewSet(UuidViewSet):
         return Response(status=204)
 
 
+    def update(self, request, *args, **kwargs):
+        # El PUT y el DELETE de la organización no existen: solo los del logo.
+        if not kwargs.get("partial"):
+            raise MethodNotAllowed(request.method)
+        return super().update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        raise MethodNotAllowed(request.method)
+
     def _admin_org(self):
         """La organización de la URL, solo si soy su ADMINISTRATOR (no miembro: 404, otro rol: 403)."""
         org = self.get_object()

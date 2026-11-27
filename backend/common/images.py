@@ -10,6 +10,7 @@ from rest_framework.exceptions import ValidationError
 MAX_BYTES = 2 * 1024 * 1024
 MAX_SIDE = 4096
 EXTENSIONS = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}
+CONTENT_TYPES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 
 
 def _invalid(message):
@@ -26,7 +27,7 @@ def store_image(upload, prefix: str) -> str:
         # Una bomba de descompresión avisa antes de fallar: el aviso también es un rechazo.
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(upload) as image:
+            with Image.open(upload, formats=list(EXTENSIONS)) as image:
                 image.verify()
                 fmt, size = image.format, image.size
     except Exception:
@@ -36,6 +37,8 @@ def store_image(upload, prefix: str) -> str:
     if max(size) > MAX_SIDE:
         raise _invalid("The image is larger than 4096 px on a side.")
     upload.seek(0)
+    # django-storages usa el Content-Type del cliente: se fija el del formato detectado (evita HTML servido como imagen).
+    upload.content_type = CONTENT_TYPES[fmt]
     return default_storage.save(f"{prefix}/{uuid4().hex}.{EXTENSIONS[fmt]}", upload)
 
 
