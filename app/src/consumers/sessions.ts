@@ -4,7 +4,7 @@ import type { SessionState } from "../types";
 import { brand } from "./config";
 const SESSION_STORAGE_KEY = "estiba-session-v1";
 // El login vive en auth/: al cerrar sesión se vuelve allí.
-const AUTH_URL = import.meta.env.VITE_AUTH_URL || "http://localhost:5192/login";
+export const AUTH_URL = import.meta.env.VITE_AUTH_URL || "http://localhost:5192/login";
 
 // Sin sesión hasta que la API entregue la persona y sus organizaciones.
 let sessionSnapshot: SessionState = {
