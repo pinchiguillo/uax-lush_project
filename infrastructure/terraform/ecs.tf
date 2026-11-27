@@ -38,6 +38,12 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
       type        = "Service"
       identifiers = ["ecs-tasks.amazonaws.com"]
     }
+    # Solo tareas de esta cuenta (confused deputy): el rol de la tarea puede deshabilitar cuentas.
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
   }
 }
 
@@ -74,7 +80,7 @@ data "aws_caller_identity" "current" {}
 
 locals {
   # cognito_issuer = https://cognito-idp.<región>.amazonaws.com/<pool> (validado en variables.tf).
-  cognito_pool     = regex("^https://cognito-idp\\.([a-z0-9-]+)\\.amazonaws\\.com/([^/]+)$", var.cognito_issuer)
+  cognito_pool     = regex("^https://cognito-idp\\.([a-z0-9-]+)\\.amazonaws\\.com/([a-z0-9-]+_[A-Za-z0-9]+)$", var.cognito_issuer)
   cognito_pool_arn = "arn:aws:cognito-idp:${local.cognito_pool[0]}:${data.aws_caller_identity.current.account_id}:userpool/${local.cognito_pool[1]}"
 }
 
@@ -205,12 +211,14 @@ resource "aws_ecs_service" "backend" {
   }
 
   # Sin estas dependencias, el servicio puede crearse antes de que exista el listener
-  # HTTPS (con certificado) o de que el rol pueda leer los secretos.
+  # HTTPS (con certificado), de que el rol pueda leer los secretos o de que la API tenga
+  # permiso sobre Cognito (sin él, las acciones del backoffice darían 503 al estrenar el rol).
   depends_on = [
     aws_lb_listener.http,
     aws_lb_listener.https,
     aws_iam_role_policy_attachment.task_execution_base,
     aws_iam_role_policy.task_execution_secrets,
+    aws_iam_role_policy.task_cognito_admin,
   ]
 }
 

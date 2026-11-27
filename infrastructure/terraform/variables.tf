@@ -131,8 +131,8 @@ variable "cognito_issuer" {
   type        = string
 
   validation {
-    # Formato exacto: ecs.tf saca de aquí la región y el pool para el permiso IAM de la API.
-    condition     = can(regex("^https://cognito-idp\\.[a-z0-9-]+\\.amazonaws\\.com/[^/]+$", var.cognito_issuer))
+    # Formato exacto (sin comodines): ecs.tf saca de aquí la región y el pool del permiso IAM de la API.
+    condition     = can(regex("^https://cognito-idp\\.[a-z0-9-]+\\.amazonaws\\.com/[a-z0-9-]+_[A-Za-z0-9]+$", var.cognito_issuer))
     error_message = "cognito_issuer es obligatoria y debe ser la URL del pool: https://cognito-idp.<región>.amazonaws.com/<pool>."
   }
 }

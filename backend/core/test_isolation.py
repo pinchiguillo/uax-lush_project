@@ -108,7 +108,10 @@ class CrossOrganizationTests(IsolationTestCase):
         for path in api_routes():
             parts = path.split("/")  # ["", "api", "<recurso>", "<uuid>"?]
             # Las de sesión no llevan cabecera y los ajustes son un singleton de la organización activa.
-            if parts[2] in ("schema", "organizations", "me", "my-invitations", "organization-settings", "dashboard"):
+            # El backoffice (/api/backoffice/) es del staff y ve todas las organizaciones a propósito:
+            # sus permisos se prueban en staff/tests.
+            if parts[2] in ("schema", "organizations", "me", "my-invitations", "organization-settings", "dashboard",
+                            "backoffice"):
                 continue
             seen.add(parts[2])
             # Acciones anidadas (p. ej. almacenes de un miembro) y de colección (entradas y salidas, solo POST).
@@ -331,8 +334,9 @@ class RoleTests(IsolationTestCase):
 class RouteCoverageTests(APITestCase):
     def test_every_api_viewset_is_org_scoped_or_allowlisted(self):
         # Rutas que funcionan sin la cabecera X-Organization: el esquema y la sesión, que tratan de la
-        # persona y no de una organización (elegir, crear y aceptar invitaciones a una).
-        allowlist = {"schema", "organizations", "me", "my-invitations"}
+        # persona y no de una organización (elegir, crear y aceptar invitaciones a una). El backoffice
+        # es solo del staff y global (staff/tests).
+        allowlist = {"schema", "organizations", "me", "my-invitations", "backoffice"}
 
         def leaves(patterns, prefix=""):
             for pattern in patterns:
