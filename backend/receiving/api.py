@@ -80,7 +80,7 @@ class ReceptionViewSet(OrgViewSet):
         with transaction.atomic():
             locked = Reception.objects.select_for_update(of=("self",)).get(pk=instance.pk)
             if locked.status != ReceptionStatus.EXPECTED:
-                raise DomainError("Only a expected reception can be deleted")
+                raise DomainError("Only an expected reception can be deleted")
             super().perform_destroy(locked)
 
     @extend_schema(request=ConfirmSerializer, responses={200: ReceptionSerializer})

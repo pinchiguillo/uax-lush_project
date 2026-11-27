@@ -6,7 +6,7 @@ from rest_framework.test import APITestCase
 from alerts.models import Alert, AlertType
 from audit.models import AuditLog
 from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
-from inventory.models import AdjustmentStatus, MovementType, StockAdjustment, StockItem, StockMovement
+from inventory.models import MovementType, StockAdjustment, StockItem, StockMovement
 from inventory.services import StockSvc
 from organizations.models import OrgRole
 
@@ -174,4 +174,3 @@ class AdjustmentTests(StockApiCase):
         self.assertEqual(self.propose("1", justification=" ").status_code, 400)
         self.assertFalse(StockAdjustment.objects.exists())
         self.assertEqual(self.item().on_hand, D("10"))
-        self.assertEqual(AdjustmentStatus.PROPOSED, "PROPOSED")

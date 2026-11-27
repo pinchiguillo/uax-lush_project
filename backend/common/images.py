@@ -55,7 +55,7 @@ def replace_image(instance, field: str, upload, prefix: str):
         setattr(instance, field, new)
         instance.save(update_fields=[field])
     except BaseException:
-        # Si el guardado falla (o la transacción se revierte), la clave nueva quedaría huérfana.
+        # Si el guardado falla, la clave nueva quedaría huérfana. Una reversión posterior no la cubre.
         default_storage.delete(new)
         raise
     delete_after_commit(previous)

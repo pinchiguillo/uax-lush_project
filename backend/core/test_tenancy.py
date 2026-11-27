@@ -4,6 +4,7 @@ from io import StringIO
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+import yaml
 from rest_framework.test import APITestCase
 
 from alerts.models import Alert
@@ -205,7 +206,6 @@ class SchemaTests(APITestCase):
     def test_me_schema_describes_memberships(self):
         self.client.force_login(make_user())
         schema = self.client.get("/api/schema").content.decode()
-        import yaml
         doc = yaml.safe_load(schema)
         me = doc["components"]["schemas"]["MeResponse"]
         self.assertEqual(

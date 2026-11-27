@@ -201,7 +201,6 @@ class EditOnlyWhilePendingTests(OrderCase):
         order.refresh_from_db()
         self.assertEqual((order.code, order.status), ("O-1", OrderStatus.PICKING))
 
-
     def test_line_edit_rechecks_the_current_parent_on_the_locked_row(self):
         from unittest import mock
 
