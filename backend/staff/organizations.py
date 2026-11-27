@@ -361,9 +361,14 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         """La cuenta de la URL, bloqueada hasta el final de la transacción (dos cambios no se pisan).
 
         Se bloquea antes de leer el uso: Postgres no admite FOR UPDATE con agregados.
+        Primero la Organization, como las altas que limita el plan en la app (almacenes,
+        invitaciones): así una bajada de plan y un alta se esperan y no dejan el uso por encima
+        del límite. FOR NO KEY UPDATE, igual que allí, para no chocar con el KEY SHARE que toma
+        el insert de AuditLog; el mismo orden en los dos lados evita interbloqueos.
         """
-        locked = get_object_or_404(OrganizationAccount.objects.select_for_update(of=("self",)),
-                                   organization__uuid=self.kwargs["uuid"])
+        organization = get_object_or_404(Organization.objects.select_for_update(of=("self",), no_key=True),
+                                         uuid=self.kwargs["uuid"])
+        locked = get_object_or_404(OrganizationAccount.objects.select_for_update(of=("self",)), pk=organization.pk)
         return accounts().get(pk=locked.pk)
 
     @extend_schema(parameters=_organization_filters())
