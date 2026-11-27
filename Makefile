@@ -248,7 +248,7 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 # entorno pisa el .env de Vite, así que las de la sesión se exigen antes de compilar.
 VITE_BUILD_VARS = VITE_APP_URL=$(VITE_APP_URL) VITE_BACKOFFICE_URL=$(VITE_BACKOFFICE_URL) VITE_AUTH_URL=$(VITE_AUTH_URL) VITE_API_URL=$(VITE_API_URL) VITE_COGNITO_ENDPOINT=$(VITE_COGNITO_ENDPOINT) VITE_COGNITO_CLIENT_ID=$(VITE_COGNITO_CLIENT_ID)
 build: ## Construye las imágenes de producción (etapa prod) y los estáticos de app y auth
-	@$(foreach v,VITE_COGNITO_CLIENT_ID VITE_COGNITO_ENDPOINT VITE_AUTH_URL,$(if $($(v)),,echo "Falta $(v) en el .env de la raíz: sin ella el bundle no sabría autenticar."; exit 1;)) true
+	@$(foreach v,VITE_COGNITO_CLIENT_ID VITE_COGNITO_ENDPOINT VITE_AUTH_URL VITE_APP_URL VITE_BACKOFFICE_URL,$(if $($(v)),,echo "Falta $(v) en el .env de la raíz: sin ella el bundle no sabría autenticar."; exit 1;)) true
 	@for r in $(filter-out $(IMAGE_SERVICES),$(SERVICES)); do IFS=: read n d p <<< "$$r"; \
 		$(VITE_BUILD_VARS) npm --prefix $$d run build || exit 1; \
 	done
