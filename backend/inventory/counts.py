@@ -18,13 +18,21 @@ class CountSvc:
 
     @transaction.atomic
     def start(self, *, warehouse, code: str, actor, zone=None, aisle: str = "") -> CycleCount:
-        """Toma la foto del stock del alcance. Las ubicaciones se bloquean para que sea coherente."""
+        """Toma la foto del stock del alcance.
+
+        Las ubicaciones se bloquean para que la foto sea coherente y para comprobar sin carreras que ningún
+        otro recuento vivo las cubre: dos recuentos vivos aplicarían dos veces la misma corrección.
+        """
         if zone is not None and zone.warehouse_id != warehouse.pk:
             raise DomainError("The zone is not in the warehouse")
         scope = {"zone": zone} if zone is not None else {"aisle": aisle}
         count = CycleCount.objects.create(warehouse=warehouse, code=code, **scope)
         locations = Location.objects.filter(zone__warehouse=warehouse, **scope)
-        self._stock._lock_locations(locations.values_list("pk", flat=True))
+        locked = self._stock._lock_locations(locations.values_list("pk", flat=True))
+        if CountLine.objects.filter(
+            location__in=locked, count__status__in=[CountStatus.OPEN, CountStatus.PENDING_APPROVAL]
+        ).exclude(count=count).exists():
+            raise DomainError("Another open count already covers some of these locations")
         items = StockItem.objects.filter(location__in=locations).order_by("pk")
         lines = [
             CountLine(count=count, location_id=i.location_id, product_id=i.product_id, lot_id=i.lot_id,

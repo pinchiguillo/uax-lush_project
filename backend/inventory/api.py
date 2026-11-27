@@ -254,6 +254,11 @@ class CycleCountViewSet(OrgViewSet):
     queryset = CycleCount.objects.select_related("warehouse", "zone").prefetch_related("lines").order_by("-id")
     serializer_class = CycleCountSerializer
 
+    def perform_create(self, serializer):
+        # El rol se exige antes de empezar: el servicio toma bloqueos y escribe.
+        require_role(self.request, OrgRole.OPERATOR, serializer.validated_data["warehouse"])
+        serializer.save()
+
     @extend_schema(request=SubmitCountSerializer, responses={200: CycleCountSerializer})
     @action(detail=True, methods=["post"])
     def submit(self, request, uuid=None):

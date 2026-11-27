@@ -29,6 +29,18 @@ def lock_pending(*order_ids) -> None:
             raise DomainError(f"The order is {order.status}: it can only be edited while PENDING")
 
 
+def lock_line(line, *extra_order_ids) -> OrderLine:
+    """Bloquea el pedido de la línea y la relee: si la movieron mientras tanto, el pedido bloqueado ya no es el suyo."""
+    lock_pending(line.order_id, *extra_order_ids)
+    try:
+        locked = OrderLine.objects.select_for_update(of=("self",)).get(pk=line.pk)
+    except OrderLine.DoesNotExist:
+        raise DomainError("The order line no longer exists") from None
+    if locked.order_id != line.order_id:
+        raise DomainError("The order line changed order; try again")
+    return locked
+
+
 class OrderSerializer(UuidSerializer):
     class Meta:
         model = Order
@@ -58,8 +70,8 @@ class OrderLineSerializer(UuidSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         # Mover la línea a otro pedido exige que los dos estén PENDING.
-        lock_pending(instance.order_id, validated_data.get("order", instance.order).pk)
-        return super().update(instance, validated_data)
+        locked = lock_line(instance, validated_data.get("order", instance.order).pk)
+        return super().update(locked, validated_data)
 
 
 class WaveSerializer(serializers.Serializer):
@@ -132,8 +144,7 @@ class OrderLineViewSet(OrgViewSet):
 
     def perform_destroy(self, instance):
         with transaction.atomic():
-            lock_pending(instance.order_id)
-            super().perform_destroy(instance)
+            super().perform_destroy(lock_line(instance))
 
 
 router = SimpleRouter(trailing_slash=False)

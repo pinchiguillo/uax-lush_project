@@ -140,7 +140,7 @@ class CountTests(CountCase):
         self.assertEqual(count.status, CountStatus.PENDING_APPROVAL)
 
     def test_reject_opens_recount(self):
-        self.count("CC-1-R1")  # el número de la repetición es el siguiente libre
+        CycleCount.objects.create(warehouse=self.wh, code="CC-1-R1", zone=self.zone)  # el número de la repetición es el siguiente libre
         count = self.count()
         self.submit(count, "7")
         self.assertEqual(self.act(count, "reject", self.manager, {"reason": " "}).status_code, 400)
@@ -153,6 +153,29 @@ class CountTests(CountCase):
         self.assertEqual(again.lines.get().expected_qty, D("10"))
         self.assertIsNotNone(Alert.objects.get().resolved_at)
         self.assertEqual(AuditLog.objects.filter(action="count.reject").count(), 1)
+
+    def test_viewer_cannot_start_and_nothing_is_written(self):
+        viewer = make_user("view")
+        make_member(viewer, self.org, OrgRole.VIEWER, {self.wh: OrgRole.VIEWER})
+        self.login(viewer)
+        self.assertEqual(self.start().status_code, 403)
+        self.assertFalse(CycleCount.objects.exists())
+        self.assertFalse(AuditLog.objects.exists())
+
+    def test_overlapping_live_counts_are_400_until_the_first_is_decided(self):
+        self.loc.aisle = "A"
+        self.loc.save()
+        first = self.count()
+        self.assertEqual(self.start("CC-2").status_code, 400)  # la misma zona
+        self.assertEqual(self.start("CC-3", aisle="A").status_code, 400)  # un pasillo dentro de la zona
+        self.submit(first, "7")  # PENDING_APPROVAL sigue contando como vivo
+        self.assertEqual(self.start("CC-2").status_code, 400)
+        self.act(first, "approve", self.manager)
+        self.assertEqual(self.start("CC-2").status_code, 201)
+        second = CycleCount.objects.get(code="CC-2")
+        self.submit(second, "5")
+        self.act(second, "reject", self.manager, {"reason": "No"})  # la repetición no la bloquea el rechazado
+        self.assertTrue(CycleCount.objects.filter(code="CC-2-R1", status=CountStatus.OPEN).exists())
 
     def test_counts_cannot_be_edited_or_deleted(self):
         count = self.count()

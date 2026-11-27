@@ -200,3 +200,29 @@ class EditOnlyWhilePendingTests(OrderCase):
             self.assertEqual(self.client.delete(f"/api/orders/{order.uuid}").status_code, 400)
         order.refresh_from_db()
         self.assertEqual((order.code, order.status), ("O-1", OrderStatus.PICKING))
+
+
+    def test_line_edit_rechecks_the_current_parent_on_the_locked_row(self):
+        from unittest import mock
+
+        from orders.api import OrderLineViewSet
+
+        pending, picking = self.order("O-1"), self.order("O-2")
+        line = pending.lines.get()
+        original = OrderLineViewSet.get_object
+
+        def get_then_move_and_wave(view):
+            obj = original(view)  # la lee en A (PENDING); antes de escribir la mueven a B y B pasa a PICKING
+            picking.lines.all().delete()
+            OrderLine.objects.filter(pk=obj.pk).update(order=picking)
+            Order.objects.filter(pk=picking.pk).update(status=OrderStatus.PICKING)
+            return obj
+
+        url = f"/api/order-lines/{line.uuid}"
+        with mock.patch.object(OrderLineViewSet, "get_object", get_then_move_and_wave):
+            self.assertEqual(self.client.patch(url, {"quantity": "1"}, format="json").status_code, 400)
+        line.refresh_from_db()
+        self.assertEqual((line.order, line.quantity), (picking, D("4")))
+        with mock.patch.object(OrderLineViewSet, "get_object", original):
+            self.assertEqual(self.client.delete(url).status_code, 400)
+        self.assertTrue(OrderLine.objects.filter(pk=line.pk).exists())
