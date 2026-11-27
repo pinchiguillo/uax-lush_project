@@ -288,6 +288,33 @@ Las acciones del staff sobre personas usan la API Admin de Cognito (`backend/acc
 Si Cognito falla, la respuesta es 503 y no se cambia nada. Una persona sin cuenta en el pool
 da 409.
 
+Limitaciones:
+- cognito-local no implementa `AdminUserGlobalSignOut`, `AdminSetUserMFAPreference` ni
+  `AdminResetUserPassword`. En desarrollo, `close-sessions`, `reset-mfa` y `password-reset`
+  dan 503, y solo se prueban con Cognito simulado.
+- `close-sessions` invalida los refresh tokens. Los access tokens siguen valiendo hasta su
+  `exp`, porque la API los valida en local; ver «Revocación».
+
+### Recursos
+
+El staff ve todas las organizaciones: el backoffice no usa `X-Organization` ni el aislamiento
+de la API de la app. Cada cambio se guarda en la misma transacción que su entrada de
+auditoría, con el motivo que da el staff (`AuditLog.reason`).
+
+| Ruta | Qué hace |
+| --- | --- |
+| `me`, `catalog`, `dashboard` | Perfil, roles y preferencias del staff; planes y provincias; totales de la cartera. |
+| `organizations` | Lista con uso del plan y filtros, detalle, alta (con la invitación del administrador), `plan`, `billing-details` (sobre `OrganizationSettings`, con `version`), `owner-transfer`, `suspend`, `export` y `notes`. |
+| `people` | Personas de los clientes y acciones sobre su acceso (`reset-mfa`, `close-sessions`, `password-reset`, `block`, `unblock`). |
+| `invitations`, `legal-change-requests` | Invitaciones pendientes y su reenvío; cambios de datos legales que pide la app. |
+| `invoices` | Facturas. `retry` responde 501 mientras no haya pasarela de pagos: no cobra nada. |
+| `support-sessions` | Sesión de solo lectura con motivo y caducidad; `client` muestra lo que ve esa persona. |
+| `audit-events` | Toda la auditoría, con tipo, ticket (`SOP-####` al inicio del motivo) y filtros. |
+
+Los valores van en inglés y sin formato (`TRIAL`, `PAYMENT_FAILED`, fechas ISO); las etiquetas
+en castellano las pone el frontend. Suspender solo cambia el estado de la cuenta: todavía no
+bloquea la API de la app. La exportación es síncrona y devuelve una URL firmada durante una hora.
+
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
