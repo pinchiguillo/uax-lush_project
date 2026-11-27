@@ -5,7 +5,9 @@ from decimal import Decimal
 from unittest import mock
 
 from django.core.files.storage import default_storage
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -222,6 +224,31 @@ class PlanTests(OrganizationTestCase):
                 self.assertRaises(RuntimeError):
             self.client.post(f"{BASE}/{org.uuid}/plan", {"plan": "ENTERPRISE", "reason": "x"}, format="json")
         self.assertEqual(OrganizationAccount.objects.get(pk=org.pk).plan, "BASIC")
+
+
+class LockingTests(OrganizationTestCase):
+    """Las acciones sobre la cuenta bloquean antes la organización, como las altas limitadas por el plan
+    en la app: así una bajada de plan y un alta se esperan (#92)."""
+
+    def test_each_account_action_locks_the_organization_first_with_no_key_update(self):
+        org = org_with("Acme")
+        writes = [("post", "plan", {"plan": "ENTERPRISE", "reason": "x"}), ("put", "billing-details", {}),
+                  ("post", "owner-transfer", {}), ("post", "suspend", {})]
+        for method, action, body in writes:
+            with self.subTest(action=action), CaptureQueriesContext(connection) as queries:
+                getattr(self.client, method)(f"{BASE}/{org.uuid}/{action}", body, format="json")
+            sql = [q["sql"] for q in queries]
+            org_lock = next((i for i, s in enumerate(sql)
+                             if 'FROM "organizations_organization"' in s and "FOR NO KEY UPDATE" in s), None)
+            account_lock = next((i for i, s in enumerate(sql) if 'FROM "staff_organizationaccount"' in s
+                                 and "FOR UPDATE" in s and "NO KEY" not in s), None)
+            self.assertIsNotNone(org_lock, "la organización no se bloquea con FOR NO KEY UPDATE")
+            self.assertIsNotNone(account_lock, "la cuenta no se bloquea")
+            self.assertLess(org_lock, account_lock)
+
+    def test_an_unknown_organization_is_still_a_404(self):
+        self.assertEqual(self.client.post(f"{BASE}/6f1c1c7e-2b7b-4c55-9a43-6a8ff9b0a3c1/suspend",
+                                          {"reason": "x"}, format="json").status_code, 404)
 
 
 class BillingDetailsTests(OrganizationTestCase):
