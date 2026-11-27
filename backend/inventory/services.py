@@ -163,6 +163,39 @@ class StockSvc:
         self._lock_locations([location.pk])
         location.block(reason, actor)
 
+    @transaction.atomic
+    def unblock_location(self, *, location: Location, actor) -> None:
+        self._lock_locations([location.pk])
+        location.unblock()
+
+    # ------------------------------------------------------------------ estado
+    @transaction.atomic
+    def set_item_status(self, item: StockItem, status: str, actor) -> StockItem:
+        self._lock_locations([item.location_id])
+        locked = StockItem.objects.select_for_update(of=("self",)).select_related("location").get(pk=item.pk)
+        locked.status = status
+        locked.save(update_fields=["status"])
+        return locked
+
+    # ----------------------------------------------------------------- ajustes
+    @transaction.atomic
+    def adjust(self, item: StockItem, delta: Decimal, actor, justification: str) -> StockMovement:
+        """Corrige la cantidad de una fila: sube con delta > 0 y baja, sin tocar lo reservado, con delta < 0."""
+        if delta == 0:
+            raise DomainError("The adjustment cannot be zero")
+        self._lock_locations([item.location_id])
+        locked = (
+            StockItem.objects.select_for_update(of=("self",))
+            .select_related("location__zone__warehouse", "product", "lot").get(pk=item.pk)
+        )
+        place = {"to_location": locked.location} if delta > 0 else {"from_location": locked.location}
+        (locked.increase if delta > 0 else locked.decrease)(abs(delta))
+        locked.save(update_fields=["on_hand"])
+        return self._record(
+            MovementType.ADJUSTMENT, locked.location.zone.warehouse, locked.product, locked.lot, abs(delta),
+            actor, justification=justification, **place,
+        )
+
     # -------------------------------------------------------------- auxiliares
     @staticmethod
     def _check_positive(quantity: Decimal) -> None:

@@ -42,7 +42,7 @@ class ProductSerializer(UuidSerializer):
 class LotSerializer(UuidSerializer):
     class Meta:
         model = Lot
-        fields = ["uuid", "product", "lot_code", "expires_at"]
+        fields = ["uuid", "product", "lot_code", "expires_at", "supplier", "cold_chain"]
 
 
 class CategoryViewSet(OrgViewSet):

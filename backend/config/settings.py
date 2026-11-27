@@ -293,10 +293,12 @@ SPECTACULAR_SETTINGS = {
     'VERSION': APP_VERSION,
     'SERVE_PERMISSIONS': ['rest_framework.permissions.IsAuthenticated'],
     'SCHEMA_PATH_PREFIX': '/api/',
-    # Los dos enums de rol comparten el nombre del campo: se nombran para que no choquen.
+    # Los enums que comparten el nombre del campo (rol, status) se nombran para que no choquen.
     'ENUM_NAME_OVERRIDES': {
         'OrgRoleEnum': 'organizations.models.OrgRole',
         'WarehouseRoleEnum': 'organizations.models.WarehouseRole',
+        'AdjustmentStatusEnum': 'inventory.models.AdjustmentStatus',
+        'StockStatusEnum': 'inventory.models.StockStatus',
     },
 }
 

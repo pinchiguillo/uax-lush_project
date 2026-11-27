@@ -108,7 +108,7 @@ class DatabaseRuleTests(TestCase):
         # PostgreSQL rechaza TRUNCATE si hay comprobaciones de claves foráneas pendientes en la transacción.
         connection.cursor().execute("SET CONSTRAINTS ALL IMMEDIATE")
         with self.assertRaisesMessage(Exception, "append only"), transaction.atomic():
-            connection.cursor().execute("TRUNCATE inventory_stockmovement")
+            connection.cursor().execute("TRUNCATE inventory_stockmovement, inventory_stockadjustment")
 
     # Catálogo y estructura del almacén
     def test_ean_must_be_digits(self):

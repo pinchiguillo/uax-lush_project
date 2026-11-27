@@ -14,7 +14,7 @@ from common.testing import (
 )
 from core.test_api import api_routes
 from integrations.models import ChannelConnection
-from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
+from inventory.models import MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
 from organizations.models import Invitation, LegalChangeRequest, Membership, OrgRole, WarehouseAccess, WarehouseRole
 from warehouses.models import Zone
@@ -45,6 +45,7 @@ class IsolationTestCase(APITestCase):
         order = Order.objects.create(
             warehouse=wa, code="O-1", cutoff_at="2026-12-01T10:00:00Z", destination_address="Street 1"
         )
+        item = StockItem.objects.create(location=loc, product=product, on_hand=Decimal("5"))
         return {
             "warehouses": wa,
             "zones": wa.zones.get(),
@@ -53,13 +54,16 @@ class IsolationTestCase(APITestCase):
             "suppliers": Supplier.objects.create(organization=self.a, name="Sup"),
             "products": product,
             "lots": make_lot(product, "L1"),
-            "stock-items": StockItem.objects.create(location=loc, product=product, on_hand=Decimal("5")),
+            "stock-items": item,
             "stock-policies": StockPolicy.objects.create(
                 product=product, warehouse=wa, min_qty=Decimal("1"), max_qty=Decimal("9")
             ),
             "stock-movements": StockMovement.objects.create(
                 warehouse=wa, movement_type=MovementType.ENTRY, product=product, quantity=Decimal("5"),
                 actor=user, to_location=loc,
+            ),
+            "stock-adjustments": StockAdjustment.objects.create(
+                stock_item=item, delta=Decimal("1"), reason="OTHER", justification="x", proposed_by=user
             ),
             "orders": order,
             "order-lines": OrderLine.objects.create(order=order, product=product, quantity=Decimal("1")),
@@ -94,7 +98,8 @@ class CrossOrganizationTests(IsolationTestCase):
             if parts[2] in ("schema", "organizations", "me", "my-invitations", "organization-settings"):
                 continue
             seen.add(parts[2])
-            if len(parts) > 4:  # acciones anidadas (p. ej. almacenes de un miembro)
+            # Acciones anidadas (p. ej. almacenes de un miembro) y de colección (entradas y salidas, solo POST).
+            if len(parts) > 4 or parts[3:] in (["entries"], ["exits"]):
                 continue
             row = rows[parts[2]]  # un KeyError aquí es un recurso nuevo sin fila de prueba
             with self.subTest(path=path):

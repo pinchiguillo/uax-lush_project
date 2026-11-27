@@ -176,3 +176,41 @@ class StockMovement(AppendOnlyModel):
             models.Index(fields=["warehouse", "occurred_at"], name="movement_warehouse_time"),
             models.Index(fields=["product", "occurred_at"], name="movement_product_time"),
         ]
+
+
+class AdjustmentReason(models.TextChoices):
+    COUNT_ERROR = "COUNT_ERROR"
+    DAMAGE = "DAMAGE"
+    LOSS = "LOSS"
+    OTHER = "OTHER"
+
+
+class AdjustmentStatus(models.TextChoices):
+    PROPOSED = "PROPOSED"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+
+
+class StockAdjustment(models.Model):
+    """Corrección de stock propuesta por un operario. Solo al aprobarla se registra el movimiento."""
+
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    stock_item = models.ForeignKey(StockItem, on_delete=models.PROTECT, related_name="adjustments")
+    delta = models.DecimalField(max_digits=14, decimal_places=3)
+    reason = models.CharField(max_length=20, choices=AdjustmentReason)
+    justification = models.TextField()
+    proposed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    status = models.CharField(max_length=10, choices=AdjustmentStatus, default=AdjustmentStatus.PROPOSED)
+    rejection_reason = models.TextField(blank=True)
+    movement = models.ForeignKey(StockMovement, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=~Q(delta=0), name="adjustment_delta_not_zero"),
+            models.CheckConstraint(condition=~Q(justification=""), name="adjustment_justification_not_blank"),
+        ]

@@ -10,6 +10,8 @@ from warehouses.models import Warehouse
 class AlertType(models.TextChoices):
     OUT_OF_STOCK = "OUT_OF_STOCK"
     BELOW_MIN = "BELOW_MIN"
+    ADJUSTMENT_PENDING_APPROVAL = "ADJUSTMENT_PENDING_APPROVAL"
+    COUNT_PENDING_APPROVAL = "COUNT_PENDING_APPROVAL"
 
 
 class Severity(models.TextChoices):

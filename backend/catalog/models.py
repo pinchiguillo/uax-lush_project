@@ -86,6 +86,8 @@ class Lot(models.Model):
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="lots")
     lot_code = models.CharField(max_length=40)
     expires_at = models.DateField(null=True, blank=True)
+    supplier = models.ForeignKey(Supplier, null=True, blank=True, on_delete=models.PROTECT, related_name="lots")
+    cold_chain = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
