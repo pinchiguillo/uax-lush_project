@@ -60,12 +60,12 @@ class InvoiceViewSet(mixins.ListModelMixin, BackofficeViewSet):
 
 
 class DashboardView(BackofficeView):
-    @extend_schema(responses=inline_serializer("Dashboard", {
+    @extend_schema(responses=inline_serializer("BackofficeDashboard", {
         "total": serializers.IntegerField(),
         "by_status": serializers.DictField(child=serializers.IntegerField()),
         "near_limit": serializers.IntegerField(),
         "failing_invoices": serializers.IntegerField(),
-        "trials_ending": inline_serializer("TrialEnding", {
+        "trials_ending": inline_serializer("BackofficeTrialEnding", {
             "uuid": serializers.UUIDField(), "code": serializers.CharField(), "name": serializers.CharField(),
             "trial_ends_on": serializers.DateField(),
         }, many=True),

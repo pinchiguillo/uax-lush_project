@@ -83,17 +83,17 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
             record(request, "support.session_ended", str(session.uuid), session.organization)
         return Response(BackofficeSupportSessionSerializer(session).data)
 
-    @extend_schema(responses=inline_serializer("SupportClientView", {
+    @extend_schema(responses=inline_serializer("BackofficeSupportClientView", {
         "person": serializers.UUIDField(),
         "role": serializers.CharField(),
-        "warehouses": inline_serializer("SupportWarehouse", {
+        "warehouses": inline_serializer("BackofficeSupportWarehouse", {
             "uuid": serializers.UUIDField(), "code": serializers.CharField(), "name": serializers.CharField(),
             "city": serializers.CharField(), "color_index": serializers.IntegerField(),
             "role": serializers.CharField(),
         }, many=True),
-        "alerts": inline_serializer("SupportAlerts", {
+        "alerts": inline_serializer("BackofficeSupportAlerts", {
             "open": serializers.IntegerField(), "critical": serializers.IntegerField()}),
-        "activity": inline_serializer("SupportActivity", {
+        "activity": inline_serializer("BackofficeSupportActivity", {
             "action": serializers.CharField(), "target_ref": serializers.CharField(),
             "occurred_at": serializers.DateTimeField(), "warehouse": serializers.CharField(allow_null=True),
         }, many=True),

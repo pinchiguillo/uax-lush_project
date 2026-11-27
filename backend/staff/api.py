@@ -100,7 +100,7 @@ class MeView(BackofficeView):
     def get(self, request):
         return Response(BackofficeMeSerializer(request.user).data)
 
-    @extend_schema(request=inline_serializer("MeUpdate", {"preferences": BackofficePreferencesSerializer(partial=True)}),
+    @extend_schema(request=inline_serializer("BackofficeMeUpdate",{"preferences": BackofficePreferencesSerializer(partial=True)}),
                    responses=BackofficeMeSerializer)
     def patch(self, request):
         prefs = StaffPreferences.objects.filter(user=request.user).first() or StaffPreferences(user=request.user)
@@ -114,8 +114,8 @@ class MeView(BackofficeView):
 
 
 class CatalogView(BackofficeView):
-    @extend_schema(responses=inline_serializer("Catalog", {
-        "plans": inline_serializer("PlanOption", {
+    @extend_schema(responses=inline_serializer("BackofficeCatalog", {
+        "plans": inline_serializer("BackofficePlanOption", {
             "code": serializers.ChoiceField(plans.Plan.choices), "warehouses": serializers.IntegerField(),
             "people": serializers.IntegerField(), "price": serializers.IntegerField(),
         }, many=True),
