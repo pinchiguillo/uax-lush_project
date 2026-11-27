@@ -111,7 +111,7 @@ export function SupportSetup() {
           <EsEmpty
             icon="lock"
             title="Sin permiso"
-            text="Tu rol no permite entrar como soporte."
+            text="Necesitas el rol de soporte."
           />
         ) : supportPeople.length === 0 ? (
           <EsEmpty

@@ -750,6 +750,13 @@ describe("botones según el rol", () => {
     expect(as(s, "/billing")).not.toContain("Reintentar ahora");
   });
 
+  it("sin rol de soporte, preparar soporte avisa y no ofrece entrar", () => {
+    const html = as("staff:billing", `${ficha}/support/new`);
+    expect(html).toContain("Necesitas el rol de soporte.");
+    expect(html).not.toContain("Entrar en solo lectura");
+    expect(as("staff:support", `${ficha}/support/new`)).toContain("Entrar en solo lectura");
+  });
+
   it("cobros ve el menú, edita la facturación y reintenta, pero no entra como soporte ni administra personas", () => {
     const b = "staff:billing";
     expect(as(b, "/organizations")).not.toContain("Añadir organización");
