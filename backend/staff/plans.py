@@ -15,6 +15,20 @@ PLANS = {
     Plan.ENTERPRISE: {"warehouses": 10, "people": 50, "price": 449},
 }
 
+
+
+def limits(organization) -> dict:
+    """Plan, estado y límites de la organización. Sin cuenta se asume la prueba del plan básico."""
+    account = getattr(organization, "account", None)
+    plan = account.plan if account else Plan.BASIC
+    return {
+        "plan": plan, "status": account.status if account else "TRIAL",
+        "trial_ends_on": account.trial_ends_on if account else None,
+        "price": PLANS[plan]["price"], "max_warehouses": PLANS[plan]["warehouses"],
+        "max_people": PLANS[plan]["people"],
+    }
+
+
 PROVINCES = (
     "A Coruña", "Álava", "Albacete", "Alicante", "Almería", "Asturias", "Ávila",
     "Badajoz", "Barcelona", "Bizkaia", "Burgos", "Cáceres", "Cádiz", "Cantabria",
