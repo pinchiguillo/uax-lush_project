@@ -119,6 +119,23 @@ describe("store por recursos", () => {
     expect(c.getSnapshot().status.me).toMatchObject({ loaded: true, stale: false });
     expect(c.getSnapshot().status.me.error).toMatchObject({ status: 500 });
     expect(c.getSnapshot().currentStaff.name).toBe("Irene Campos");
+
+    // Una nueva caducidad limpia el error: el recurso vuelve a pedirse.
+    routes({ "GET me": () => json(ME) });
+    c.invalidate("me");
+    expect(c.getSnapshot().status.me.error).toBeNull();
+    await c.ensure("me");
+    expect(urls()).toEqual(["me", "me", "me"]);
+    expect(c.getSnapshot().status.me).toEqual({ loaded: true, loading: false, stale: false, error: null });
+  });
+
+  it("un fallo que no es de la API se registra y no se hace pasar por uno de red", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    routes({ "GET organizations": () => json(page([{ uuid: "o1" }])) });
+    await c.ensure("organizations");
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+    expect(c.getSnapshot().status.organizations.loaded).toBe(false);
   });
 
   it("un fallo de red se queda como error del recurso", async () => {

@@ -177,7 +177,8 @@ function OrganizationNeeds({ children }: { children: ReactNode }) {
   const { id = "" } = useParams();
   const { organizations } = useBackoffice();
   return organizations.some((o) => o.id === id) ? (
-    <Needs on={[`org:${id}`]}>{children}</Needs>
+    // Su pestaña de Personas lee la lista de personas.
+    <Needs on={[`org:${id}`, "people"]}>{children}</Needs>
   ) : (
     <>{children}</>
   );

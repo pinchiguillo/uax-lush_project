@@ -54,7 +54,7 @@ const MENU: {
     kind: "block",
     label: "Bloquear acceso",
     icon: "ban",
-    shown: (p) => p.status !== "Bloqueada",
+    shown: (p) => p.status === "Activa",
   },
   {
     kind: "unblock",

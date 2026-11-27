@@ -353,6 +353,8 @@ function load(key: string): Promise<void> {
         setStatus(key, { loaded: true, loading: false, stale: false, error: null });
       },
       (error) => {
+        // Un fallo que no es de la API (un adaptador ante un dato inesperado) no es un fallo de red.
+        if (!(error instanceof ApiError)) console.error(error);
         // stale a false: si no, un recurso caducado que falla se pediría en bucle.
         setStatus(key, {
           loading: false,
@@ -373,7 +375,7 @@ const markStale = (keys: string[]) =>
       Object.entries(s.status).map(([k, v]) => [
         k,
         v.loaded && keys.some((p) => (p.endsWith("*") ? k.startsWith(p.slice(0, -1)) : k === p))
-          ? { ...v, stale: true }
+          ? { ...v, stale: true, error: null }
           : v,
       ]),
     ),

@@ -33,6 +33,8 @@ export function personActionBlocked(
 ): string {
   const blocked = person.status === "Bloqueada";
   const pending = person.status === "Invitación pendiente";
+  // La fila de una invitación solo admite reenviarla: las demás acciones son de personas con cuenta.
+  if (pending && kind !== "resend-invite") return "Todavía no ha aceptado la invitación.";
   switch (kind) {
     case "reset-mfa":
       if (blocked) return "Tiene el acceso bloqueado.";
@@ -40,7 +42,6 @@ export function personActionBlocked(
     case "close-sessions":
       return "";
     case "password-link":
-      if (pending) return "Todavía no ha aceptado la invitación.";
       return blocked ? "Tiene el acceso bloqueado." : "";
     case "resend-invite":
       return pending ? "" : "No tiene una invitación pendiente.";
