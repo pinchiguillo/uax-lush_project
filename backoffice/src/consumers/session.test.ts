@@ -64,6 +64,14 @@ describe("getAccessToken", () => {
   });
 });
 
+describe("getAccessToken con token recién recibido", () => {
+  it.each([["con exp por debajo de 60 s", jwt(inSeconds(30))], ["sin exp legible", "sin.exp.token"]])("rechaza en vez de redirigir %s", async (_n, token) => {
+    const { getAccessToken, assign } = await load({ saved: stored(token, Date.now() - 1000) });
+    await expect(getAccessToken()).rejects.toThrow("No se ha podido validar la sesión");
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
+
 describe("onUnauthorized", () => {
   it("lanza si el token llegó hace menos de 10 s", async () => {
     const { onUnauthorized, assign } = await load({ saved: stored(jwt(inSeconds(3600)), Date.now() - 1000) });

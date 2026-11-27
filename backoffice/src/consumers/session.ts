@@ -78,10 +78,12 @@ function redirectToAuth() {
   location.assign(`${AUTH_URL}/login?return_to=${encodeURIComponent(returnTo)}&state=${state}`);
 }
 
-/** Id token de Cognito (no el access token: trae email verificado) para `Authorization: Bearer`. Si falta o le quedan menos de 60 s, redirige a auth y la promesa no se resuelve. */
+/** Id token de Cognito (no el access token: trae email verificado) para `Authorization: Bearer`. Si falta o le quedan menos de 60 s, redirige a auth y la promesa no se resuelve; si llegó hace menos de 10 s, la rechaza con Error('No se ha podido validar la sesión'). */
 export function getAccessToken(): Promise<string> {
   const stored = readToken();
   if (stored && expiresAt(stored.token) - Date.now() > MIN_LIFE_MS) return Promise.resolve(stored.token);
+  // Recién recibido y aun así caducado (reloj desviado o token sin exp): redirigir sería un bucle con auth.
+  if (stored && Date.now() - stored.receivedAt < LOOP_GUARD_MS) return Promise.reject(new Error("No se ha podido validar la sesión"));
   redirectToAuth();
   return new Promise(() => {});
 }
