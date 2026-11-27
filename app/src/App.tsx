@@ -1,4 +1,4 @@
-import { Suspense, useEffect } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { BrandProvider, ThemeProvider } from "./ui";
 import { useWarehouse } from "./consumers/warehouse";
 import { sessionConsumer, useSession } from "./consumers/sessions";
@@ -16,9 +16,11 @@ function AppContent() {
   const { warehouses } = useWarehouse();
   const { user, organizations, activeOrgId, loaded } = useSession();
   // La sesión se carga en el navegador: el render en servidor y los tests no hacen red.
-  useEffect(() => {
-    sessionConsumer.load().catch(() => {});
+  const [loadError, setLoadError] = useState("");
+  const loadSession = useCallback(() => {
+    sessionConsumer.load().catch((e) => setLoadError(e instanceof Error ? e.message : "No se pudo cargar la sesión."));
   }, []);
+  useEffect(loadSession, [loadSession]);
   const activeOrganization = organizations.find((org) => org.id === activeOrgId);
   const activeWarehouseCodes = warehouses
     .filter((w) => w.active !== false)
@@ -37,7 +39,9 @@ function AppContent() {
         sessionConsumer.logout();
       }}
     >
-      {loaded && organizations.length === 0 ? (
+      {loadError && !loaded ? (
+        <SessionLoadError message={loadError} onRetry={loadSession} />
+      ) : loaded && organizations.length === 0 ? (
         <Suspense fallback={null}><OrganizationChooserPage /></Suspense>
       ) : (
       <Routes>
@@ -48,6 +52,15 @@ function AppContent() {
       </Routes>
       )}
     </Shell>
+  );
+}
+
+export function SessionLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="alert">
+      <p>{message}</p>
+      <button type="button" className="btn" onClick={onRetry}>Reintentar</button>
+    </div>
   );
 }
 

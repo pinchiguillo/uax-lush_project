@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Badge, Button, Panel } from "../ui";
-import { useSession } from "../consumers/sessions";
+import { sessionConsumer, useSession } from "../consumers/sessions";
+import { ImageUpload } from "./ImageUpload";
 import {
   canManageGeneralSettings, LegalValidationError, useWarehouse, warehouseConsumer,
 } from "../consumers/warehouse";
@@ -15,6 +16,7 @@ export function GeneralSettings() {
 }
 
 function GeneralSettingsForm() {
+  const { brand } = useSession();
   const { settings, legalProfile, legalRequirementsSpec: spec, pickingMethods } = useWarehouse();
   const [draft, setDraft] = useState<Settings>(() => ({ ...structuredClone(settings), billingEmail: legalProfile.pendingBillingEmail ?? settings.billingEmail }));
   const [version, setVersion] = useState(legalProfile.version);
@@ -97,6 +99,16 @@ function GeneralSettingsForm() {
       <div className="p-6">
         {legalProfile.pendingBillingEmail && <p role="status">Correo vigente: {settings.billingEmail}. Pendiente de confirmación: {legalProfile.pendingBillingEmail}.</p>}
         <Button disabled={busy || stale || legalProfile.requests.some((request) => request.kind === "identity")} onClick={() => { setRequestKind("identity"); setRequestErrors({}); setReason(""); }}>Solicitar cambio fiscal</Button>
+      </div>
+    </Panel>
+    <Panel title="Logo">
+      <div className="p-6 space-y-4">
+        {brand.logo ? <img src={brand.logo} alt="Logo de la organización" className="max-h-24" /> : <p className="muted">Sin logo.</p>}
+        <ImageUpload label="Subir logo (PNG, JPEG o WebP, máx. 2 MB)" onUpload={sessionConsumer.uploadLogo.bind(sessionConsumer)} />
+        {brand.logo && <Button disabled={busy} onClick={async () => {
+          setBusy(true); setMessage("");
+          try { await sessionConsumer.removeLogo(); } catch (error) { failed(error); } finally { setBusy(false); }
+        }}>Quitar logo</Button>}
       </div>
     </Panel>
     <Panel title="Privacidad de las personas">

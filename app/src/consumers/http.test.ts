@@ -126,3 +126,19 @@ describe("http", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
+
+describe("api baseUrl", () => {
+  it("cae a la URL por defecto si VITE_API_URL llega vacía", async () => {
+    vi.stubEnv("VITE_API_URL", "");
+    vi.resetModules();
+    const fetch = vi.fn(async () => json({}));
+    vi.stubGlobal("fetch", fetch);
+    vi.doMock("./session", () => ({ getAccessToken: async () => "t", onUnauthorized: () => {} }));
+    const { api } = await import("./http");
+    await api.request("GET", "/x").catch(() => {});
+    expect((fetch.mock.calls[0] as unknown as [string])[0]).toBe("http://localhost:8100/x");
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    vi.doUnmock("./session");
+  });
+});

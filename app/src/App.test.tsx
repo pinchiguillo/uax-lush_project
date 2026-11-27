@@ -1,7 +1,7 @@
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import App from "./App";
+import App, { SessionLoadError } from "./App";
 import { api } from "./consumers/http";
 import { sessionConsumer } from "./consumers/sessions";
 import { meFixture } from "../tests/fixtures/session";
@@ -186,5 +186,13 @@ describe("Estiba routes", () => {
       await sessionConsumer.load();
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe("SessionLoadError", () => {
+  it("muestra el error y el botón Reintentar", () => {
+    const html = renderToString(<SessionLoadError message="No se pudo conectar con el servidor." onRetry={() => {}} />);
+    expect(html).toContain("No se pudo conectar con el servidor.");
+    expect(html).toContain("Reintentar");
   });
 });
