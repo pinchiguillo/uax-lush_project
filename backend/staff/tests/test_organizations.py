@@ -1,0 +1,256 @@
+import json
+import tempfile
+from unittest import mock
+
+from django.core.files.storage import default_storage
+from django.test import override_settings
+from rest_framework.test import APITestCase
+
+from audit.models import AuditLog
+from common.testing import make_member, make_organization, make_user, make_warehouse
+from organizations.models import Invitation, OrganizationSettings, OrgRole
+from staff.models import OrganizationAccount, OrganizationNote
+
+from .utils import make_staff
+
+BASE = "/api/backoffice/organizations"
+
+
+def org_with(name="Acme", warehouses=0, people=0, **account):
+    org = make_organization(name)
+    for n in range(warehouses):
+        make_warehouse(f"{name[:3].upper()}{n}", organization=org)
+    for n in range(people):
+        make_member(make_user(f"{name}-p{n}"), org, OrgRole.OPERATOR)
+    if account:
+        OrganizationAccount.objects.filter(pk=org.pk).update(**account)
+    return org
+
+
+class OrganizationTestCase(APITestCase):
+    role = "admin"
+
+    def setUp(self):
+        self.staff = make_staff(self.role, first_name="Irene", last_name="Campos")
+        self.client.force_login(self.staff)
+
+    def actions(self):
+        return list(AuditLog.objects.order_by("seq").values_list("action", "target_ref", "reason"))
+
+    def as_role(self, role):
+        self.client.force_login(make_staff(role, username=f"other-{role}"))
+
+
+class AccountTests(OrganizationTestCase):
+    def test_every_new_organization_opens_a_trial_account_with_the_next_code(self):
+        first, second = make_organization("A"), make_organization("B")
+        self.assertEqual([first.account.code, second.account.code], ["ORG-0001", "ORG-0002"])
+        self.assertEqual((first.account.plan, first.account.status), ("BASIC", "TRIAL"))
+        self.assertIsNotNone(first.account.trial_ends_on)
+
+
+class ListTests(OrganizationTestCase):
+    def test_staff_sees_every_organization_with_its_plan_usage(self):
+        # Sin X-Organization y sin ser miembro de ninguna: el backoffice no filtra por organización.
+        org_with("Acme", warehouses=1, people=2)
+        org_with("Bravo")
+        rows = self.client.get(BASE).json()["results"]
+        self.assertEqual([r["name"] for r in rows], ["Acme", "Bravo"])
+        self.assertEqual(rows[0]["usage"], {"warehouses": 1, "max_warehouses": 1, "people": 2, "max_people": 5})
+        self.assertIsNone(rows[0]["transfer"])
+
+    def test_filters_by_status_plan_near_limit_and_text(self):
+        org_with("Acme", people=5)  # 5 de 5 personas: cerca del límite
+        org_with("Bravo", plan="PROFESSIONAL", status="ACTIVE")
+        bravo_settings = OrganizationSettings.objects.create(organization=make_organization("Charlie"), tax_id="B12345678")
+        names = lambda query: [r["name"] for r in self.client.get(f"{BASE}?{query}").json()["results"]]  # noqa: E731
+        self.assertEqual(names("near_limit=true"), ["Acme"])
+        self.assertEqual(names("status=ACTIVE"), ["Bravo"])
+        self.assertEqual(names("plan=PROFESSIONAL"), ["Bravo"])
+        self.assertEqual(names("q=b1234"), [bravo_settings.organization.name])
+        self.assertEqual(names("q=org-0002"), ["Bravo"])
+
+    def test_an_unknown_or_malformed_organization_is_a_404(self):
+        for value in ("not-a-uuid", "6f1c1c7e-2b7b-4c55-9a43-6a8ff9b0a3c1"):
+            with self.subTest(value=value):
+                self.assertEqual(self.client.get(f"{BASE}/{value}").status_code, 404)
+
+    def test_the_detail_has_members_and_warehouses(self):
+        org = org_with("Acme", warehouses=1, people=1)
+        body = self.client.get(f"{BASE}/{org.uuid}").json()
+        self.assertEqual([m["role"] for m in body["members"]], ["OPERATOR"])
+        self.assertEqual([(w["code"], w["locations"]) for w in body["warehouses"]], [("ACM0", 0)])
+
+
+class CreateTests(OrganizationTestCase):
+    def body(self, **change):
+        return {"name": "  Nueva   SL ", "cif": "b 1234567 8", "province": "Madrid", "plan": "PROFESSIONAL",
+                "start": "ACTIVE", "account_manager": str(self.staff.uuid), "admin_email": "Ana@Nueva.es", **change}
+
+    def test_admin_creates_the_organization_its_account_and_the_admin_invitation(self):
+        response = self.client.post(BASE, self.body(), format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        body = response.json()
+        self.assertEqual((body["name"], body["plan"], body["status"], body["trial_ends_on"]),
+                         ("Nueva SL", "PROFESSIONAL", "ACTIVE", None))
+        self.assertEqual(body["account_manager"]["name"], "Irene Campos")
+        self.assertEqual((body["settings"]["tax_id"], body["settings"]["province"]), ("B12345678", "Madrid"))
+        invitation = Invitation.objects.get()
+        self.assertEqual((invitation.email, invitation.role, invitation.invited_by), ("ana@nueva.es", "ADMINISTRATOR", self.staff))
+        self.assertEqual(self.actions(), [("account.organization_created", body["code"], "")])
+        self.assertEqual(AuditLog.objects.get().organization.uuid.hex, body["uuid"].replace("-", ""))
+
+    def test_each_field_is_validated(self):
+        OrganizationSettings.objects.create(organization=make_organization("Old"), tax_id="B12345678")
+        cases = {
+            "name": "  ", "cif": "123", "province": "Narnia", "plan": "GOLD", "start": "SUSPENDED",
+            "account_manager": str(make_user("cliente").uuid), "admin_email": "no-email",
+        }
+        for field, value in cases.items():
+            with self.subTest(field=field):
+                response = self.client.post(BASE, self.body(**{field: value}), format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json())
+        duplicate = self.client.post(BASE, self.body(), format="json")
+        self.assertEqual((duplicate.status_code, list(duplicate.json())), (400, ["cif"]))
+        self.assertEqual(AuditLog.objects.count(), 0)
+
+    def test_only_admin_creates(self):
+        for role in ("support", "billing"):
+            with self.subTest(role=role):
+                self.as_role(role)
+                self.assertEqual(self.client.post(BASE, self.body(), format="json").status_code, 403)
+
+
+class PlanTests(OrganizationTestCase):
+    role = "billing"
+
+    def test_billing_changes_the_plan_with_a_reason_that_stays_in_the_audit(self):
+        org = org_with("Acme")
+        response = self.client.post(f"{BASE}/{org.uuid}/plan", {"plan": "ENTERPRISE", "reason": "SOP-0042"}, format="json")
+        self.assertEqual((response.status_code, response.json()["usage"]["max_warehouses"]), (200, 10))
+        self.assertEqual(self.actions(), [("plan.changed", "BASIC>ENTERPRISE", "SOP-0042")])
+        self.assertIsNone(AuditLog.first_broken())
+
+    def test_the_same_plan_a_plan_below_the_usage_or_no_reason_is_a_400(self):
+        org = org_with("Acme", warehouses=2, people=6, plan="PROFESSIONAL")
+        for body, field in (({"plan": "PROFESSIONAL", "reason": "x"}, "plan"),
+                            ({"plan": "BASIC", "reason": "x"}, "plan"),
+                            ({"plan": "ENTERPRISE", "reason": " "}, "reason")):
+            with self.subTest(body=body):
+                response = self.client.post(f"{BASE}/{org.uuid}/plan", body, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json())
+        self.assertIn("They use 2 warehouses", self.client.post(
+            f"{BASE}/{org.uuid}/plan", {"plan": "BASIC", "reason": "x"}, format="json").json()["plan"][0])
+
+    def test_support_cannot_change_the_plan(self):
+        org = org_with("Acme")
+        self.as_role("support")
+        response = self.client.post(f"{BASE}/{org.uuid}/plan", {"plan": "ENTERPRISE", "reason": "x"}, format="json")
+        self.assertEqual(response.status_code, 403)
+
+    def test_if_the_audit_fails_the_plan_does_not_change(self):
+        org = org_with("Acme")
+        with mock.patch.object(AuditLog, "append", side_effect=RuntimeError("audit down")), \
+                self.assertRaises(RuntimeError):
+            self.client.post(f"{BASE}/{org.uuid}/plan", {"plan": "ENTERPRISE", "reason": "x"}, format="json")
+        self.assertEqual(OrganizationAccount.objects.get(pk=org.pk).plan, "BASIC")
+
+
+class BillingDetailsTests(OrganizationTestCase):
+    role = "billing"
+
+    def body(self, version, **change):
+        return {"legal_name": "Acme  SL", "tax_id": "b12345678", "fiscal_address": "Calle 1", "postal_code": "28001",
+                "city": "Madrid", "province": "Madrid", "billing_email": "Pagos@Acme.es", "payment_method": "SEPA",
+                "version": version, **change}
+
+    def test_billing_updates_the_settings_of_the_app_and_bumps_their_version(self):
+        org = org_with("Acme")
+        OrganizationSettings.objects.create(organization=org)
+        url = f"{BASE}/{org.uuid}/billing-details"
+        body = self.client.put(url, self.body(1), format="json").json()
+        self.assertEqual((body["settings"]["legal_name"], body["settings"]["tax_id"], body["settings"]["version"]),
+                         ("Acme SL", "B12345678", 2))
+        self.assertEqual(body["payment_method"], "SEPA")
+        # Sin cambios no hay versión nueva ni auditoría.
+        self.client.put(url, self.body(2), format="json")
+        self.assertEqual(self.actions(), [("account.billing_details_updated", "ORG-0001", "")])
+        self.assertEqual(OrganizationSettings.objects.get().version, 2)
+
+    def test_a_stale_version_is_a_409_and_bad_fields_a_400(self):
+        org = org_with("Acme")
+        OrganizationSettings.objects.create(organization=org, version=3)
+        url = f"{BASE}/{org.uuid}/billing-details"
+        self.assertEqual(self.client.put(url, self.body(2), format="json").status_code, 409)
+        response = self.client.put(url, self.body(3, postal_code="123", tax_id="", province="Narnia"), format="json")
+        self.assertEqual((response.status_code, set(response.json())), (400, {"postal_code", "tax_id", "province"}))
+        self.assertEqual(AuditLog.objects.count(), 0)
+
+
+class OwnerTransferTests(OrganizationTestCase):
+    def test_admin_requests_and_cancels_a_transfer(self):
+        org = org_with("Acme", account_manager=self.staff)
+        target = make_staff("support", username="sara", email="sara@estiba.es")
+        url = f"{BASE}/{org.uuid}/owner-transfer"
+        response = self.client.post(url, {"account_manager": str(target.uuid), "reason": "vacaciones"}, format="json")
+        self.assertEqual(response.json()["transfer"]["to"]["email"], "sara@estiba.es")
+        self.assertEqual(self.client.post(url, {"account_manager": str(target.uuid), "reason": "x"}, format="json").status_code, 409)
+        self.assertIsNone(self.client.delete(url).json()["transfer"])
+        self.assertEqual(self.client.delete(url).status_code, 409)
+        self.assertEqual([a[0] for a in self.actions()],
+                         ["account.owner_transfer_requested", "account.owner_transfer_cancelled"])
+
+    def test_the_current_manager_or_a_non_staff_is_a_400(self):
+        org = org_with("Acme", account_manager=self.staff)
+        url = f"{BASE}/{org.uuid}/owner-transfer"
+        for manager in (self.staff, make_user("cliente")):
+            with self.subTest(manager=manager.username):
+                response = self.client.post(url, {"account_manager": str(manager.uuid), "reason": "x"}, format="json")
+                self.assertEqual((response.status_code, list(response.json())), (400, ["account_manager"]))
+
+
+class SuspendTests(OrganizationTestCase):
+    role = "billing"
+
+    def test_suspend_once_with_a_reason(self):
+        org = org_with("Acme", status="ACTIVE")
+        url = f"{BASE}/{org.uuid}/suspend"
+        self.assertEqual(self.client.post(url, {"reason": ""}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, {"reason": "impago"}, format="json").json()["status"], "SUSPENDED")
+        self.assertEqual(self.client.post(url, {"reason": "otra vez"}, format="json").status_code, 409)
+        self.assertEqual(self.actions(), [("account.suspended", "ORG-0001", "impago")])
+
+
+class ExportTests(OrganizationTestCase):
+    def test_admin_exports_the_organization_data_to_a_signed_url(self):
+        org = org_with("Acme", warehouses=1, people=1)
+        other = org_with("Other", warehouses=1)
+        with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
+            response = self.client.post(f"{BASE}/{org.uuid}/export")
+            self.assertEqual(response.status_code, 201, response.content)
+            name = default_storage.listdir(f"exports/{org.uuid}")[1][0]
+            rows = json.loads(default_storage.open(f"exports/{org.uuid}/{name}").read())
+        models = {row["model"] for row in rows}
+        self.assertTrue({"organizations.organization", "warehouses.warehouse", "organizations.membership"} <= models)
+        self.assertNotIn(other.pk, [row["fields"].get("organization") for row in rows])
+        self.assertEqual(self.actions(), [("account.export_requested", name, "")])
+
+    def test_only_admin_exports(self):
+        org = org_with("Acme")
+        self.as_role("billing")
+        self.assertEqual(self.client.post(f"{BASE}/{org.uuid}/export").status_code, 403)
+
+
+class NoteTests(OrganizationTestCase):
+    role = "support"
+
+    def test_any_staff_adds_and_reads_notes(self):
+        org = org_with("Acme")
+        url = f"{BASE}/{org.uuid}/notes"
+        self.assertEqual(self.client.post(url, {"text": "  "}, format="json").status_code, 400)
+        created = self.client.post(url, {"text": " Llamar el lunes "}, format="json")
+        self.assertEqual((created.status_code, created.json()["text"]), (201, "Llamar el lunes"))
+        self.assertEqual([n["author"]["name"] for n in self.client.get(url).json()], ["Irene Campos"])
+        self.assertEqual((OrganizationNote.objects.count(), AuditLog.objects.count()), (1, 0))

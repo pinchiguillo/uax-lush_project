@@ -7,8 +7,11 @@ from drf_spectacular.utils import extend_schema, extend_schema_field, inline_ser
 from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.viewsets import GenericViewSet
 
 from accounts.models import User
+from audit.models import AuditLog
+from common.api import Pagination
 from common.permissions import STAFF_ROLES, HasStaffRole, IsStaff, staff_roles
 
 from . import plans
@@ -19,6 +22,26 @@ ANY_STAFF = HasStaffRole(*STAFF_ROLES)
 
 class BackofficeView(APIView):
     permission_classes = [IsStaff]
+
+
+class BackofficeViewSet(GenericViewSet):
+    """Base de los recursos del backoffice: por uuid, paginados y de solo lectura salvo que
+    cada @action declare su rol."""
+
+    permission_classes = [IsStaff]
+    lookup_field = "uuid"
+    pagination_class = Pagination
+
+
+class ReasonSerializer(serializers.Serializer):
+    # Queda en la auditoría; el frontend lo pide en cada acción con consecuencias.
+    reason = serializers.CharField(max_length=2000)
+
+
+def record(request, action: str, target_ref: str, organization=None, reason: str = "", **fields):
+    """Apunta en la auditoría una acción del staff. Llamar dentro de la transacción del cambio."""
+    return AuditLog.append(action=action, target_ref=target_ref[:120], actor_id=request.user.pk,
+                           organization_id=getattr(organization, "pk", organization), reason=reason, **fields)
 
 
 class PreferencesSerializer(serializers.ModelSerializer):
@@ -38,7 +61,7 @@ class StaffUserSerializer(serializers.ModelSerializer):
         return user.get_full_name() or user.username
 
 
-class MeSerializer(StaffUserSerializer):
+class BackofficeMeSerializer(StaffUserSerializer):
     roles = serializers.SerializerMethodField()
     preferences = serializers.SerializerMethodField()
 
@@ -60,18 +83,18 @@ class MeView(BackofficeView):
         # Cambiar las preferencias propias es de cualquier staff.
         return [ANY_STAFF()] if self.request.method == "PATCH" else super().get_permissions()
 
-    @extend_schema(responses=MeSerializer)
+    @extend_schema(responses=BackofficeMeSerializer)
     def get(self, request):
-        return Response(MeSerializer(request.user).data)
+        return Response(BackofficeMeSerializer(request.user).data)
 
     @extend_schema(request=inline_serializer("MeUpdate", {"preferences": PreferencesSerializer(partial=True)}),
-                   responses=MeSerializer)
+                   responses=BackofficeMeSerializer)
     def patch(self, request):
         prefs = StaffPreferences.objects.filter(user=request.user).first() or StaffPreferences(user=request.user)
         serializer = PreferencesSerializer(prefs, data=request.data.get("preferences", {}), partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return Response(MeSerializer(request.user).data)
+        return Response(BackofficeMeSerializer(request.user).data)
 
 
 class CatalogView(BackofficeView):
