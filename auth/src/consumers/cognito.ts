@@ -34,7 +34,7 @@ export interface AuthResult {
 async function call<T = Record<string, never>>(op: string, body: object): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(import.meta.env.VITE_COGNITO_ENDPOINT, {
+    res = await fetch(import.meta.env.VITE_COGNITO_ENDPOINT || "http://localhost:9102/", {
       method: "POST",
       headers: {
         "Content-Type": "application/x-amz-json-1.1",
