@@ -217,6 +217,48 @@ class CrossOrganizationTests(IsolationTestCase):
         self.assertEqual((response.status_code, "sku" in response.json()), (400, True))
 
 
+class SingleWarehouseOperatorTests(IsolationTestCase):
+    """Un OPERATOR con acceso solo a W1 no ve nada del almacén W2 de la misma organización (`self.wa`)."""
+
+    WAREHOUSE_SCOPED = {
+        "warehouses", "zones", "locations", "stock-items", "stock-movements", "stock-adjustments", "orders",
+        "order-lines", "alerts", "audit-logs", "receptions", "docks", "cycle-counts", "transfers",
+    }
+
+    def test_every_warehouse_route_hides_the_other_warehouse(self):
+        rows = self.rows_of_a()  # todo en W2; el transfer va de W2 a otro almacén (W3)
+        w1 = make_warehouse("W1", self.a)
+        self.login(self.a, OrgRole.OPERATOR, {w1: WarehouseRole.OPERATOR})
+        seen = set()
+        for path in api_routes():
+            parts = path.split("/")
+            if parts[2] not in self.WAREHOUSE_SCOPED or len(parts) > 4:
+                continue
+            seen.add(parts[2])
+            row = rows[parts[2]]
+            with self.subTest(path=path):
+                if len(parts) == 4:
+                    self.assertEqual(self.client.get(f"/api/{parts[2]}/{row.uuid}").status_code, 404)
+                else:
+                    listing = self.client.get(path)
+                    self.assertEqual(listing.status_code, 200)
+                    self.assertNotIn(str(row.uuid), listing.content.decode())
+        self.assertEqual(seen, self.WAREHOUSE_SCOPED)
+
+    def test_movements_cannot_target_the_other_warehouse(self):
+        rows = self.rows_of_a()
+        w1 = make_warehouse("W1", self.a)
+        self.login(self.a, OrgRole.OPERATOR, {w1: WarehouseRole.OPERATOR})
+        body = {"sku": "SKU-A", "quantity": "1"}
+        entry = {**body, "warehouse": str(w1.uuid), "location": str(rows["locations"].uuid)}
+        exit_w2 = {**body, "warehouse": str(self.wa.uuid)}
+        for path, data in (("entries", entry), ("exits", exit_w2)):
+            with self.subTest(path=path):
+                response = self.client.post(f"/api/stock-movements/{path}", data, format="json")
+                self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(StockItem.objects.get().on_hand, Decimal("5"))
+
+
 class ConstraintMessageTests(IsolationTestCase):
     def test_repeated_sku_message_has_no_constraint_name(self):
         make_product("SKU-1", self.a)

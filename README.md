@@ -185,7 +185,10 @@ curl -H "Authorization: Bearer <access_token>" \
 Si la cabecera falta, está mal formada o es de una organización de la que no se es miembro, la
 respuesta es siempre un 404, para no revelar qué organizaciones existen. Lo mismo pasa con un
 recurso de otra organización o de un almacén que la persona no ve. Sin sesión es un 401. Solo
-`/api/me` y las invitaciones propias van sin cabecera.
+`/api/me`, `/api/organizations`, `/api/my-invitations` y `/api/schema` van sin cabecera.
+
+Un 409 con «The operation collided with another one; retry it.» significa que la base de datos
+deshizo la petición por un interbloqueo o un fallo de serialización: se puede repetir tal cual.
 
 ### Roles
 
@@ -195,9 +198,13 @@ organización, y el administrador de la organización actúa en todos los almace
 
 | Recurso | Leer | Escribir |
 |---|---|---|
-| Organización, ajustes generales, integraciones, miembros, invitaciones, exportaciones programadas, alta y baja o activar almacén | miembro (`VIEWER`) | `ADMINISTRATOR` de la organización |
+| Organización, ajustes generales, integraciones, miembros, solicitudes de cambio legal, exportaciones programadas, alta y baja o activar almacén | miembro (`VIEWER`) | `ADMINISTRATOR` de la organización |
+| Invitaciones | `ADMINISTRATOR` de la organización | `ADMINISTRATOR` de la organización |
 | Catálogo (categorías, proveedores, productos, lotes, foto) | miembro | `MANAGER` o más en la organización |
-| Distribución (zonas, ubicaciones, muelles, `layout`, umbrales del almacén), políticas de stock, aprobar ajustes y recuentos, traspasos | `VIEWER` en el almacén | `MANAGER` en el almacén |
+| Distribución (zonas, ubicaciones, muelles, `layout`, umbrales del almacén), políticas de stock, aprobar ajustes y recuentos (un ajuste propuesto por un `MANAGER` se aplica en el acto) | `VIEWER` en el almacén | `MANAGER` en el almacén |
+| Traspasos: crear, editar, confirmar y cancelar | `VIEWER` en el almacén | `MANAGER` en el almacén de origen |
+| Traspasos: recoger en origen (`pick-up`) | `VIEWER` en el almacén | `OPERATOR` en el almacén de origen |
+| Traspasos: recibir (`receive`) | `VIEWER` en el almacén | `OPERATOR` en el almacén de destino |
 | Entradas, salidas, reubicar, bloquear (ubicación, stock o lote), proponer ajuste, recuentos, recepciones, pedidos y picking | `VIEWER` en el almacén | `OPERATOR` en el almacén |
 | Stock, movimientos, alertas, auditoría, panel (`/api/dashboard`) | `VIEWER` en el almacén (las filas sin almacén las ve cualquier miembro) | solo lectura |
 
@@ -225,10 +232,20 @@ En desarrollo las fija `infrastructure/compose.yml`; la plantilla de las demás 
 ### Primer administrador
 
 Los datos migrados caen en la «Organización por defecto» y nadie la administra. Para hacer
-administrador a un usuario que ya existe:
+administrador de una organización (`--organization` es obligatorio) a un usuario que ya existe:
 
 ```sh
-python manage.py grant_org_admin <usuario> [--organization <uuid>]
+python manage.py grant_org_admin <usuario> --organization <uuid>
+```
+
+### Migraciones
+
+Antes de aplicar `organizations/0004` (NIF único por organización) comprueba que no haya
+`tax_id` no vacíos repetidos en `OrganizationSettings`; si los hay, la migración falla:
+
+```sql
+SELECT tax_id, count(*) FROM organizations_organizationsettings
+WHERE tax_id <> '' GROUP BY tax_id HAVING count(*) > 1;
 ```
 
 ## Publicación: `make build`, `audit`, `push`, `publish`
