@@ -28,9 +28,9 @@ class AdjustmentSvc:
         adjustment = StockAdjustment.objects.create(
             stock_item=item, delta=delta, reason=reason, justification=justification, proposed_by=actor
         )
-        audit("adjustment.propose", adjustment, actor, organization, warehouse_id=warehouse.pk)
         if apply_now:
-            return self._apply(adjustment, actor, organization)
+            return self._apply(adjustment, actor, organization, proposed=True)
+        audit("adjustment.propose", adjustment, actor, organization, warehouse_id=warehouse.pk)
         Alert.objects.create(
             warehouse=warehouse, alert_type=AlertType.ADJUSTMENT_PENDING_APPROVAL, severity=Severity.WARNING,
             target_ref=str(adjustment.uuid),
@@ -63,7 +63,8 @@ class AdjustmentSvc:
             raise DomainError(f"The adjustment is already {locked.status}")
         return locked
 
-    def _apply(self, adjustment: StockAdjustment, actor, organization) -> StockAdjustment:
+    def _apply(self, adjustment: StockAdjustment, actor, organization, proposed: bool = False) -> StockAdjustment:
+        # La auditoría bloquea AuditHead, así que va siempre la última: ubicación, fila y después AuditHead.
         movement = self._stock.adjust(adjustment.stock_item, adjustment.delta, actor, adjustment.justification)
         adjustment.status = AdjustmentStatus.APPROVED
         adjustment.approved_by = actor
@@ -71,6 +72,8 @@ class AdjustmentSvc:
         adjustment.decided_at = timezone.now()
         adjustment.save(update_fields=["status", "approved_by", "movement", "decided_at"])
         self._resolve_alert(adjustment)
+        if proposed:
+            audit("adjustment.propose", adjustment, actor, organization, warehouse_id=movement.warehouse_id)
         audit("adjustment.approve", adjustment, actor, organization, warehouse_id=movement.warehouse_id)
         return adjustment
 

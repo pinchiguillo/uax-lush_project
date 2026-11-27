@@ -131,6 +131,16 @@ class AdjustmentTests(StockApiCase):
         self.assertEqual(self.item().on_hand, D("12"))
         self.assertFalse(Alert.objects.filter(target_ref=body["uuid"], resolved_at__isnull=True).exists())
 
+    def test_org_manager_who_is_only_warehouse_operator_waits_for_approval(self):
+        user = make_user("half")
+        make_member(user, self.org, OrgRole.MANAGER, {self.wh: OrgRole.OPERATOR})
+        self.login(user)
+        body = self.propose().json()
+        self.assertEqual((body["status"], body["movement"]), ("PROPOSED", None))
+        self.assertEqual(self.item().on_hand, D("10"))
+        self.assertTrue(Alert.objects.filter(target_ref=body["uuid"], resolved_at__isnull=True).exists())
+        self.assertEqual(StockMovement.objects.filter(movement_type=MovementType.ADJUSTMENT).count(), 0)
+
     def test_approve_twice_creates_one_movement(self):
         uuid = self.propose().json()["uuid"]
         self.assertEqual(self.client.post(f"/api/stock-adjustments/{uuid}/approve").status_code, 403)
