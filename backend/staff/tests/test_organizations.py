@@ -6,7 +6,7 @@ from unittest import mock
 
 from django.core.files.storage import default_storage
 from django.db import connection
-from django.test import override_settings
+from django.test import override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -230,6 +230,8 @@ class LockingTests(OrganizationTestCase):
     """Las acciones sobre la cuenta bloquean antes la organización, como las altas limitadas por el plan
     en la app: así una bajada de plan y un alta se esperan (#92)."""
 
+    # SQLite (la primera pasada de make tests) no tiene FOR UPDATE: solo se comprueba en Postgres.
+    @skipUnlessDBFeature("has_select_for_update_of", "has_select_for_no_key_update")
     def test_each_account_action_locks_the_organization_first_with_no_key_update(self):
         org = org_with("Acme")
         writes = [("post", "plan", {"plan": "ENTERPRISE", "reason": "x"}), ("put", "billing-details", {}),
