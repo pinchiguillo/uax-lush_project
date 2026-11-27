@@ -295,6 +295,15 @@ class LinkUserTests(TestCase):
         user.refresh_from_db()
         self.assertEqual(user.email, "ana2@lush.test")
 
+    def test_a_name_saved_by_the_user_survives_the_next_authentication(self):
+        claims = {"iss": ISSUER, "sub": "abc", "username": "ana", "given_name": "Ana", "family_name": "Pérez"}
+        user = cognito.get_or_link_user(claims)
+        user.first_name = "Anita"
+        user.save()
+        cognito.get_or_link_user({**claims, "given_name": "Otra"})
+        user.refresh_from_db()
+        self.assertEqual((user.first_name, user.last_name), ("Anita", "Pérez"))
+
     def test_an_unverified_email_is_never_saved(self):
         for verified in (False, "false", None):
             with self.subTest(verified=verified):

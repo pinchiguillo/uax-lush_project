@@ -346,6 +346,10 @@ class SettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrganizationSettings
         exclude = ["id", "organization"]
+        # Los datos legales cambian con una LegalChangeRequest que resuelve el staff (#58).
+        read_only_fields = [
+            "legal_name", "tax_id", "fiscal_address", "postal_code", "city", "province", "privacy_email",
+        ]
 
 
 class OrganizationSettingsView(RequireAdmin, APIView):

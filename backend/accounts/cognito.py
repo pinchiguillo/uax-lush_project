@@ -190,7 +190,8 @@ def _sync_profile(user: User, claims: dict) -> None:
     if str(claims.get("email_verified")).lower() == "true" and claims.get("email"):
         values["email"] = claims["email"]
     for field, claim in (("first_name", "given_name"), ("last_name", "family_name")):
-        if claims.get(claim):
+        # Solo si está vacío: un nombre guardado con PATCH /api/me no se pisa en la siguiente petición.
+        if claims.get(claim) and not getattr(user, field):
             values[field] = claims[claim]
     changed = [f for f, v in values.items() if getattr(user, f) != v]
     if changed:

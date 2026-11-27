@@ -102,6 +102,13 @@ class MeTests(ApiCase):
                          ("Ada", True, self.org))
         self.assertEqual(response.json()["last_organization"], str(self.org.uuid))
 
+    def test_a_patched_name_survives_the_next_authentication(self):
+        from accounts import cognito
+        self.client.patch("/api/me", {"first_name": "Ada"}, format="json")
+        cognito.get_or_link_user({"iss": "i", "sub": "s", "username": "admin", "given_name": "Otra"})
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.first_name, "Ada")
+
     def test_patch_me_rejects_an_organization_the_user_does_not_belong_to(self):
         other = make_organization("Other")
         response = self.client.patch("/api/me", {"last_organization": str(other.uuid)}, format="json")
@@ -419,27 +426,35 @@ class SettingsTests(ApiCase):
         make_member(ana, self.org, VIEWER)
         self.login(ana)
         self.assertEqual(self.client.get("/api/organization-settings").json()["version"], 1)
-        response = self.client.put("/api/organization-settings", {"version": 1, "city": "Madrid"}, format="json")
+        response = self.client.put("/api/organization-settings", {"version": 1, "trade_name": "X"}, format="json")
         self.assertEqual(response.status_code, 403)
 
     def test_put_saves_increments_the_version_and_audits(self):
         response = self.client.put(
-            "/api/organization-settings", {"version": 1, "city": "Madrid", "picking_policy": "FIFO"}, format="json"
+            "/api/organization-settings", {"version": 1, "trade_name": "Madrid", "picking_policy": "FIFO"}, format="json"
         )
         self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual((response.json()["version"], response.json()["city"]), (2, "Madrid"))
+        self.assertEqual((response.json()["version"], response.json()["trade_name"]), (2, "Madrid"))
         self.assertEqual(OrganizationSettings.objects.get().picking_policy, "FIFO")
         self.assertEqual(self.actions("settings.update").count(), 1)
 
+    def test_legal_fields_are_read_only_but_the_version_still_goes_up(self):
+        OrganizationSettings.objects.update(tax_id="B111", city="Sevilla")
+        body = {"version": 1, "tax_id": "B999", "city": "Madrid", "trade_name": "Acme SL"}
+        response = self.client.put("/api/organization-settings", body, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        row = OrganizationSettings.objects.get()
+        self.assertEqual((row.tax_id, row.city, row.trade_name, row.version), ("B111", "Sevilla", "Acme SL", 2))
+
     def test_a_stale_version_is_409_and_changes_nothing(self):
-        self.client.put("/api/organization-settings", {"version": 1, "city": "A"}, format="json")
-        response = self.client.put("/api/organization-settings", {"version": 1, "city": "B"}, format="json")
+        self.client.put("/api/organization-settings", {"version": 1, "trade_name": "A"}, format="json")
+        response = self.client.put("/api/organization-settings", {"version": 1, "trade_name": "B"}, format="json")
         self.assertEqual(response.status_code, 409)
         self.assertIn("detail", response.json())
-        self.assertEqual(OrganizationSettings.objects.get().city, "A")
+        self.assertEqual(OrganizationSettings.objects.get().trade_name, "A")
 
     def test_put_without_a_version_is_400(self):
-        self.assertEqual(self.client.put("/api/organization-settings", {"city": "A"}, format="json").status_code, 400)
+        self.assertEqual(self.client.put("/api/organization-settings", {"trade_name": "A"}, format="json").status_code, 400)
 
 
 class LegalChangeTests(ApiCase):

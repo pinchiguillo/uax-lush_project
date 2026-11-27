@@ -16,7 +16,7 @@ from core.test_api import api_routes
 from integrations.models import ChannelConnection
 from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
-from organizations.models import Invitation, LegalChangeRequest, OrgRole, WarehouseRole
+from organizations.models import Invitation, LegalChangeRequest, Membership, OrgRole, WarehouseAccess, WarehouseRole
 from warehouses.models import Zone
 
 
@@ -108,6 +108,29 @@ class CrossOrganizationTests(IsolationTestCase):
                     self.assertEqual(listing.status_code, 200)
                     self.assertNotIn(str(row.uuid), listing.content.decode())
         self.assertEqual(seen, set(rows))
+
+    def test_nested_actions_with_uuids_of_another_org_are_404_and_change_nothing(self):
+        rows = self.rows_of_a()
+        self.login(self.b, OrgRole.ADMINISTRATOR)
+        member_a, invitation_a, wa = rows["members"], rows["invitations"], self.wa
+        member_b = Membership.objects.get(user=self.user, organization=self.b)
+        calls = (
+            ("put", f"/api/members/{member_a.uuid}/warehouses/{wa.uuid}", {"role": "VIEWER"}),
+            ("put", f"/api/members/{member_b.uuid}/warehouses/{wa.uuid}", {"role": "VIEWER"}),
+            ("post", f"/api/invitations/{invitation_a.uuid}/revoke", None),
+            ("post", f"/api/invitations/{invitation_a.uuid}/resend", None),
+        )
+        for method, path, body in calls:
+            with self.subTest(path=path):
+                self.assertEqual(getattr(self.client, method)(path, body, format="json").status_code, 404)
+        # Una invitación de otro correo tampoco se acepta desde la sesión (sin cabecera).
+        self.client.credentials()
+        self.assertEqual(self.client.post(f"/api/my-invitations/{invitation_a.uuid}/accept").status_code, 404)
+        self.assertEqual(self.client.post(f"/api/my-invitations/{invitation_a.uuid}/reject").status_code, 404)
+        invitation_a.refresh_from_db()
+        self.assertEqual(invitation_a.status, "PENDING")
+        self.assertFalse(WarehouseAccess.objects.exists())
+        self.assertFalse(Membership.objects.filter(user=self.user, organization=self.a).exists())
 
     def test_relation_to_other_org_uuid_is_400(self):
         rows = self.rows_of_a()
