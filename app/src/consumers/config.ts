@@ -195,3 +195,14 @@ export const transferStatusLabels: Record<"DRAFT" | "CONFIRMED" | "IN_TRANSIT" |
 export const countStatusLabels: Record<"OPEN" | "PENDING_APPROVAL" | "APPROVED", CountStatus> = {
   OPEN: "En curso", PENDING_APPROVAL: "Pendiente de aprobar", APPROVED: "Aprobado",
 };
+
+// La API usa otros nombres para cuatro provincias bilingües de la lista de la interfaz.
+const provinceApiNames: Record<string, string> = {
+  "Araba/Álava": "Álava", "Alicante/Alacant": "Alicante", "Castellón/Castelló": "Castellón", "Valencia/València": "Valencia",
+};
+export const provinceToApi = (code: string) => {
+  const name = legalRequirementsSpec.provinces.find((p) => p.code === code)?.name ?? "";
+  return provinceApiNames[name] ?? name;
+};
+export const provinceFromApi = (apiName: string) =>
+  legalRequirementsSpec.provinces.find((p) => (provinceApiNames[p.name] ?? p.name) === apiName)?.code ?? "";

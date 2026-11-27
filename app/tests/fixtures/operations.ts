@@ -4,8 +4,9 @@ import type {
   ShipmentOrder,
   TransferRecord,
 } from "../../src/types";
+import type { Seed } from "./seed";
 
-export const receipts: ReceiptOrder[] = [
+export const receipts: Seed<ReceiptOrder>[] = [
   {
     code: "RC-2290",
     supplier: "Cartonajes del Henares, S.A.",
@@ -177,7 +178,7 @@ export const receipts: ReceiptOrder[] = [
   },
 ];
 
-export const shipments: ShipmentOrder[] = [
+export const shipments: Seed<ShipmentOrder>[] = [
   {
     code: "EX-8841",
     customer: "Alimentación Sierra Norte",
@@ -297,7 +298,7 @@ export const shipments: ShipmentOrder[] = [
   },
 ];
 
-export const cycleCounts: CycleCount[] = [
+export const cycleCounts: Seed<CycleCount>[] = [
   {
     code: "CT-0109",
     warehouse: "MAD-01",
@@ -457,7 +458,7 @@ export const transferSeed = [
   },
 ];
 
-export const transfersList: TransferRecord[] = [
+export const transfersList: Seed<TransferRecord>[] = [
   {
     code: "TR-0418",
     origin: "VLC-03",

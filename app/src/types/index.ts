@@ -3,7 +3,8 @@ export type StockStatus = "out" | "low" | "ok" | "blocked";
 export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "primary";
 
 export interface InventoryItem {
-  id?: string;
+  // uuid del producto (no del stock-item: ver warehouse.ts).
+  id: string;
   sku: string;
   name: string;
   cat: string;
@@ -21,7 +22,7 @@ export interface InventoryItem {
 }
 
 export interface WarehouseSummary {
-  id?: string;
+  id: string;
   code: string;
   n: number;
   name: string;
@@ -79,7 +80,7 @@ export interface MovementRecord {
 export type LotStatus = "urgent" | "warning" | "ok" | "blocked";
 
 export interface LotRecord {
-  id?: string;
+  id: string;
   lot: string;
   sku: string;
   itemName: string;
@@ -107,7 +108,7 @@ export type ReceiptStatus =
   | "Confirmada";
 
 export interface ReceiptOrder {
-  id?: string;
+  id: string;
   code: string;
   supplier: string;
   warehouse: string;
@@ -139,7 +140,7 @@ export type ShipmentStatus =
   | "Expedido";
 
 export interface ShipmentOrder {
-  id?: string;
+  id: string;
   code: string;
   customer: string;
   destinationCity: string;
@@ -164,7 +165,7 @@ export type CountStatus =
   | "Aprobado";
 
 export interface CycleCount {
-  id?: string;
+  id: string;
   code: string;
   warehouse: string;
   zone: string;
@@ -186,7 +187,7 @@ export interface CycleCount {
 }
 
 export interface TransferRecord {
-  id?: string;
+  id: string;
   lines?: { sku: string; qty: number; location: string }[];
   code: string;
   origin: string;
@@ -309,4 +310,4 @@ export interface ReportPeriod { days: number; label: string }
 
 export interface AbcRow { cls: string; skus: string; movementsShare: string; occupancy: string; accuracy: string; note: string }
 export interface ShrinkageRow { reason: string; incidents: number; units: number; value: string; warehouse: string }
-export interface Person { id?: string; name: string; job: string; role: string; wh: string[]; last: string }
+export interface Person { id: string; name: string; job: string; role: string; wh: string[]; last: string }

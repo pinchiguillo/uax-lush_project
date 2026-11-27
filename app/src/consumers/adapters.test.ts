@@ -12,9 +12,9 @@ const base = (): RawData => ({
   warehouses: [{ uuid: "w1", code: "MAD-01", name: "Coslada", city: "Madrid", color_index: 0, is_active: true, layout: { aislesCount: 9 }, expiry_warning_days: 30, expiry_critical_days: 7 }],
   zones: [{ uuid: "z1", warehouse: "w1", name: "Almacenaje" }],
   locations: [
-    { uuid: "l1", zone: "z1", code: "MAD-01-A01-1", status: "AVAILABLE" },
-    { uuid: "l2", zone: "z1", code: "MAD-01-A01-2", status: "AVAILABLE" },
-    { uuid: "l3", zone: "z1", code: "MAD-01-A02-1", status: "BLOCKED" },
+    { uuid: "l1", zone: "z1", code: "MAD-01-A01-1", aisle: "A01", status: "AVAILABLE" },
+    { uuid: "l2", zone: "z1", code: "MAD-01-A01-2", aisle: "A01", status: "AVAILABLE" },
+    { uuid: "l3", zone: "z1", code: "MAD-01-A02-1", aisle: "A02", status: "BLOCKED" },
   ],
   docks: [
     { uuid: "d1", warehouse: "w1", code: "E1", direction: "INBOUND" },
@@ -25,10 +25,15 @@ const base = (): RawData => ({
   products: [{ uuid: "p1", sku: "CJ-1", ean: "841", name: "Caja", category: "c1", supplier: "s1", abc_class: "A", unit_cost: "2.40", units_per_pallet: 100, unit_weight_kg: "1.500", image_url: null }],
   lots: [], stockItems: [], stockPolicies: [], movements: [], lotAssignments: [], orders: [], orderLines: [], receptions: [], counts: [], transfers: [],
   members: [{ uuid: "m1", user, role: "MANAGER", job_title: "Jefa", last_access_at: null, warehouses: [{ uuid: "w1", role: "OPERATOR" }] }],
+  invitations: [], legalRequests: [],
+  settings: {
+    trade_name: "Norvia", legal_name: "Norvia SL", tax_id: "B12345674", fiscal_address: "Calle 1", address_line2: "", postal_code: "28001", city: "Madrid", province: "Madrid",
+    billing_email: "f@x.es", privacy_email: "p@x.es", billing_contact_name: "", country_code: "ES", cutoff_time: "13:00:00", picking_policy: "FEFO", version: 3,
+  },
   scheduledExports: [],
   plan: { plan: "PROFESSIONAL", status: "ACTIVE", price: 149, max_warehouses: 3, max_people: 10, people: 4 },
 });
-const run = (raw: RawData) => toWarehouseState(raw, { now, defaultFloorConfig });
+const run = (raw: RawData) => toWarehouseState(raw, { now, defaultFloorConfig, organizationId: "o1" });
 const stock = (uuid: string, location: string, on_hand: string, extra: Partial<RawData["stockItems"][number]> = {}) =>
   ({ uuid, location, product: "p1", lot: null, on_hand, reserved: "0", available: on_hand, status: "AVAILABLE" as const, ...extra });
 
@@ -85,8 +90,8 @@ describe("adaptadores de la API", () => {
     const raw = base();
     raw.orders = [{ uuid: "o1", warehouse: "w1", code: "EX-1", status: "PENDING", cutoff_at: at(5), destination_address: "Calle 1", customer: "Cliente", carrier: "DHL", service: "24h", notes: "", dock: "d2" }];
     raw.orderLines = [
-      { order: "o1", product: "p1", quantity: "250.000", weight_kg: "375.000" },
-      { order: "o1", product: "p1", quantity: "50.000", weight_kg: "75.000" },
+      { uuid: "ol1", order: "o1", product: "p1", quantity: "250.000", weight_kg: "375.000" },
+      { uuid: "ol2", order: "o1", product: "p1", quantity: "50.000", weight_kg: "75.000" },
     ];
     const [shipment] = run(raw).shipments!;
     // ⌈250/100⌉ + ⌈50/100⌉
@@ -109,7 +114,7 @@ describe("adaptadores de la API", () => {
     raw.orders = [{ uuid: "o1", warehouse: "w1", code: "EX-1", status: "CANCELLED", cutoff_at: at(1), destination_address: "", customer: "", carrier: "", service: "", notes: "", dock: null }];
     raw.transfers = [{ uuid: "t1", code: "TR-1", source_warehouse: "w1", target_warehouse: "w1", status: "CANCELLED", pickup_at: null, inbound_dock: null, carrier: "", vehicle_type: "", instructions: "", created_by: null, lines: [] }];
     const count = (uuid: string, status: RawData["counts"][number]["status"]) =>
-      ({ uuid, warehouse: "w1", code: uuid, zone: null, aisle: "A01", status, counted_by: "u1", created_at: at(-2), lines: [{ location: "l1", product: "p1", expected_qty: "10", counted_qty: "8" }] });
+      ({ uuid, warehouse: "w1", code: uuid, zone: null, aisle: "A01", status, counted_by: "u1", created_at: at(-2), lines: [{ uuid: `${uuid}-1`, location: "l1", product: "p1", expected_qty: "10", counted_qty: "8" }] });
     raw.counts = [count("c1", "REJECTED"), count("c2", "PENDING_APPROVAL")];
     const state = run(raw);
     expect(state.shipments).toEqual([]);
@@ -122,6 +127,54 @@ describe("adaptadores de la API", () => {
   it("une el layout con los muelles", () => {
     const floor = run(base()).floorConfigByWarehouse!["MAD-01"];
     expect(floor).toMatchObject({ aislesCount: 9, racksPerAisle: defaultFloorConfig.racksPerAisle, inboundDocks: ["E1"], outboundDocks: ["S1"] });
+  });
+
+  it("quita el prefijo del almacén solo al principio del código", () => {
+    const raw = base();
+    raw.locations[0].code = "MAD-01-MAD-01-1";
+    raw.stockItems = [stock("i1", "l1", "10")];
+    expect(run(raw).items![0].loc).toBe("MAD-01-1");
+  });
+
+  it("ofrece todas las líneas de un recuento abierto para poder contarlas", () => {
+    const raw = base();
+    raw.counts = [{ uuid: "c1", warehouse: "w1", code: "CT-1", zone: null, aisle: "A01", status: "OPEN", counted_by: null, created_at: at(-1), lines: [{ uuid: "cl1", location: "l1", product: "p1", expected_qty: "10", counted_qty: null }] }];
+    expect(run(raw).cycleCounts![0].discrepancies).toEqual([{ sku: "CJ-1", name: "Caja", location: "A01-1", expected: 10, counted: 10, diff: 0 }]);
+  });
+
+  it("lista las invitaciones vivas como personas pendientes", () => {
+    const raw = base();
+    raw.invitations = [
+      { uuid: "iv1", email: "nueva@x.es", role: "OPERATOR", grants: [{ warehouse: "w1", role: "VIEWER" }], status: "PENDING", expires_at: at(24) },
+      { uuid: "iv2", email: "caducada@x.es", role: "OPERATOR", grants: [], status: "PENDING", expires_at: at(-24) },
+      { uuid: "iv3", email: "aceptada@x.es", role: "OPERATOR", grants: [], status: "ACCEPTED", expires_at: at(24) },
+    ];
+    expect(run(raw).people!.slice(1)).toEqual([{ id: "iv1", name: "nueva@x.es", job: "Invitación pendiente", role: "Operario", wh: ["Solo consulta"], last: "Pendiente" }]);
+  });
+
+  it("construye los ajustes, el perfil legal y el catálogo de traspasos", () => {
+    const raw = base();
+    raw.products.push({ ...raw.products[0], uuid: "p2", sku: "SIN-PALE", units_per_pallet: null });
+    raw.legalRequests = [
+      { uuid: "q1", kind: "IDENTITY", reason: "Cambio", proposed: { legal_name: "Otra SL", tax_id: "B12345674" }, status: "PENDING", created_at: at(-1) },
+      { uuid: "q2", kind: "PRIVACY", reason: "Revisar", proposed: {}, status: "APPROVED", created_at: at(-2) },
+    ];
+    const state = run(raw);
+    expect(state.settings).toMatchObject({
+      name: "Norvia", legalName: "Norvia SL", taxId: "B12345674", cutoff: "13:00", picking: "FEFO", fefo: true,
+      fiscalAddress: { line1: "Calle 1", postalCode: "28001", city: "Madrid", provinceCode: "28", countryCode: "ES" },
+    });
+    expect(state.legalProfile).toMatchObject({ organizationId: "o1", version: 3, verification: "verified", pendingBillingEmail: null });
+    expect(state.legalProfile!.requests).toEqual([
+      { id: "q1", kind: "identity", status: "pending", organizationId: "o1", actor: "", createdAt: at(-1), reason: "Cambio", proposedIdentity: { legalName: "Otra SL", taxId: "B12345674" } },
+    ]);
+    expect(state.transferSeed).toEqual([{ sku: "CJ-1", name: "Caja", avail: 0, min: 0, qty: 0, dest: "", pallet: 100, kg: 1.5 }]);
+  });
+
+  it("traduce las provincias bilingües de la lista al nombre de la API", () => {
+    const raw = base();
+    raw.settings.province = "Álava";
+    expect(run(raw).settings.fiscalAddress.provinceCode).toBe("01");
   });
 
   it("describe el plan", () => {

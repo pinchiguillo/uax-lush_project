@@ -370,7 +370,7 @@ export function Receipts() {
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  disabled={selected.status === "Confirmada" || selected.status === "Programada" || busy}
+                  disabled={selected.status === "Confirmada" || busy}
                   onClick={() => setConfirmingCode(selected.code)}
                 >
                   Confirmar entrada
@@ -405,10 +405,11 @@ export function Receipts() {
             { label: "Almacén", value: confirmingReceipt.warehouse },
             { label: "Muelle", value: confirmingReceipt.dock },
           ]}
-          lines={confirmingReceipt.lines.map((l) => ({ sku: l.sku, qty: l.received }))}
-          canConfirm={confirmingReceipt.status !== "Confirmada" && confirmingReceipt.status !== "Programada"}
+          // Se recibe lo esperado: la API aún no tiene cantidades recibidas hasta confirmar.
+          lines={confirmingReceipt.lines.map((l) => ({ sku: l.sku, qty: l.received || l.expected }))}
+          canConfirm={confirmingReceipt.status !== "Confirmada"}
           onClose={() => setConfirmingCode(null)}
-          onConfirm={() => warehouseConsumer.confirmReceipt(confirmingReceipt.code)}
+          onConfirm={() => warehouseConsumer.confirmReceipt(confirmingReceipt.id)}
         />
       )}
       {incidentReason !== null && selected && (
@@ -420,7 +421,7 @@ export function Receipts() {
               setBusy(true);
               try {
                 await runConsumerAction(
-                  () => warehouseConsumer.reportReceiptIncident(selected.code, incidentReason),
+                  () => warehouseConsumer.reportReceiptIncident(selected.id, incidentReason),
                   setNotice,
                 );
                 setIncidentReason(null);

@@ -1,4 +1,5 @@
 import type { FloorConfig, WarehouseSummary } from "../../src/types";
+import type { Seed } from "./seed";
 import { defaultFloorConfig as baseFloorConfig } from "../../src/consumers/config";
 
 // En la semilla, MAD-01 conserva sus muelles; la configuración por defecto no los trae.
@@ -8,7 +9,7 @@ const defaultFloorConfig: FloorConfig = {
   outboundDocks: ["M-S1", "M-S2", "M-S3", "M-S4"],
 };
 
-export const warehouses: WarehouseSummary[] = [
+export const warehouses: Seed<WarehouseSummary>[] = [
   {
     code: "MAD-01",
     n: 1,

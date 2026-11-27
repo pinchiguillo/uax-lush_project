@@ -396,7 +396,7 @@ export function Counts() {
                     setBusy(true);
                     try {
                       await runConsumerAction(
-                        () => warehouseConsumer.approveCycleCount(selected.code),
+                        () => warehouseConsumer.approveCycleCount(selected.id),
                         setNotice,
                       );
                     } finally {
@@ -413,7 +413,7 @@ export function Counts() {
                     setBusy(true);
                     try {
                       await runConsumerAction(
-                        () => warehouseConsumer.requestRecount(selected.code),
+                        () => warehouseConsumer.requestRecount(selected.id),
                         setNotice,
                       );
                     } finally {
@@ -447,11 +447,12 @@ export function Counts() {
               const form = new FormData(e.currentTarget);
               const quantities: Record<string, number> = {};
               for (const line of selected.discrepancies) {
-                quantities[line.sku] = Number(form.get(line.sku));
+                // Una misma referencia puede estar en varias ubicaciones del recuento.
+                quantities[`${line.sku}|${line.location}`] = Number(form.get(`${line.sku}|${line.location}`));
               }
               void runConsumerAction(
                 () =>
-                  warehouseConsumer.submitCycleCount(selected.code, quantities),
+                  warehouseConsumer.submitCycleCount(selected.id, quantities),
                 setNotice,
               ).then((saved) => {
                 if (saved) setCounting(false);
@@ -459,10 +460,10 @@ export function Counts() {
             }}
           >
             {selected.discrepancies.map((line) => (
-              <label className="form-field" key={line.sku}>
-                {line.name}
+              <label className="form-field" key={`${line.sku}|${line.location}`}>
+                {line.name} · {line.location}
                 <input
-                  name={line.sku}
+                  name={`${line.sku}|${line.location}`}
                   type="number"
                   min="0"
                   step="1"

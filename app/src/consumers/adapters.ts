@@ -2,7 +2,8 @@ import type {
   CountStatus, FloorConfig, InventoryItem, LotRecord, LotStatus, MovementRecord, MovementType,
   ReceiptStatus, SessionState, ShipmentStatus, TransferRecord,
 } from "../types";
-import { brand } from "./config";
+import { brand, provinceFromApi } from "./config";
+import type { GeneralSettings, LegalProfileState } from "./legal";
 import type { WarehouseState } from "./warehouse";
 
 // Filas de la API tal como llegan (decimales como texto, relaciones por uuid), solo con los campos que se usan.
@@ -11,7 +12,7 @@ type Dec = string;
 export interface RawData {
   warehouses: { uuid: Id; code: string; name: string; city: string; color_index: number; is_active: boolean; layout: Record<string, unknown>; expiry_warning_days: number; expiry_critical_days: number }[];
   zones: { uuid: Id; warehouse: Id; name: string }[];
-  locations: { uuid: Id; zone: Id; code: string; status: "AVAILABLE" | "BLOCKED" }[];
+  locations: { uuid: Id; zone: Id; code: string; aisle: string; status: "AVAILABLE" | "BLOCKED" }[];
   docks: { uuid: Id; warehouse: Id; code: string; direction: "INBOUND" | "OUTBOUND" }[];
   categories: { uuid: Id; name: string }[];
   suppliers: { uuid: Id; name: string }[];
@@ -22,16 +23,24 @@ export interface RawData {
   movements: { uuid: Id; warehouse: Id; movement_type: string; product: Id; lot: Id | null; from_location: Id | null; to_location: Id | null; quantity: Dec; actor: Id | null; occurred_at: string; reference: string; justification: string }[];
   lotAssignments: { uuid: Id; lot: Id; warehouse: Id; released_at: string | null }[];
   orders: { uuid: Id; warehouse: Id; code: string; status: "PENDING" | "PICKING" | "PACKED" | "SHIPPED" | "CANCELLED"; cutoff_at: string; destination_address: string; customer: string; carrier: string; service: string; notes: string; dock: Id | null }[];
-  orderLines: { order: Id; product: Id; quantity: Dec; weight_kg: Dec }[];
-  receptions: { uuid: Id; warehouse: Id; code: string; supplier: Id | null; dock: Id | null; expected_at: string; status: "EXPECTED" | "RECEIVED" | "INCIDENT"; incident_reason: string; asn: string; carrier: string; received_by: Id | null; lines: { product: Id; expected_qty: Dec; received_qty: Dec; putaway_location: Id | null }[] }[];
-  counts: { uuid: Id; warehouse: Id; code: string; zone: Id | null; aisle: string; status: "OPEN" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED"; counted_by: Id | null; created_at: string; lines: { location: Id; product: Id; expected_qty: Dec; counted_qty: Dec | null }[] }[];
+  orderLines: { uuid: Id; order: Id; product: Id; quantity: Dec; weight_kg: Dec }[];
+  receptions: { uuid: Id; warehouse: Id; code: string; supplier: Id | null; dock: Id | null; expected_at: string; status: "EXPECTED" | "RECEIVED" | "INCIDENT"; incident_reason: string; asn: string; carrier: string; received_by: Id | null; lines: { uuid: Id; product: Id; expected_qty: Dec; received_qty: Dec; putaway_location: Id | null }[] }[];
+  counts: { uuid: Id; warehouse: Id; code: string; zone: Id | null; aisle: string; status: "OPEN" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED"; counted_by: Id | null; created_at: string; lines: { uuid: Id; location: Id; product: Id; expected_qty: Dec; counted_qty: Dec | null }[] }[];
   transfers: { uuid: Id; code: string; source_warehouse: Id; target_warehouse: Id; status: "DRAFT" | "CONFIRMED" | "IN_TRANSIT" | "RECEIVED" | "CANCELLED"; pickup_at: string | null; inbound_dock: Id | null; carrier: string; vehicle_type: string; instructions: string; created_by: Id | null; lines: { product: Id; quantity: Dec; target_location: Id | null }[] }[];
   members: { uuid: Id; user: { uuid: Id; username: string; email: string; first_name: string; last_name: string }; role: "ADMINISTRATOR" | "MANAGER" | "OPERATOR" | "VIEWER"; job_title: string; last_access_at: string | null; warehouses: { uuid: Id; role: string }[] }[];
+  invitations: { uuid: Id; email: string; role: string; grants: { warehouse: Id; role: string }[]; status: "PENDING" | "ACCEPTED" | "REJECTED" | "REVOKED"; expires_at: string }[];
+  settings: {
+    trade_name: string; legal_name: string; tax_id: string; fiscal_address: string; address_line2: string; postal_code: string; city: string; province: string;
+    billing_email: string; privacy_email: string; billing_contact_name: string; country_code: string; cutoff_time: string; picking_policy: "FEFO" | "FIFO"; version: number;
+  };
+  legalRequests: { uuid: Id; kind: "IDENTITY" | "PRIVACY"; reason: string; proposed: { legal_name?: string; tax_id?: string }; status: "PENDING" | "APPROVED" | "REJECTED"; created_at: string }[];
   scheduledExports: { uuid: Id; name: string; frequency: "DAILY" | "WEEKLY" | "MONTHLY"; enabled: boolean }[];
   plan: { plan: "BASIC" | "PROFESSIONAL" | "ENTERPRISE"; status: string; price: number; max_warehouses: number; max_people: number; people: number };
 }
 
-export interface AdapterConfig { now: Date; defaultFloorConfig: FloorConfig }
+export interface AdapterConfig { now: Date; defaultFloorConfig: FloorConfig; organizationId: string }
+// Todo lo que sale de la API salvo los ajustes: estos solo cubren parte de `settings`, y el resto lo conserva el store.
+export type AdaptedState = Omit<Partial<WarehouseState>, "settings"> & { settings: GeneralSettings };
 
 const n = Number;
 const by = <T>(rows: T[], key: (row: T) => string | null) => new Map(rows.map((row) => [key(row), row]));
@@ -62,7 +71,11 @@ const calendar = (date: Date, year = false) =>
 // Los pallets de una línea son los que hacen falta para su cantidad; sin dato de palé no se cuentan.
 const pallets = (quantity: number, perPallet: number | null) => (perPallet ? Math.ceil(quantity / perPallet) : 0);
 
-export function toWarehouseState(raw: RawData, { now, defaultFloorConfig }: AdapterConfig): Partial<WarehouseState> {
+// El código de una ubicación se guarda como <ALMACÉN>-<visible> para ser único en la organización.
+export const visibleCode = (code: string, warehouseCode: string) =>
+  code.startsWith(`${warehouseCode}-`) ? code.slice(warehouseCode.length + 1) : code;
+
+export function toWarehouseState(raw: RawData, { now, defaultFloorConfig, organizationId }: AdapterConfig): AdaptedState {
   const warehouseById = by(raw.warehouses, (w) => w.uuid);
   const zoneById = by(raw.zones, (z) => z.uuid);
   const locationById = by(raw.locations, (l) => l.uuid);
@@ -76,10 +89,10 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig }: Adap
   const whCode = (id: Id | null) => warehouseById.get(id)?.code ?? "";
   const dockCode = (id: Id | null) => dockById.get(id)?.code ?? "";
   const warehouseOf = (locationId: Id) => zoneById.get(locationById.get(locationId)?.zone ?? null)?.warehouse ?? "";
-  // El código se guarda como <ALMACÉN>-<visible> para ser único en la organización; la interfaz solo muestra lo visible.
+  // La interfaz solo muestra la parte visible.
   const locCode = (id: Id | null) => {
     const location = locationById.get(id);
-    return location ? location.code.replace(`${whCode(warehouseOf(location.uuid))}-`, "") : "";
+    return location ? visibleCode(location.code, whCode(warehouseOf(location.uuid))) : "";
   };
   const person = (userId: Id | null) => {
     const u = memberByUser.get(userId)?.user;
@@ -179,7 +192,8 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig }: Adap
 
   const cycleCounts = raw.counts.filter((c) => c.status !== "REJECTED").map((c) => {
     const counted = c.lines.filter((l) => l.counted_qty !== null);
-    const off = counted.filter((l) => n(l.counted_qty) !== n(l.expected_qty));
+    // Un recuento abierto aún no tiene diferencias: se ofrecen todas sus líneas para poder contarlas.
+    const off = c.status === "OPEN" ? c.lines : counted.filter((l) => n(l.counted_qty) !== n(l.expected_qty));
     return {
       id: c.uuid, code: c.code, warehouse: whCode(c.warehouse), zone: zoneById.get(c.zone)?.name ?? "Todo el almacén", scope: c.aisle ? `Pasillo ${c.aisle}` : "Zona completa",
       status: countStatuses[c.status], operator: person(c.counted_by), startedAt: when(c.created_at),
@@ -187,7 +201,7 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig }: Adap
       netDiff: sum(counted, (l) => n(l.counted_qty) - n(l.expected_qty)),
       discrepancies: off.map((l) => ({
         sku: productById.get(l.product)?.sku ?? "", name: productById.get(l.product)?.name ?? "", location: locCode(l.location),
-        expected: n(l.expected_qty), counted: n(l.counted_qty), diff: n(l.counted_qty) - n(l.expected_qty),
+        expected: n(l.expected_qty), counted: n(l.counted_qty ?? l.expected_qty), diff: n(l.counted_qty ?? l.expected_qty) - n(l.expected_qty),
       })),
     };
   });
@@ -225,15 +239,43 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig }: Adap
     outboundDocks: raw.docks.filter((d) => d.warehouse === w.uuid && d.direction === "OUTBOUND").map((d) => d.code),
   } as FloorConfig]));
 
-  const people = raw.members.map((m) => ({
-    id: m.uuid, name: `${m.user.first_name} ${m.user.last_name}`.trim() || m.user.username || m.user.email, job: m.job_title, role: roleLabels[m.role],
-    wh: raw.warehouses.map((w) => roleLabels[m.warehouses.find((r) => r.uuid === w.uuid)?.role ?? "NONE"]),
-    last: m.last_access_at ? when(m.last_access_at) : "Nunca",
+  const people = [
+    ...raw.members.map((m) => ({
+      id: m.uuid, name: `${m.user.first_name} ${m.user.last_name}`.trim() || m.user.username || m.user.email, job: m.job_title, role: roleLabels[m.role],
+      wh: raw.warehouses.map((w) => roleLabels[m.warehouses.find((r) => r.uuid === w.uuid)?.role ?? "NONE"]),
+      last: m.last_access_at ? when(m.last_access_at) : "Nunca",
+    })),
+    // Una invitación viva cuenta en el plan igual que una persona: se lista hasta que la acepten.
+    ...raw.invitations.filter((i) => i.status === "PENDING" && new Date(i.expires_at) > now).map((i) => ({
+      id: i.uuid, name: i.email, job: "Invitación pendiente", role: roleLabels[i.role],
+      wh: raw.warehouses.map((w) => roleLabels[i.grants.find((g) => g.warehouse === w.uuid)?.role ?? "NONE"]), last: "Pendiente",
+    })),
+  ];
+
+  const s = raw.settings;
+  const settings: GeneralSettings = {
+    name: s.trade_name, legalName: s.legal_name, taxId: s.tax_id,
+    fiscalAddress: { line1: s.fiscal_address, line2: s.address_line2, postalCode: s.postal_code, city: s.city, provinceCode: provinceFromApi(s.province), countryCode: s.country_code },
+    billingEmail: s.billing_email, billingContactName: s.billing_contact_name, privacyContactEmail: s.privacy_email,
+    cutoff: s.cutoff_time.slice(0, 5), picking: s.picking_policy, fefo: s.picking_policy === "FEFO",
+  };
+  // shortcut: la API no guarda la verificación de la identidad; con NIF puesto por el staff se da por verificada.
+  const legalProfile: LegalProfileState = {
+    organizationId, version: s.version, effectiveAt: null, verification: s.tax_id ? "verified" : "pending", pendingBillingEmail: null, legacyAddress: null,
+    requests: raw.legalRequests.filter((r) => r.status === "PENDING").map((r) => ({
+      id: r.uuid, kind: r.kind === "IDENTITY" ? "identity" : "privacy", status: "pending", organizationId, actor: "", createdAt: r.created_at, reason: r.reason,
+      ...(r.proposed.legal_name && r.proposed.tax_id && { proposedIdentity: { legalName: r.proposed.legal_name, taxId: r.proposed.tax_id } }),
+    })),
+    history: [],
+  };
+  // El catálogo de los traspasos: solo los productos con palé y peso, que son los datos que pide una línea.
+  const transferSeed = raw.products.filter((p) => p.units_per_pallet && p.unit_weight_kg).map((p) => ({
+    sku: p.sku, name: p.name, avail: 0, min: 0, qty: 0, dest: "", pallet: p.units_per_pallet!, kg: n(p.unit_weight_kg),
   }));
 
   const { plan } = raw;
   return {
-    warehouses, items, lots, movements, shipments, shipmentLines, receipts, cycleCounts, transfersList, people, floorConfigByWarehouse,
+    warehouses, items, lots, movements, shipments, shipmentLines, receipts, cycleCounts, transfersList, people, floorConfigByWarehouse, settings, legalProfile, transferSeed,
     blockedLocations: raw.locations.filter((l) => l.status === "BLOCKED").map((l) => `${whCode(warehouseOf(l.uuid))}:${locCode(l.uuid)}`),
     abcClassBySku: Object.fromEntries(raw.products.map((p) => [p.sku, p.abc_class])),
     planSummary: {

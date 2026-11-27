@@ -47,10 +47,10 @@ export function Permissions() {
   const [draftRoles, setDraftRoles] = useState<string[]>([]);
   const [warehouseModal, setWarehouseModal] = useState<{
     mode: "create" | "edit";
+    id?: string;
     code?: string;
     name?: string;
     city?: string;
-    locs?: string;
   } | null>(null);
   const [message, setMessage] = useState("");
   const [localTab, setLocalTab] = useState<
@@ -263,7 +263,6 @@ export function Permissions() {
                   code: "",
                   name: "",
                   city: "",
-                  locs: "",
                 });
               }}
             >
@@ -311,10 +310,10 @@ export function Permissions() {
                               setMessage("");
                               setWarehouseModal({
                                 mode: "edit",
+                                id: w.id,
                                 code: w.code,
                                 name: w.name,
                                 city: w.city,
-                                locs: w.locs,
                               });
                             }}
                           >
@@ -326,7 +325,7 @@ export function Permissions() {
                               void runConsumerAction(
                                 () =>
                                   warehouseConsumer.toggleWarehouseStatus(
-                                    w.code,
+                                    w.id,
                                   ),
                                 setMessage,
                               )
@@ -385,7 +384,7 @@ export function Permissions() {
               void runConsumerAction(
                 () =>
                   warehouseConsumer.updatePersonRoles(
-                    editingPerson.name,
+                    editingPerson.id,
                     draftRoles,
                   ),
                 setMessage,
@@ -472,10 +471,9 @@ export function Permissions() {
                         : String(form.get("code")),
                     name: String(form.get("name")),
                     city: String(form.get("city")),
-                    locs: String(form.get("locs")),
-                    editingCode:
+                    editingId:
                       warehouseModal.mode === "edit"
-                        ? warehouseModal.code
+                        ? warehouseModal.id
                         : undefined,
                   }),
                 setMessage,
@@ -515,15 +513,6 @@ export function Permissions() {
                 required
                 placeholder="Ciudad o provincia"
                 defaultValue={warehouseModal.city}
-              />
-            </label>
-            <label className="form-field">
-              Capacidad de ubicaciones
-              <input
-                name="locs"
-                required
-                placeholder="Capacidad de ubicaciones"
-                defaultValue={warehouseModal.locs}
               />
             </label>
             <div className="flex justify-end gap-2 mt-5">

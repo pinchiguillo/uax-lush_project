@@ -19,6 +19,7 @@ const dataState = (): WarehouseState => ({
               : "ok";
       return {
         ...i,
+        id: `p-${i.sku}`,
         warehouse: w.code,
         disp,
         res,
@@ -28,6 +29,7 @@ const dataState = (): WarehouseState => ({
   ),
   warehouses: seed.warehouses.map((w) => ({
     ...w,
+    id: `w-${w.code}`,
     active: w.active ?? true,
   })),
   movements: seed.movements.map((m) => ({
@@ -38,6 +40,7 @@ const dataState = (): WarehouseState => ({
     const daysLeft = lotDaysLeft(l.expiryDate);
     return {
       ...l,
+      id: `l-${l.lot}`,
       daysLeft,
       status: (l.status === "blocked" || daysLeft < 0
         ? "blocked"
@@ -51,14 +54,16 @@ const dataState = (): WarehouseState => ({
   shipmentLines: structuredClone(seed.initialShipmentLines),
   receipts: seed.receipts.map((r) => ({
     ...r,
+    id: `r-${r.code}`,
     lines: r.lines.map((l) => ({ ...l })),
   })),
-  shipments: seed.shipments.map((s) => ({ ...s })),
+  shipments: seed.shipments.map((s) => ({ ...s, id: `s-${s.code}` })),
   cycleCounts: seed.cycleCounts.map((c) => ({
     ...c,
+    id: `c-${c.code}`,
     discrepancies: c.discrepancies.map((d) => ({ ...d })),
   })),
-  people: seed.initialPeople.map((p) => ({ ...p, wh: [...p.wh] })),
+  people: seed.initialPeople.map((p) => ({ ...p, id: `m-${p.name}`, wh: [...p.wh] })),
   settings: { ...emptyState().settings, ...structuredClone(seed.initialGeneralSettings) },
   legalProfile: structuredClone(seed.initialLegalProfile),
   abcBreakdown: structuredClone(seed.abcBreakdown),
@@ -74,6 +79,7 @@ const dataState = (): WarehouseState => ({
   transferSeed: seed.transferSeed.map((l) => ({ ...l })),
   transfersList: seed.transfersList.map((t) => ({
     ...t,
+    id: `t-${t.code}`,
     lines: t.lines?.map((l) => ({ ...l })),
   })),
 });
@@ -86,6 +92,7 @@ export function seedState(): WarehouseState {
     );
     if (!item) {
       item = {
+        id: `p-${lot.sku}`,
         sku: lot.sku,
         name: lot.itemName,
         cat: lot.category,

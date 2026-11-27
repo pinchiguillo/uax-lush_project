@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
 import * as config from "./config";
+import { ApiError, api } from "./http";
 import { sessionConsumer } from "./sessions";
-import { restoreGeneralSettings, validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
+import { toWarehouseState, visibleCode, type RawData } from "./adapters";
+import { validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
 import type { EditableGeneralSettings, GeneralSettings, LegalProfileState } from "./legal";
 export { LegalValidationError } from "./legal";
 export type { FieldErrors, GeneralSettings, EditableGeneralSettings } from "./legal";
@@ -26,38 +28,15 @@ import type {
   WarehouseSettings,
   WarehouseSummary,
 } from "../types";
-import {
-  actor,
-  advanceTransfer,
-  assignLot,
-  blockOrWithdrawLot,
-  inventoryValue,
-  lotDaysLeft,
-  recordMovement,
-  refreshExpiry,
-  stockStatus,
-  transferTotals,
-} from "./backend";
+import { inventoryValue, lotDaysLeft, stockStatus, transferTotals } from "./backend";
 
 export const normalizeSearch = (value: string) =>
   value
     .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[̀-ͯ]/g, "")
     .toLowerCase();
 
-export {
-  advanceTransfer,
-  assignLot,
-  blockOrWithdrawLot,
-  inventoryValue,
-  lotDaysLeft,
-  recordMovement,
-  refreshExpiry,
-  stockStatus,
-  transferTotals,
-};
-
-const key = "estiba-warehouse-v2";
+export { inventoryValue, lotDaysLeft, stockStatus, transferTotals };
 
 // Estado inicial sin datos de ninguna organización: solo la configuración estática.
 export const emptyState = () => ({
@@ -143,85 +122,116 @@ export const emptyState = () => ({
 export type WarehouseState = ReturnType<typeof emptyState>;
 
 let snapshot = emptyState();
-try {
-  const saved =
-    typeof localStorage !== "undefined" && localStorage.getItem(key);
-  if (saved) {
-    const parsed = JSON.parse(saved);
-    if (parsed && typeof parsed === "object" && Array.isArray(parsed.items)) {
-      snapshot = {
-        ...snapshot,
-        ...parsed,
-        floorConfigByWarehouse: Object.fromEntries(Object.entries({ ...snapshot.floorConfigByWarehouse, ...parsed.floorConfigByWarehouse }).map(([code, floor]) => [code, { ...config.defaultFloorConfig, ...(floor as import("../types").FloorConfig) }])),
-        items: Array.isArray(parsed.items) ? parsed.items : snapshot.items,
-        warehouses: Array.isArray(parsed.warehouses)
-          ? parsed.warehouses
-          : snapshot.warehouses,
-        movements: Array.isArray(parsed.movements)
-          ? parsed.movements
-          : snapshot.movements,
-        lots: Array.isArray(parsed.lots) ? parsed.lots : snapshot.lots,
-        receipts: Array.isArray(parsed.receipts)
-          ? parsed.receipts
-          : snapshot.receipts,
-        shipments: Array.isArray(parsed.shipments)
-          ? parsed.shipments
-          : snapshot.shipments,
-        cycleCounts: Array.isArray(parsed.cycleCounts)
-          ? parsed.cycleCounts
-          : snapshot.cycleCounts,
-        people: Array.isArray(parsed.people) ? parsed.people : snapshot.people,
-        settings: restoreGeneralSettings(snapshot.settings, parsed.settings),
-        legalRequirementsSpec: structuredClone(config.legalRequirementsSpec),
-        legalProfile: parsed.legalProfile?.organizationId === snapshot.legalProfile.organizationId
-          ? { ...structuredClone(snapshot.legalProfile), ...parsed.legalProfile }
-          : { ...structuredClone(snapshot.legalProfile), legacyAddress: parsed.settings?.address ?? null },
-        planSummary: parsed.planSummary
-          ? { ...snapshot.planSummary, ...parsed.planSummary }
-          : snapshot.planSummary,
-        scheduledExports: Array.isArray(parsed.scheduledExports)
-          ? parsed.scheduledExports
-          : snapshot.scheduledExports,
-        blockedLocations: Array.isArray(parsed.blockedLocations)
-          ? parsed.blockedLocations
-          : snapshot.blockedLocations,
-        transfersList: Array.isArray(parsed.transfersList)
-          ? parsed.transfersList
-          : snapshot.transfersList,
-        shipmentLines: parsed.shipmentLines
-          ? { ...snapshot.shipmentLines, ...parsed.shipmentLines }
-          : snapshot.shipmentLines,
-      };
-    }
-  }
-} catch {
-  /* An unreadable cache does not prevent startup. */
-}
-
-refreshExpiry(snapshot);
-
-function createDraft(current: WarehouseState): WarehouseState {
-  return structuredClone(current);
-}
-
-function persistState(draft: WarehouseState) {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(key, JSON.stringify(draft));
-}
-
 const listeners = new Set<() => void>();
+const emit = (next: WarehouseState) => {
+  snapshot = next;
+  listeners.forEach((listener) => listener());
+};
+
+// --- Datos en bruto de la API ---
+
+const emptyRaw = (): RawData => ({
+  warehouses: [], zones: [], locations: [], docks: [], categories: [], suppliers: [], products: [], lots: [], stockItems: [], stockPolicies: [],
+  movements: [], lotAssignments: [], orders: [], orderLines: [], receptions: [], counts: [], transfers: [], members: [], invitations: [],
+  legalRequests: [], scheduledExports: [],
+  settings: {
+    trade_name: "", legal_name: "", tax_id: "", fiscal_address: "", address_line2: "", postal_code: "", city: "", province: "", billing_email: "",
+    privacy_email: "", billing_contact_name: "", country_code: "ES", cutoff_time: "", picking_policy: "FEFO", version: 0,
+  },
+  plan: { plan: "BASIC", status: "TRIAL", price: 0, max_warehouses: 0, max_people: 0, people: 0 },
+});
+const raw = emptyRaw();
+
+export type Group = "layout" | "catalog" | "stock" | "movements" | "orders" | "receptions" | "transfers" | "counts" | "people" | "org";
+const ALL_GROUPS: Group[] = ["layout", "catalog", "stock", "movements", "orders", "receptions", "transfers", "counts", "people", "org"];
+
+// Listados paginados de cada grupo: clave de RawData → ruta.
+const LISTS: Partial<Record<Group, Partial<Record<keyof RawData, string>>>> = {
+  layout: { warehouses: "/api/warehouses", zones: "/api/zones", locations: "/api/locations", docks: "/api/docks" },
+  catalog: { categories: "/api/categories", suppliers: "/api/suppliers", products: "/api/products", lots: "/api/lots" },
+  stock: { stockItems: "/api/stock-items", stockPolicies: "/api/stock-policies", lotAssignments: "/api/lot-assignments" },
+  orders: { orders: "/api/orders", orderLines: "/api/order-lines" },
+  receptions: { receptions: "/api/receptions" },
+  transfers: { transfers: "/api/transfers" },
+  counts: { counts: "/api/cycle-counts" },
+};
+
+const MOVEMENT_DAYS = 90;
+
+async function fetchGroup(group: Group): Promise<Partial<RawData>> {
+  const entries = Object.entries(LISTS[group] ?? {}) as [keyof RawData, string][];
+  const lists = await Promise.all(entries.map(async ([key, path]) => [key, await api.list(path)] as const));
+  const found: Record<string, unknown> = Object.fromEntries(lists);
+  if (group === "movements") {
+    // Salen del más reciente al más antiguo: se corta al pasar la ventana.
+    const since = Date.now() - MOVEMENT_DAYS * 86400000;
+    const rows = await api.list<RawData["movements"][number]>("/api/stock-movements", { until: (m) => new Date(m.occurred_at).getTime() < since });
+    found.movements = rows.filter((m) => new Date(m.occurred_at).getTime() >= since);
+  }
+  if (group === "people") {
+    found.members = await api.list("/api/members");
+    // Solo la administración ve las invitaciones: para el resto no hay ninguna que mostrar.
+    found.invitations = await api.list("/api/invitations").catch((error) => {
+      if (error instanceof ApiError && error.status === 403) return [];
+      throw error;
+    });
+  }
+  if (group === "org") {
+    const [settings, plan, legalRequests, scheduledExports] = await Promise.all([
+      api.request("GET", "/api/organization-settings"), api.request("GET", "/api/plan"), api.list("/api/legal-change-requests"), api.list("/api/scheduled-exports"),
+    ]);
+    Object.assign(found, { settings, plan, legalRequests, scheduledExports });
+  }
+  return found as Partial<RawData>;
+}
+
+function publish() {
+  const { settings, ...adapted } = toWarehouseState(raw, {
+    now: new Date(), defaultFloorConfig: config.defaultFloorConfig, organizationId: sessionConsumer.getSnapshot().activeOrgId,
+  });
+  emit({ ...snapshot, ...adapted, settings: { ...snapshot.settings, ...settings }, updatedAt: new Date().toISOString() });
+}
+
+// Pide los grupos en paralelo. Si la organización cambia mientras tanto, la respuesta es de otra y se descarta.
+async function refresh(groups: readonly Group[]) {
+  const started = sessionConsumer.epoch;
+  const parts = await Promise.all(groups.map(fetchGroup));
+  if (started !== sessionConsumer.epoch) return;
+  Object.assign(raw, ...parts);
+  publish();
+}
+
+// --- Búsquedas en los datos en bruto ---
+
+const need = <T>(row: T | undefined, what: string): T => {
+  if (row === undefined) throw Error(`${what} no existe. Recarga la página.`);
+  return row;
+};
+const warehouseByCode = (code: string) => need(raw.warehouses.find((w) => w.code === code), `El almacén ${code}`);
+const productBySku = (sku: string) => need(raw.products.find((p) => p.sku === sku), `El artículo ${sku}`);
+const productSku = (productId: string) => raw.products.find((p) => p.uuid === productId)?.sku ?? "";
+const locationAt = (warehouse: string, visible: string) =>
+  need(raw.locations.find((l) => l.code === `${warehouse}-${visible}`), `La ubicación ${visible} de ${warehouse}`);
+const dockId = (warehouseId: string, code: string) => raw.docks.find((d) => d.warehouse === warehouseId && d.code === code)?.uuid ?? null;
+const warehouseOfLocation = (locationId: string) => raw.zones.find((z) => z.uuid === raw.locations.find((l) => l.uuid === locationId)?.zone)?.warehouse;
+// La existencia con más unidades de un producto en un almacén (ubicación opcional).
+const stockOf = (productId: string, warehouseId: string, locationId?: string) =>
+  raw.stockItems
+    .filter((s) => s.product === productId && warehouseOfLocation(s.location) === warehouseId && (!locationId || s.location === locationId))
+    .reduce<RawData["stockItems"][number] | undefined>((a, b) => (!a || Number(b.on_hand) > Number(a.on_hand) ? b : a), undefined);
+// Una línea de stock concreta: la ficha de inventario es del producto, la API trabaja con stock-items.
+const stockItemAt = (warehouse: string, sku: string, location: string) => {
+  const w = warehouseByCode(warehouse);
+  return need(stockOf(productBySku(sku).uuid, w.uuid, locationAt(warehouse, location).uuid), `Las existencias de ${sku} en ${location}`);
+};
+const post = <T = unknown>(path: string, body?: unknown) => api.request<T>("POST", path, body ?? {});
+const newCode = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 
 export function canManageGeneralSettings(state: WarehouseState, auth = sessionConsumer.getSnapshot()) {
   const permission = auth.organizationPermissions?.[auth.activeOrgId];
   return auth.activeOrgId === state.legalProfile.organizationId
     && auth.organizations.some((org) => org.id === auth.activeOrgId && org.available)
     && permission?.manageGeneralSettings === true && !permission.readOnlySupport;
-}
-
-function authorizeGeneralSettings(state: WarehouseState, organizationId: string, expectedVersion: number) {
-  if (organizationId !== state.legalProfile.organizationId || !canManageGeneralSettings(state)) throw Error("No tienes permiso para gestionar los datos de esta organización.");
-  if (expectedVersion !== state.legalProfile.version) throw Error("Los datos han cambiado. Recarga la configuración antes de guardar.");
-  return sessionConsumer.getSnapshot().user.email;
 }
 
 type TransferDraft = { originWh: string; destWh: string; carrier: string; vehicleType: string; pickupDate: string };
@@ -234,19 +244,27 @@ export const warehouseConsumer = {
       listeners.delete(listener);
     };
   },
+  // Publica un cambio local sin tocar la API: lo usan los tests para sembrar el estado.
   async mutate(change: (draft: WarehouseState) => void) {
     await Promise.resolve();
-    const draft = createDraft(snapshot);
-    refreshExpiry(draft);
+    const draft = structuredClone(snapshot);
     change(draft);
     draft.updatedAt = new Date().toISOString();
-    // Persist before publishing: failed writes must not appear successful.
-    persistState(draft);
-    snapshot = draft;
-    listeners.forEach((listener) => listener());
+    emit(draft);
+  },
+  refresh,
+  async load() {
+    const started = sessionConsumer.epoch;
+    emit({ ...snapshot, loading: true, error: null });
+    try {
+      await refresh(ALL_GROUPS);
+      if (started === sessionConsumer.epoch) emit({ ...snapshot, loading: false });
+    } catch (error) {
+      if (started === sessionConsumer.epoch) emit({ ...snapshot, loading: false, error: error instanceof Error ? error.message : "No se pudieron cargar los datos." });
+    }
   },
 
-  // --- Dedicated Async Domain Operations (#41) ---
+  // --- Operaciones: cada una llama a la API y vuelve a pedir solo lo que cambia ---
 
   async adjustItemStock(input: {
     warehouse: string;
@@ -256,20 +274,12 @@ export const warehouseConsumer = {
     location: string;
     note: string;
   }) {
-    await this.mutate((d) => {
-      recordMovement(d, {
-        warehouse: input.warehouse,
-        sku: input.sku,
-        itemName: input.itemName,
-        type: "Ajuste",
-        qty: input.qty,
-        origin: input.location,
-        destination: input.location,
-        note: input.note,
-      });
-    });
+    const item = stockItemAt(input.warehouse, input.sku, input.location);
+    await post("/api/stock-adjustments", { stock_item: item.uuid, delta: input.qty, reason: "OTHER", justification: input.note });
+    await refresh(["stock", "movements"]);
   },
 
+  // Cuatro pasos (categoría, producto, política y entrada) que la API no ofrece juntos: si uno falla, quedan hechos los anteriores.
   async createOrImportItems(
     entries: {
       sku: string;
@@ -282,59 +292,32 @@ export const warehouseConsumer = {
       unitCost?: number;
     }[],
   ) {
-    await this.mutate((d) => {
-      if (!Array.isArray(entries) || !entries.length)
-        throw Error("Introduce una lista de artículos.");
+    if (!Array.isArray(entries) || !entries.length) throw Error("Introduce una lista de artículos.");
+    if (entries.some((entry) => typeof entry !== "object" || entry === null)) throw Error("Cada artículo debe ser un objeto.");
+    try {
       for (const entry of entries) {
-        if (typeof entry !== "object" || entry === null)
-          throw Error("Cada artículo debe ser un objeto.");
-        if (
-          (["sku", "name", "cat", "loc", "warehouse"] as const).some(
-            (k) => typeof entry[k] !== "string" || !entry[k].trim(),
-          ) ||
-          !d.warehouses.some((w) => w.code === entry.warehouse) ||
-          !Number.isInteger(entry.disp) ||
-          entry.disp < 0 ||
-          !Number.isInteger(entry.min) ||
-          entry.min < 0
-        )
-          throw Error(
-            "Comprueba los campos y las cantidades de cada artículo.",
-          );
-        if (
-          d.items.some(
-            (i) =>
-              i.sku === entry.sku.trim() && i.warehouse === entry.warehouse,
-          )
-        )
-          throw Error(`El SKU ${entry.sku} ya existe en ${entry.warehouse}.`);
-        if (
-          entry.unitCost !== undefined &&
-          (!Number.isFinite(Number(entry.unitCost)) ||
-            Number(entry.unitCost) < 0)
-        )
-          throw Error("El coste unitario no es válido.");
-        const item: InventoryItem & { warehouse: string } = {
-          sku: entry.sku.trim(),
-          name: entry.name.trim(),
-          cat: entry.cat.trim(),
-          loc: entry.loc.trim(),
-          warehouse: entry.warehouse,
-          disp: entry.disp,
-          min: entry.min,
-          res: 0,
-          max: 0,
-          more: 0,
-          o: [0, 0, 0],
-          ean: "",
-          unitCost:
-            entry.unitCost === undefined ? undefined : Number(entry.unitCost),
-          st: "ok",
-        };
-        item.st = stockStatus(item);
-        d.items.push(item);
+        const warehouse = warehouseByCode(entry.warehouse);
+        const location = locationAt(entry.warehouse, entry.loc.trim());
+        const sku = entry.sku.trim();
+        let product = raw.products.find((p) => p.sku === sku);
+        if (product && raw.stockPolicies.some((p) => p.product === product!.uuid && p.warehouse === warehouse.uuid))
+          throw Error(`El SKU ${sku} ya existe en ${entry.warehouse}.`);
+        if (!product) {
+          const name = entry.cat.trim();
+          const category = raw.categories.find((c) => c.name.toLowerCase() === name.toLowerCase())
+            ?? await post<RawData["categories"][number]>("/api/categories", { name });
+          if (!raw.categories.includes(category)) raw.categories.push(category);
+          product = await post<RawData["products"][number]>("/api/products", {
+            sku, name: entry.name.trim(), category: category.uuid, ...(entry.unitCost !== undefined && { unit_cost: entry.unitCost }),
+          });
+          raw.products.push(product);
+        }
+        await post("/api/stock-policies", { product: product.uuid, warehouse: warehouse.uuid, min_qty: entry.min, max_qty: Math.max(entry.min, entry.disp) });
+        if (entry.disp > 0) await post("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku, quantity: entry.disp, location: location.uuid, reference: "Alta de artículo" });
       }
-    });
+    } finally {
+      await refresh(["catalog", "stock", "movements"]);
+    }
   },
 
   async registerMovement(input: {
@@ -347,74 +330,46 @@ export const warehouseConsumer = {
     note?: string;
   }) {
     if (input.type === "Traspaso") throw Error("Crea el traspaso desde el formulario de origen y destino.");
-    await this.mutate((d) => {
-      const item = d.items.find(
-        (i) => i.sku === input.sku && i.warehouse === input.warehouse,
-      );
-      recordMovement(d, {
-        sku: input.sku,
-        warehouse: input.warehouse,
-        itemName: item?.name || "",
-        type: input.type,
-        qty: input.qty,
-        origin: input.origin,
-        destination: input.destination,
-        note: input.note,
-      });
-    });
+    const warehouse = warehouseByCode(input.warehouse);
+    const reference = (input.note ?? "").slice(0, 60);
+    if (input.type === "Recepción")
+      await post("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku: input.sku, quantity: input.qty, location: locationAt(input.warehouse, input.destination).uuid, reference });
+    else if (input.type === "Expedición")
+      await post("/api/stock-movements/exits", { warehouse: warehouse.uuid, sku: input.sku, quantity: Math.abs(input.qty), reference });
+    else if (input.type === "Ajuste")
+      await post("/api/stock-adjustments", { stock_item: stockItemAt(input.warehouse, input.sku, input.origin).uuid, delta: input.qty, reason: "OTHER", justification: input.note ?? "" });
+    else
+      await post(`/api/stock-items/${stockItemAt(input.warehouse, input.sku, input.origin).uuid}/relocate`, { to_location: locationAt(input.warehouse, input.destination).uuid, quantity: Math.abs(input.qty) });
+    await refresh(["stock", "movements"]);
   },
 
   async prioritizeFefo(scope: string) {
-    await this.mutate((d) => {
-      const candidates = d.lots
-        .filter(
-          (l) =>
-            (scope === "all" || l.warehouse === scope) &&
-            l.status !== "blocked" &&
-            l.daysLeft >= 0 &&
-            l.qty > l.reserved,
-        )
-        .sort((a, b) => a.daysLeft - b.daysLeft);
-      if (!candidates.length)
-        throw Error("No hay lotes pendientes de asignar.");
-      let assignedCount = 0;
-      for (const l of candidates) {
-        const item = d.items.find(
-          (i) => i.sku === l.sku && i.warehouse === l.warehouse,
-        );
-        const needed = l.qty - l.reserved;
-        if (item && item.st !== "blocked" && item.disp >= needed) {
-          assignLot(d, l.lot);
-          assignedCount++;
-        }
-      }
-      if (assignedCount === 0)
-        throw Error(
-          "No hay stock disponible suficiente para los lotes candidatos.",
-        );
-    });
+    await post("/api/lots/fefo", scope === "all" ? {} : { warehouse: warehouseByCode(scope).uuid });
+    await refresh(["stock"]);
   },
 
-  async assignLotToPicking(lotId: string) {
-    await this.mutate((d) => {
-      assignLot(d, lotId);
-    });
+  // Un lote puede estar en varios almacenes con el mismo id: el almacén dice cuál.
+  async assignLotToPicking(lotId: string, warehouse: string) {
+    await post(`/api/lots/${lotId}/assign`, { warehouse: warehouseByCode(warehouse).uuid });
+    await refresh(["stock"]);
   },
 
-  async blockOrWithdrawLotItem(lotId: string) {
-    await this.mutate((d) => {
-      blockOrWithdrawLot(d, lotId);
-    });
+  async releaseLotAssignment(assignmentId: string) {
+    await post(`/api/lot-assignments/${assignmentId}/release`);
+    await refresh(["stock"]);
+  },
+
+  // Un lote vigente se bloquea; uno ya bloqueado (o caducado) se retira.
+  async blockOrWithdrawLotItem(lotId: string, warehouse: string) {
+    const lot = need(snapshot.lots.find((l) => l.id === lotId && l.warehouse === warehouse), "El lote");
+    await post(`/api/lots/${lotId}/${lot.status === "blocked" ? "withdraw" : "block"}`, { warehouse: warehouseByCode(warehouse).uuid });
+    await refresh(["stock", "movements"]);
   },
 
   async toggleLocationLock(warehouse: string, location: string) {
-    await this.mutate((d) => {
-      const lockKey = `${warehouse}:${location}`;
-      const blocked = d.blockedLocations.includes(lockKey);
-      d.blockedLocations = blocked
-        ? d.blockedLocations.filter((l) => l !== lockKey)
-        : [...new Set([...d.blockedLocations, lockKey])];
-    });
+    const target = locationAt(warehouse, location);
+    await post(`/api/locations/${target.uuid}/${target.status === "BLOCKED" ? "unblock" : "block"}`, target.status === "BLOCKED" ? {} : { reason: "Bloqueo manual desde el mapa" });
+    await refresh(["layout", "stock"]);
   },
 
   async createOperation(
@@ -430,156 +385,66 @@ export const warehouseConsumer = {
       date?: string;
     },
   ) {
-    await this.mutate((d) => {
-      const item = d.items.find(
-        (i) => i.warehouse === input.warehouse && i.sku === input.sku,
-      );
-      if (!item)
-        throw Error("Selecciona un artículo existente en el almacén.");
-      if (!Number.isInteger(input.qty) || input.qty < 0)
-        throw Error("La cantidad debe ser un entero no negativo.");
-      if (kind === "receipt") {
-        if (!input.qty)
-          throw Error("La recepción debe incluir al menos una unidad.");
-        if (!input.dock) throw Error("Selecciona un muelle.");
-        d.receipts.unshift({
-          code: `RC-${crypto.randomUUID().slice(0, 8)}`,
-          supplier: input.supplier || "",
-          warehouse: input.warehouse,
-          dock: input.dock,
-          // Mismo formato corto que los datos existentes ("25 nov"), no ISO.
-          eta: new Date(input.date || Date.now()).toLocaleDateString("es", { day: "numeric", month: "short", timeZone: "UTC" }),
-          status: "Control de calidad",
-          palletsReceived: 1,
-          palletsExpected: 1,
-          unitsReceived: input.qty,
-          unitsExpected: input.qty,
-          operator: actor(),
-          asn: input.asn || "",
-          carrier: input.carrier || "",
-          lines: [
-            {
-              sku: input.sku,
-              name: item.name,
-              expected: input.qty,
-              received: input.qty,
-              destLoc: item.loc,
-            },
-          ],
-        });
-      } else {
-        d.cycleCounts.unshift({
-          code: `CT-${crypto.randomUUID().slice(0, 8)}`,
-          warehouse: input.warehouse,
-          zone: item.loc,
-          scope: item.name,
-          status: "Pendiente de aprobar",
-          operator: actor(),
-          startedAt: `Hoy, ${new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`,
-          locationsTotal: 1,
-          locationsCounted: 1,
-          netDiff: input.qty - item.disp,
-          discrepancies: [
-            {
-              sku: input.sku,
-              name: item.name,
-              location: item.loc,
-              expected: item.disp,
-              counted: input.qty,
-              diff: input.qty - item.disp,
-            },
-          ],
-        });
-      }
+    const warehouse = warehouseByCode(input.warehouse);
+    const product = productBySku(input.sku);
+    const main = stockOf(product.uuid, warehouse.uuid);
+    if (kind === "count") {
+      // La API cuenta un pasillo entero, no un artículo: se cuenta el de su ubicación principal y las cantidades se registran después.
+      const aisle = raw.locations.find((l) => l.uuid === main?.location)?.aisle;
+      if (!aisle) throw Error("El artículo no tiene existencias en una ubicación con pasillo.");
+      await post("/api/cycle-counts", { warehouse: warehouse.uuid, code: newCode("CT"), aisle });
+      return refresh(["counts"]);
+    }
+    const name = (input.supplier ?? "").trim();
+    const supplier = name ? raw.suppliers.find((s) => s.name.toLowerCase() === name.toLowerCase()) ?? await post<RawData["suppliers"][number]>("/api/suppliers", { name }) : undefined;
+    await post("/api/receptions", {
+      warehouse: warehouse.uuid, code: newCode("RC"), supplier: supplier?.uuid ?? null, dock: dockId(warehouse.uuid, input.dock ?? ""),
+      expected_at: new Date(`${input.date}T00:00`).toISOString(), asn: input.asn ?? "", carrier: input.carrier ?? "",
+      lines: [{ product: product.uuid, expected_qty: input.qty, putaway_location: main?.location ?? null }],
     });
+    await refresh(["catalog", "receptions"]);
   },
 
-  async confirmReceipt(code: string) {
-    await this.mutate((d) => {
-      const r = d.receipts.find((item) => item.code === code);
-      if (!r) throw Error("Recepción no encontrada.");
-      if (r.status === "Confirmada")
-        throw Error("La recepción ya está confirmada.");
-      if (!r.lines.some((line) => line.received > 0))
-        throw Error("No hay unidades recibidas.");
-      for (const line of r.lines) {
-        if (line.received)
-          recordMovement(d, {
-            sku: line.sku,
-            itemName: line.name,
-            warehouse: r.warehouse,
-            type: "Recepción",
-            qty: line.received,
-            origin: r.dock,
-            destination: line.destLoc,
-          });
-      }
-      // La barra y los contadores reflejan lo confirmado.
-      r.palletsReceived = r.palletsExpected;
-      r.unitsReceived = r.lines.reduce((n, line) => n + line.received, 0);
-      r.status = "Confirmada";
-    });
+  // Sin un recuento de la persona, se recibe lo esperado en la ubicación prevista de cada línea.
+  async confirmReceipt(id: string) {
+    const reception = need(raw.receptions.find((r) => r.uuid === id), "La recepción");
+    const lines = reception.lines.map((line) => ({
+      line: line.uuid, received_qty: line.expected_qty,
+      putaway_location: need(line.putaway_location ?? stockOf(line.product, reception.warehouse)?.location, "La ubicación de destino"),
+    }));
+    await post(`/api/receptions/${id}/confirm`, { lines });
+    await refresh(["receptions", "stock", "movements"]);
   },
 
-  async reportReceiptIncident(code: string, reason: string) {
-    await this.mutate((d) => {
-      const r = d.receipts.find((item) => item.code === code);
-      if (!r) throw Error("Recepción no encontrada.");
-      if (r.status === "Confirmada")
-        throw Error("La recepción ya está cerrada.");
-      r.status = "Incidencia";
-      r.notes = reason.trim();
-    });
+  async reportReceiptIncident(id: string, reason: string) {
+    await post(`/api/receptions/${id}/incident`, { reason: reason.trim() });
+    await refresh(["receptions"]);
   },
 
   async launchPickingWave(scope: string) {
-    await this.mutate((d) => {
-      const pending = d.shipments.filter(
-        (s) =>
-          (scope === "all" || s.warehouse === scope) &&
-          s.status === "Pendiente",
-      );
-      if (!pending.length)
-        throw Error("No hay expediciones pendientes para lanzar.");
-      pending.forEach((s) => {
-        s.status = "En picking";
-      });
-    });
+    const warehouses = scope === "all" ? raw.warehouses : [warehouseByCode(scope)];
+    const waves = warehouses
+      .map((w) => ({ warehouse: w.uuid, orders: raw.orders.filter((o) => o.warehouse === w.uuid && o.status === "PENDING").map((o) => o.uuid) }))
+      .filter((wave) => wave.orders.length);
+    if (!waves.length) throw Error("No hay expediciones pendientes para lanzar.");
+    try {
+      for (const wave of waves) await post("/api/orders/picking-waves", wave);
+    } finally {
+      await refresh(["orders", "stock"]);
+    }
   },
 
-  async advanceShipment(code: string) {
-    await this.mutate((d) => {
-      const s = d.shipments.find((item) => item.code === code);
-      if (!s) throw Error("Expedición no encontrada.");
-      if (s.status === "Expedido") throw Error("La orden ya está expedida.");
-      if (s.status === "En picking") {
-        s.status = "Empaquetado";
-        return;
-      }
-      if (s.status !== "Empaquetado") {
-        s.status = "En picking";
-        return;
-      }
-      const lines = d.shipmentLines[s.code];
-      if (!lines?.length)
-        throw Error("La orden no contiene líneas de artículos.");
-      for (const line of lines) {
-        const item = d.items.find(
-          (i) => i.sku === line.sku && i.warehouse === s.warehouse,
-        );
-        recordMovement(d, {
-          sku: line.sku,
-          warehouse: s.warehouse,
-          itemName: item?.name || "",
-          type: "Expedición",
-          qty: -line.qty,
-          origin: item?.loc || "",
-          destination: s.destinationCity,
-          note: s.code,
-        });
-      }
-      s.status = "Expedido";
-    });
+  // Cada paso lleva el pedido al siguiente estado: pendiente, en picking, empaquetado y expedido.
+  async advanceShipment(id: string) {
+    const order = need(raw.orders.find((o) => o.uuid === id), "La expedición");
+    if (order.status === "PENDING") await post("/api/orders/picking-waves", { warehouse: order.warehouse, orders: [id] });
+    else if (order.status === "PICKING") {
+      const lines = Object.fromEntries(raw.orderLines.filter((l) => l.order === id).map((l) => [l.uuid, l.quantity]));
+      await post(`/api/orders/${id}/picking`, { lines });
+      await post(`/api/orders/${id}/pack`);
+    } else if (order.status === "PACKED") await post(`/api/orders/${id}/ship`);
+    else throw Error("La orden no admite más avances.");
+    await refresh(["orders", "stock", "movements"]);
   },
 
   async createTransferOrder(input: {
@@ -598,122 +463,52 @@ export const warehouseConsumer = {
       kg: number;
     }[];
   }) {
-    await this.mutate((d) => {
-      if (input.originWh === input.destWh)
-        throw Error("Elige almacenes diferentes.");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(input.pickupDate))
-        throw Error("Indica una fecha de recogida válida.");
-      const withAvail = input.lines.map((l) => ({
-        ...l,
-        avail:
-          d.items.find(
-            (i) => i.sku === l.sku && i.warehouse === input.originWh,
-          )?.disp || 0,
-      }));
-      const totals = transferTotals(withAvail);
-      if (totals.invalid) throw Error("Revisa las cantidades.");
-      for (const line of input.lines) {
-        const item = d.items.find(
-          (i) => i.sku === line.sku && i.warehouse === input.originWh,
-        );
-        if (!item || item.st === "blocked" || item.disp < line.qty)
-          throw Error(`Stock insuficiente o bloqueado: ${line.sku}`);
-        item.disp -= line.qty;
-        item.res += line.qty;
-      }
-      d.transfersList.unshift({
-        code: `TR-${crypto.randomUUID().slice(0, 8)}`,
-        origin: input.originWh,
-        destination: input.destWh,
-        status: "En preparación",
-        scheduledDate: input.pickupDate,
-        carrier: input.carrier,
-        dock: input.dock,
-        vehicleType: input.vehicleType,
-        instructions: input.instructions,
-        pallets: totals.pallets,
-        units: totals.units,
-        linesCount: input.lines.length,
-        createdBy: actor(),
-        lines: input.lines.map((l) => ({
-          sku: l.sku,
-          qty: l.qty,
-          location: l.dest,
-        })),
-      });
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.pickupDate)) throw Error("Indica una fecha de recogida válida.");
+    const origin = warehouseByCode(input.originWh);
+    const destination = warehouseByCode(input.destWh);
+    await post("/api/transfers", {
+      code: newCode("TR"), source_warehouse: origin.uuid, target_warehouse: destination.uuid,
+      pickup_at: new Date(`${input.pickupDate}T00:00`).toISOString(), inbound_dock: dockId(destination.uuid, input.dock),
+      carrier: input.carrier, vehicle_type: input.vehicleType, instructions: input.instructions,
+      lines: input.lines.map((l) => ({
+        product: productBySku(l.sku).uuid, quantity: l.qty,
+        target_location: raw.locations.find((loc) => loc.code === `${input.destWh}-${l.dest}`)?.uuid ?? null,
+      })),
     });
+    await refresh(["transfers", "stock"]);
   },
 
-  async advanceTransferOrder(code: string) {
-    await this.mutate((d) => {
-      advanceTransfer(d, code);
-    });
+  // En preparación se confirma (reserva), sin recoger se recoge y en tránsito se recibe.
+  async advanceTransferOrder(id: string) {
+    const transfer = need(raw.transfers.find((t) => t.uuid === id), "El traspaso");
+    const step = { DRAFT: "confirm", CONFIRMED: "pick-up", IN_TRANSIT: "receive" }[transfer.status as string];
+    if (!step) throw Error("El traspaso no admite esta transición.");
+    await post(`/api/transfers/${id}/${step}`);
+    await refresh(["transfers", "stock", "movements"]);
   },
 
-  async approveCycleCount(code: string) {
-    await this.mutate((d) => {
-      const c = d.cycleCounts.find((item) => item.code === code);
-      if (!c) throw Error("Recuento no encontrado.");
-      if (c.status !== "Pendiente de aprobar")
-        throw Error("El recuento no está pendiente de aprobar.");
-      for (const line of c.discrepancies) {
-        const item = d.items.find(
-          (i) => i.sku === line.sku && i.warehouse === c.warehouse,
-        );
-        if (!item || item.disp !== line.expected)
-          throw Error(
-            "El stock ha cambiado desde el recuento. Solicita un segundo conteo.",
-          );
-        if (line.diff)
-          recordMovement(d, {
-            sku: line.sku,
-            itemName: line.name,
-            warehouse: c.warehouse,
-            type: "Ajuste",
-            qty: line.diff,
-            origin: line.location,
-            destination: line.location,
-            note: c.code,
-          });
-      }
-      c.status = "Aprobado";
-    });
+  async approveCycleCount(id: string) {
+    await post(`/api/cycle-counts/${id}/approve`);
+    await refresh(["counts", "stock", "movements"]);
   },
 
-  async requestRecount(code: string) {
-    await this.mutate((d) => {
-      const c = d.cycleCounts.find((item) => item.code === code);
-      if (!c) throw Error("Recuento no encontrado.");
-      if (c.status !== "Pendiente de aprobar")
-        throw Error("Solo se puede pedir un segundo conteo de un recuento pendiente de aprobar.");
-      c.status = "En curso";
-      c.locationsCounted = 0;
-    });
+  async requestRecount(id: string) {
+    await post(`/api/cycle-counts/${id}/reject`, { reason: "Segundo conteo solicitado" });
+    await refresh(["counts"]);
   },
 
-  async submitCycleCount(code: string, quantities: Record<string, number>) {
-    await this.mutate((d) => {
-      const c = d.cycleCounts.find((item) => item.code === code);
-      if (!c) throw Error("Recuento no encontrado.");
-      if (!c.discrepancies.length)
-        throw Error(
-          "El recuento no contiene artículos; crea un recuento por artículo.",
-        );
-      for (const line of c.discrepancies) {
-        const qty = Number(quantities[line.sku]);
-        const item = d.items.find(
-          (i) => i.sku === line.sku && i.warehouse === c.warehouse,
-        );
-        if (!item || !Number.isInteger(qty) || qty < 0)
-          throw Error("Comprueba las cantidades.");
-        line.expected = item.disp;
-        line.counted = qty;
-        line.diff = qty - item.disp;
-      }
-      c.netDiff = c.discrepancies.reduce((n, l) => n + l.diff, 0);
-      c.locationsCounted = c.locationsTotal;
-      c.status = "Pendiente de aprobar";
-    });
+  // Las cantidades van por «sku|ubicación»: la API pide una por línea del recuento.
+  async submitCycleCount(id: string, quantities: Record<string, number>) {
+    const count = need(raw.counts.find((c) => c.uuid === id), "El recuento");
+    const warehouse = need(raw.warehouses.find((w) => w.uuid === count.warehouse), "El almacén");
+    const lines = Object.fromEntries(count.lines.map((line) => {
+      const location = need(raw.locations.find((l) => l.uuid === line.location), "La ubicación");
+      const qty = quantities[`${productSku(line.product)}|${visibleCode(location.code, warehouse.code)}`];
+      if (!Number.isInteger(qty) || qty < 0) throw Error("Comprueba las cantidades.");
+      return [line.uuid, qty];
+    }));
+    await post(`/api/cycle-counts/${id}/submit`, { quantities: lines });
+    await refresh(["counts"]);
   },
 
   saveTransferDraft(draft: TransferDraft & { lines: import("../types").TransferLine[] }) {
@@ -733,130 +528,84 @@ export const warehouseConsumer = {
     });
     return { ...saved, lines };
   },
-  async updatePersonRoles(personName: string, warehouseRoles: string[]) {
-    await this.mutate((d) => {
-      d.people = d.people.map((x) =>
-        x.name === personName ? { ...x, wh: warehouseRoles } : x,
-      );
-    });
+
+  // Solo se envían los almacenes cuyo rol cambia.
+  async updatePersonRoles(id: string, warehouseRoles: string[]) {
+    const person = need(snapshot.people.find((p) => p.id === id), "La persona");
+    try {
+      for (const [index, label] of warehouseRoles.entries()) {
+        if (label === person.wh[index]) continue;
+        await api.request("PUT", `/api/members/${id}/warehouses/${raw.warehouses[index].uuid}`, { role: config.roleFromLabel[label] });
+      }
+    } finally {
+      await refresh(["people"]);
+    }
   },
 
   async invitePerson(email: string, role: string) {
-    await this.mutate((d) => {
-      const cleanEmail = email.trim().toLowerCase();
-      if (d.people.some((p) => p.name.toLowerCase() === cleanEmail))
-        throw Error("La persona ya está registrada.");
-      if (d.people.length >= d.planSummary.maxPeople)
-        throw Error("Se alcanzó el máximo de personas del plan.");
-      d.people.push({
-        name: cleanEmail,
-        job: "Invitación pendiente",
-        role,
-        wh: d.warehouses.map(() => "Sin acceso"),
-        last: "Pendiente",
-      });
-    });
+    await post("/api/invitations", { email: email.trim(), role: config.roleFromLabel[role], grants: [] });
+    await refresh(["people", "org"]);
   },
 
   async saveGeneralSettings(input: { organizationId: string; expectedVersion: number; settings: EditableGeneralSettings }) {
-    await this.mutate((d) => {
-      const actor = authorizeGeneralSettings(d, input.organizationId, input.expectedVersion);
-      const next = validateGeneralSettings(input.settings, d.pickingMethods.map((method) => method.value));
-      const fields = Object.keys(next).filter((key) => JSON.stringify(next[key as keyof typeof next]) !== JSON.stringify(d.settings[key as keyof typeof next]));
-      const pendingBillingEmail = next.billingEmail === d.settings.billingEmail ? null : next.billingEmail;
-      if (!fields.length && d.legalProfile.pendingBillingEmail === pendingBillingEmail) return;
-      d.legalProfile.history.push({ version: d.legalProfile.version, actor, at: new Date().toISOString(), fields, previousSettings: structuredClone(d.settings) });
-      d.legalProfile.pendingBillingEmail = pendingBillingEmail;
-      d.settings = { ...d.settings, ...next, billingEmail: d.settings.billingEmail, fefo: d.pickingMethods.find((method) => method.value === next.picking)!.fefo };
-      d.legalProfile.version += 1;
-      d.legalProfile.effectiveAt = new Date().toISOString();
-      d.legalProfile.legacyAddress = null;
+    const next = validateGeneralSettings(input.settings, snapshot.pickingMethods.map((method) => method.value));
+    const { fiscalAddress: address } = next;
+    // La razón social y el NIF no se envían: solo cambian con una solicitud que resuelve el staff.
+    await api.request("PUT", "/api/organization-settings", {
+      version: input.expectedVersion, trade_name: next.name, fiscal_address: address.line1, address_line2: address.line2, postal_code: address.postalCode,
+      city: address.city, province: config.provinceToApi(address.provinceCode), billing_email: next.billingEmail, billing_contact_name: next.billingContactName,
+      privacy_email: next.privacyContactEmail, cutoff_time: next.cutoff, picking_policy: next.picking,
     });
+    await refresh(["org"]);
   },
 
   async requestLegalChange(input: { organizationId: string; expectedVersion: number; kind: "identity" | "privacy"; reason: string; proposedIdentity?: { legalName: string; taxId: string } }) {
-    await this.mutate((d) => {
-      const actor = authorizeGeneralSettings(d, input.organizationId, input.expectedVersion);
-      if (input.kind !== "identity" && input.kind !== "privacy") throw Error("Tipo de solicitud no admitido.");
-      const reason = validateRequestReason(input.reason);
-      const proposedIdentity = input.kind === "identity" && input.proposedIdentity ? validateFiscalIdentity(input.proposedIdentity) : undefined;
-      if (d.legalProfile.requests.some((request) => request.kind === input.kind && request.status === "pending")) throw Error("Ya existe una solicitud de este tipo pendiente de revisión.");
-      d.legalProfile.requests.push({ id: crypto.randomUUID(), organizationId: input.organizationId, actor, kind: input.kind, status: "pending", createdAt: new Date().toISOString(), reason, proposedIdentity });
-      d.legalProfile.version += 1;
+    if (input.kind !== "identity" && input.kind !== "privacy") throw Error("Tipo de solicitud no admitido.");
+    const reason = validateRequestReason(input.reason);
+    const identity = input.kind === "identity" && input.proposedIdentity ? validateFiscalIdentity(input.proposedIdentity) : undefined;
+    await post("/api/legal-change-requests", {
+      kind: input.kind === "identity" ? "IDENTITY" : "PRIVACY", reason, proposed: identity ? { legal_name: identity.legalName, tax_id: identity.taxId } : {},
     });
+    await refresh(["org"]);
   },
 
-  async saveWarehouse(input: {
-    code: string;
-    name: string;
-    city: string;
-    locs: string;
-    editingCode?: string;
-  }) {
-    await this.mutate((d) => {
-      const code = input.code.trim().toUpperCase();
-      const name = input.name.trim();
-      const city = input.city.trim();
-      const locs = input.locs.trim() || "1.200 ubicaciones";
-      if (!code || !name || !city)
-        throw Error("Completa código, nombre y ciudad del almacén.");
-      if (input.editingCode) {
-        const target = d.warehouses.find((w) => w.code === input.editingCode);
-        if (!target) throw Error("Almacén no encontrado.");
-        target.name = name;
-        target.city = city;
-        target.locs = locs;
-        return;
-      }
-      if (d.warehouses.length >= d.planSummary.maxWarehouses)
-        throw Error(
-          `El ${d.planSummary.name} permite un máximo de ${d.planSummary.maxWarehouses} almacenes.`,
-        );
-      if (d.warehouses.some((w) => w.code === code))
-        throw Error(`El código de almacén ${code} ya existe.`);
-      d.warehouses.push({
-        code,
-        n: (d.warehouses.length % 4) + 1,
-        name,
-        city,
-        locs,
-        occ: 0,
-        shipped: 0,
-        packed: 0,
-        picking: 0,
-        pending: 0,
-        late: 0,
-        rec: "0 de 0",
-        low: 0,
-        out: 0,
-        active: true,
-      });
-      d.people = d.people.map((p) => ({
-        ...p,
-        wh: [
-          ...p.wh,
-          p.role === "Administración" ? "Administración" : "Sin acceso",
-        ],
-      }));
-      d.floorConfigByWarehouse[code] = structuredClone(config.defaultFloorConfig);
-    });
+  // `locs` ya no existe: las ubicaciones salen de las que tiene el almacén.
+  async saveWarehouse(input: { code: string; name: string; city: string; editingId?: string }) {
+    const name = input.name.trim();
+    const city = input.city.trim();
+    if (input.editingId) await api.request("PATCH", `/api/warehouses/${input.editingId}`, { name, city });
+    else await post("/api/warehouses", { code: input.code.trim().toUpperCase(), name, city, color_index: raw.warehouses.length % 4 });
+    await refresh(["layout", "org"]);
   },
 
-  async toggleWarehouseStatus(code: string) {
-    await this.mutate((d) => {
-      const w = d.warehouses.find((item) => item.code === code);
-      if (!w) throw Error("Almacén no encontrado.");
-      w.active = w.active === false ? true : false;
-    });
+  async toggleWarehouseStatus(id: string) {
+    const warehouse = need(raw.warehouses.find((w) => w.uuid === id), "El almacén");
+    await api.request("PATCH", `/api/warehouses/${id}`, { is_active: !warehouse.is_active });
+    await refresh(["layout", "org"]);
   },
 
   async toggleScheduledExport(id: string) {
-    await this.mutate((d) => {
-      const exp = d.scheduledExports.find((e) => e.id === id);
-      if (exp) exp.active = !exp.active;
-    });
+    const scheduled = need(raw.scheduledExports.find((e) => e.uuid === id), "La exportación");
+    await api.request("PATCH", `/api/scheduled-exports/${id}`, { enabled: !scheduled.enabled });
+    await refresh(["org"]);
+  },
+
+  async uploadProductImage(productId: string, file: Blob) {
+    await api.upload(`/api/products/${productId}/image`, file);
+    await refresh(["catalog"]);
   },
 };
+
+// Al cambiar de organización no debe quedar nada de la anterior: se vacía y se vuelve a cargar.
+let activeOrg = sessionConsumer.getSnapshot().activeOrgId;
+sessionConsumer.subscribe(() => {
+  const next = sessionConsumer.getSnapshot().activeOrgId;
+  if (next === activeOrg) return;
+  activeOrg = next;
+  Object.assign(raw, emptyRaw());
+  emit(emptyState());
+  if (next) void warehouseConsumer.load();
+});
 
 export function useWarehouse() {
   return useSyncExternalStore(
@@ -889,13 +638,6 @@ export async function runConsumerAction(
     );
     return false;
   }
-}
-
-export async function runAction(
-  change: (draft: WarehouseState) => void,
-  notify: (message: string) => void,
-) {
-  return runConsumerAction(() => warehouseConsumer.mutate(change), notify);
 }
 
 export function paginateRows<T>(rows: T[], page: number, pageSize = 50) {

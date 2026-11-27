@@ -747,7 +747,7 @@ export function Transfer() {
         lines={confirmingTransfer.lines ?? []}
         canConfirm={confirmingTransfer.status === pendingTransfer.status}
         onClose={() => setPendingTransfer(null)}
-        onConfirm={() => warehouseConsumer.advanceTransferOrder(confirmingTransfer.code)}
+        onConfirm={() => warehouseConsumer.advanceTransferOrder(confirmingTransfer.id)}
       />}
 
       {editingLine && (
