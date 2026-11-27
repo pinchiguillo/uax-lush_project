@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultFloorConfig } from "./config";
-import { toWarehouseState, type RawData } from "./adapters";
+import { toSessionState, toWarehouseState, type MeRaw, type RawData } from "./adapters";
 
 const now = new Date(2026, 2, 10, 12, 0);
 // Instante relativo a «ahora», en horas.
@@ -132,5 +132,38 @@ describe("adaptadores de la API", () => {
     const raw = base();
     raw.plan = { ...raw.plan, plan: "BASIC", max_warehouses: 1, price: 49 };
     expect(run(raw).planSummary).toMatchObject({ name: "Plan Básico", description: "Hasta 1 almacén y 10 personas · 49 €/mes" });
+  });
+});
+
+describe("toSessionState", () => {
+  const me = (over: Partial<MeRaw> = {}): MeRaw => ({
+    uuid: "u1", username: "lucia", email: "l@x.es", first_name: "Lucía", last_name: "Martín",
+    last_organization: null,
+    memberships: [
+      { uuid: "m1", role: "MANAGER", organization: { uuid: "o1", name: "Norvia", logo_url: null }, warehouses: [{ code: "MAD-01" }] },
+      { uuid: "m2", role: "ADMINISTRATOR", organization: { uuid: "o2", name: "Ariza", logo_url: "http://x/logo.png" }, warehouses: [] },
+    ],
+    pending_invitations: [{ uuid: "i1", organization: { uuid: "o3", name: "Lumen", logo_url: null }, role: "VIEWER" }],
+    ...over,
+  });
+
+  it("construye organizaciones, permisos, persona y logo", () => {
+    const s = toSessionState(me({ last_organization: "o2" }), null);
+    expect(s.organizations).toMatchObject([
+      { id: "o1", name: "Norvia", role: "Responsable", warehouses: ["MAD-01"], available: true },
+      { id: "o2", name: "Ariza", role: "Administración", warehouses: [] },
+    ]);
+    expect(s.organizationPermissions.o1.manageGeneralSettings).toBe(false);
+    expect(s.organizationPermissions.o2.manageGeneralSettings).toBe(true);
+    expect(s.user).toMatchObject({ firstName: "Lucía", name: "Lucía Martín", email: "l@x.es", role: "Administración" });
+    expect(s.brand.logo).toBe("http://x/logo.png");
+    expect(s.invitations).toEqual([{ id: "i1", organization: "Lumen", role: "Solo consulta" }]);
+  });
+
+  it("elige la organización activa: guardada, última o primera", () => {
+    expect(toSessionState(me({ last_organization: "o2" }), "o1").activeOrgId).toBe("o1");
+    expect(toSessionState(me({ last_organization: "o2" }), "borrada").activeOrgId).toBe("o2");
+    expect(toSessionState(me(), null).activeOrgId).toBe("o1");
+    expect(toSessionState(me({ memberships: [] }), "o1").activeOrgId).toBe("");
   });
 });

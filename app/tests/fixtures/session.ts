@@ -1,46 +1,18 @@
-import type { SessionState } from "../../src/types";
+import type { MeRaw } from "../../src/consumers/adapters";
 
-export const initialSessionState = (): SessionState => ({
-  organizationPermissions: {
-    norvia: { manageGeneralSettings: true, readOnlySupport: false },
-    agroval: { manageGeneralSettings: false, readOnlySupport: false },
-    ferran: { manageGeneralSettings: false, readOnlySupport: false },
-  },
-  brand: { name: "Estiba" },
-  user: {
-    firstName: "Lucía",
-    lastName: "Martín",
-    name: "Lucía Martín",
-    email: "lucia.martin@example.com",
-    role: "Responsable de almacén",
-    shortRole: "Almacén",
-  },
-  activeOrgId: "norvia",
-  organizations: [
-    {
-      id: "norvia",
-      initials: "ND",
-      name: "Norvia Distribución",
-      role: "Administradora, 4 almacenes",
-      warehouses: ["MAD-01", "BCN-02", "VLC-03", "SVQ-04"],
-      available: true,
-    },
-    {
-      id: "agroval",
-      initials: "AC",
-      name: "Agroval Cooperativa",
-      role: "Responsable de almacén, 2 almacenes",
-      warehouses: ["LOG-01", "HSC-02"],
-      available: false,
-    },
-    {
-      id: "ferran",
-      initials: "TF",
-      name: "Transportes Ferrán",
-      role: "Solo consulta, 1 almacén",
-      warehouses: ["ZAZ-01"],
-      available: false,
-    },
-  ],
-});
-
+// Respuesta de /api/me con la que arrancan los tests: tres organizaciones, administrador en la primera.
+export const meFixture = (): MeRaw => {
+  const membership = (id: string, name: string, role: string, codes: string[]) => ({
+    uuid: `m-${id}`, role, organization: { uuid: id, name, logo_url: null }, warehouses: codes.map((code) => ({ code })),
+  });
+  return {
+    uuid: "u1", username: "lucia", email: "lucia.martin@example.com", first_name: "Lucía", last_name: "Martín",
+    last_organization: null,
+    memberships: [
+      membership("norvia", "Norvia Distribución", "ADMINISTRATOR", ["MAD-01", "BCN-02", "VLC-03", "SVQ-04"]),
+      membership("agroval", "Agroval Cooperativa", "MANAGER", ["LOG-01", "HSC-02"]),
+      membership("ferran", "Transportes Ferrán", "VIEWER", ["ZAZ-01"]),
+    ],
+    pending_invitations: [],
+  };
+};

@@ -112,9 +112,14 @@ export function createHttp(c: Config) {
   };
 }
 
+// La organización activa viaja en cada petición; la fija la sesión.
+let activeOrg = "";
+export const setActiveOrg = (id: string) => { activeOrg = id; };
+
 type Env = { VITE_API_URL?: string };
 export const api = createHttp({
   baseUrl: (import.meta.env as Env).VITE_API_URL ?? "http://localhost:8100",
   getToken: getAccessToken,
+  headers: (): Record<string, string> => (activeOrg ? { "X-Organization": activeOrg } : {}),
   onUnauthorized,
 });

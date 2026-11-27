@@ -1,8 +1,14 @@
 import { useSyncExternalStore } from "react";
 
 import type { SessionState } from "../types";
+import { toSessionState, type MeRaw } from "./adapters";
 import { brand } from "./config";
-const SESSION_STORAGE_KEY = "estiba-session-v1";
+import { api, setActiveOrg } from "./http";
+import * as session from "./session";
+
+const ACTIVE_ORG_KEY = "estiba-active-org";
+// Clave de la sesión simulada anterior: solo se borra al salir.
+const LEGACY_SESSION_KEY = "estiba-session-v1";
 // El login vive en auth/: al cerrar sesión se vuelve allí.
 export const AUTH_URL = import.meta.env.VITE_AUTH_URL || "http://localhost:5192/login";
 
@@ -13,64 +19,84 @@ let sessionSnapshot: SessionState = {
   user: { firstName: "", lastName: "", name: "", email: "", role: "", shortRole: "" },
   activeOrgId: "",
   organizations: [],
+  invitations: [],
+  loaded: false,
 };
-try {
-  const saved =
-    typeof localStorage !== "undefined" &&
-    localStorage.getItem(SESSION_STORAGE_KEY);
-  if (saved) {
-    const parsed = JSON.parse(saved);
-    if (parsed && typeof parsed === "object" && parsed.user) {
-      sessionSnapshot = {
-        ...sessionSnapshot,
-        ...parsed,
-        user: { ...parsed.user, firstName: parsed.user.firstName ?? parsed.user.name?.split(" ")[0] ?? "", lastName: parsed.user.lastName ?? parsed.user.name?.split(" ").slice(1).join(" ") ?? "" },
-      };
-    }
-  }
-} catch {
-  /* Si el almacenamiento no se puede leer, se usa la sesión por defecto. */
-}
+// Sube con cada cambio de organización: lo que se pidió antes de un cambio no debe publicarse después.
+let epoch = 0;
 
 const sessionListeners = new Set<() => void>();
 
-function publishSession(next: SessionState) {
+function storage(action: (s: Storage) => void) {
   try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(next));
-    }
+    if (typeof localStorage !== "undefined") action(localStorage);
   } catch {
-    /* Ignora errores de cuota del almacenamiento de la sesión. */
+    /* Sin almacenamiento solo se pierde la elección recordada. */
   }
+}
+
+function publishSession(next: SessionState) {
+  if (next.activeOrgId !== sessionSnapshot.activeOrgId) epoch++;
+  setActiveOrg(next.activeOrgId);
   sessionSnapshot = next;
   sessionListeners.forEach((listener) => listener());
 }
 
 export const sessionConsumer = {
   getSnapshot: () => sessionSnapshot,
+  get epoch() {
+    return epoch;
+  },
   subscribe: (listener: () => void) => {
     sessionListeners.add(listener);
     return () => {
       sessionListeners.delete(listener);
     };
   },
+  async load() {
+    const started = epoch;
+    const me = await api.request<MeRaw>("GET", "/api/me");
+    if (started !== epoch) return;
+    let stored: string | null = null;
+    storage((s) => (stored = s.getItem(ACTIVE_ORG_KEY)));
+    publishSession(toSessionState(me, stored));
+  },
   async selectOrganization(orgId: string) {
-    await Promise.resolve();
     const org = sessionSnapshot.organizations.find((o) => o.id === orgId);
     if (!org) throw Error("Organización no encontrada.");
-    publishSession({
-      ...sessionSnapshot,
-      activeOrgId: org.id,
-    });
+    await api.request("POST", `/api/organizations/${orgId}/enter`);
+    storage((s) => s.setItem(ACTIVE_ORG_KEY, orgId));
+    // Volver a elegir la misma organización no cambia datos: el epoch solo sube si cambia.
+    publishSession({ ...sessionSnapshot, activeOrgId: org.id });
     return org;
   },
+  async createOrganization(name: string) {
+    const org = await api.request<{ uuid: string }>("POST", "/api/organizations", { name });
+    await this.load();
+    return this.selectOrganization(org.uuid);
+  },
+  async acceptInvitation(id: string) {
+    await api.request("POST", `/api/my-invitations/${id}/accept`);
+    await this.load();
+  },
+  async rejectInvitation(id: string) {
+    await api.request("POST", `/api/my-invitations/${id}/reject`);
+    await this.load();
+  },
+  async uploadLogo(file: Blob) {
+    await api.upload(`/api/organizations/${sessionSnapshot.activeOrgId}/logo`, file);
+    await this.load();
+  },
+  async removeLogo() {
+    await api.request("DELETE", `/api/organizations/${sessionSnapshot.activeOrgId}/logo`);
+    await this.load();
+  },
   logout() {
-    try {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
-    } catch {
-      /* Sin almacenamiento no hay sesión que borrar. */
-    }
-    window.location.assign(AUTH_URL);
+    storage((s) => {
+      s.removeItem(ACTIVE_ORG_KEY);
+      s.removeItem(LEGACY_SESSION_KEY);
+    });
+    session.logout();
   },
 };
 

@@ -269,6 +269,9 @@ export interface SessionState {
   activeOrgId: string;
   organizations: import("../ui").ShellOrganization[];
   brand: import("../ui").BrandConfig;
+  invitations: { id: string; organization: string; role: string }[];
+  // Falso hasta que /api/me responde: evita mostrar el selector vacío mientras carga.
+  loaded: boolean;
 }
 
 export interface OperationalPolicy {

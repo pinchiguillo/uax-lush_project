@@ -1,9 +1,11 @@
+import { Suspense, useEffect } from "react";
 import { BrandProvider, ThemeProvider } from "./ui";
 import { useWarehouse } from "./consumers/warehouse";
 import { sessionConsumer, useSession } from "./consumers/sessions";
 import { Routes, Route, Link } from "react-router-dom";
 import { Shell, PageHeader, Empty, Panel } from "./ui";
 import { appRoutes } from "./routes";
+import { OrganizationChooserPage } from "./routes/lazyPages";
 
 export default function App() {
   const { brand } = useSession();
@@ -12,7 +14,11 @@ export default function App() {
 
 function AppContent() {
   const { warehouses } = useWarehouse();
-  const { user, organizations, activeOrgId } = useSession();
+  const { user, organizations, activeOrgId, loaded } = useSession();
+  // La sesión se carga en el navegador: el render en servidor y los tests no hacen red.
+  useEffect(() => {
+    sessionConsumer.load().catch(() => {});
+  }, []);
   const activeOrganization = organizations.find((org) => org.id === activeOrgId);
   const activeWarehouseCodes = warehouses
     .filter((w) => w.active !== false)
@@ -31,12 +37,16 @@ function AppContent() {
         sessionConsumer.logout();
       }}
     >
+      {loaded && organizations.length === 0 ? (
+        <Suspense fallback={null}><OrganizationChooserPage /></Suspense>
+      ) : (
       <Routes>
         {appRoutes.map((route) => (
           <Route key={route.path} path={route.path} element={route.element} />
         ))}
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
+      )}
     </Shell>
   );
 }

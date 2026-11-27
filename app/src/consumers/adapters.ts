@@ -1,7 +1,8 @@
 import type {
   CountStatus, FloorConfig, InventoryItem, LotRecord, LotStatus, MovementRecord, MovementType,
-  ReceiptStatus, ShipmentStatus, TransferRecord,
+  ReceiptStatus, SessionState, ShipmentStatus, TransferRecord,
 } from "../types";
+import { brand } from "./config";
 import type { WarehouseState } from "./warehouse";
 
 // Filas de la API tal como llegan (decimales como texto, relaciones por uuid), solo con los campos que se usan.
@@ -241,5 +242,36 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig }: Adap
       status: planStatuses[plan.status] ?? plan.status, maxWarehouses: plan.max_warehouses, maxPeople: plan.max_people, activePeopleCount: plan.people,
     },
     scheduledExports: raw.scheduledExports.map((e) => ({ id: e.uuid, title: e.name, schedule: frequencies[e.frequency], format: "CSV", active: e.enabled })),
+  };
+}
+
+// Lo que usa la sesión de GET /api/me.
+type RawBrief = { uuid: Id; name: string; logo_url: string | null };
+export interface MeRaw {
+  uuid: Id; username: string; email: string; first_name: string; last_name: string;
+  last_organization: Id | null;
+  memberships: { uuid: Id; role: string; organization: RawBrief; warehouses: { code: string }[] }[];
+  pending_invitations: { uuid: Id; organization: RawBrief; role: string }[];
+}
+
+// Organización activa: la guardada si aún existe, si no la última usada y si no la primera.
+export function toSessionState(me: MeRaw, storedOrgId: string | null): SessionState {
+  const ids = me.memberships.map((m) => m.organization.uuid);
+  const activeOrgId = [storedOrgId, me.last_organization, ids[0]].find((id) => id && ids.includes(id)) ?? "";
+  const active = me.memberships.find((m) => m.organization.uuid === activeOrgId);
+  const name = `${me.first_name} ${me.last_name}`.trim();
+  const role = active ? roleLabels[active.role] : "";
+  return {
+    organizations: me.memberships.map((m) => ({
+      id: m.organization.uuid, name: m.organization.name, role: roleLabels[m.role], warehouses: m.warehouses.map((w) => w.code), available: true,
+    })),
+    organizationPermissions: Object.fromEntries(me.memberships.map((m) => [
+      m.organization.uuid, { manageGeneralSettings: m.role === "ADMINISTRATOR", readOnlySupport: false },
+    ])),
+    user: { firstName: me.first_name, lastName: me.last_name, name, email: me.email, role, shortRole: role },
+    activeOrgId,
+    brand: { ...brand, logo: active?.organization.logo_url ?? undefined },
+    invitations: me.pending_invitations.map((i) => ({ id: i.uuid, organization: i.organization.name, role: roleLabels[i.role] })),
+    loaded: true,
   };
 }
