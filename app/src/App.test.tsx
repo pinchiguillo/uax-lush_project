@@ -1,7 +1,10 @@
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { api } from "./consumers/http";
+import { sessionConsumer } from "./consumers/sessions";
+import { meFixture } from "../tests/fixtures/session";
 
 describe("Estiba routes", () => {
   beforeAll(async () => {
@@ -161,5 +164,27 @@ describe("Estiba routes", () => {
     expect(html).toContain("Elige la organización con la que vas a trabajar");
     expect(html).toContain("Norvia Distribución");
     expect(html).toContain("Agroval Cooperativa");
+  });
+  it("sin membresías muestra el selector con invitaciones y «Crear organización»", async () => {
+    vi.spyOn(api, "request").mockResolvedValueOnce({
+      uuid: "u1", username: "l", email: "l@x.es", first_name: "Lucía", last_name: "Martín", last_organization: null,
+      memberships: [],
+      pending_invitations: [{ uuid: "i1", organization: { uuid: "o9", name: "Lumen Logística", logo_url: null }, role: "VIEWER" }],
+    });
+    await sessionConsumer.load();
+    try {
+      const html = renderToString(
+        <MemoryRouter initialEntries={["/inventory"]}>
+          <App />
+        </MemoryRouter>,
+      );
+      expect(html).toContain("Crear organización");
+      expect(html).toContain("Lumen Logística");
+    } finally {
+      // Vuelve a la sesión semilla del setup para no afectar a otros tests.
+      vi.spyOn(api, "request").mockResolvedValueOnce(meFixture());
+      await sessionConsumer.load();
+      vi.restoreAllMocks();
+    }
   });
 });

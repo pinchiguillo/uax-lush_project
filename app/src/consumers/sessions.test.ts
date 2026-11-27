@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const me = (memberships: { id: string; name: string }[], extra = {}) => ({
+const me = (memberships: { id: string; name: string; logo?: string; role?: string }[], extra = {}) => ({
   uuid: "u1", username: "l", email: "l@x.es", first_name: "Lucía", last_name: "Martín", last_organization: null,
   memberships: memberships.map((m) => ({
-    uuid: `m-${m.id}`, role: "ADMINISTRATOR", organization: { uuid: m.id, name: m.name, logo_url: null }, warehouses: [],
+    uuid: `m-${m.id}`, role: m.role ?? "ADMINISTRATOR", organization: { uuid: m.id, name: m.name, logo_url: m.logo ?? null }, warehouses: [],
   })),
   pending_invitations: [],
   ...extra,
@@ -47,17 +47,23 @@ describe("sessionConsumer", () => {
     expect(setActiveOrg).toHaveBeenLastCalledWith("o2");
   });
 
-  it("selectOrganization llama a enter, guarda la elección y sube el epoch", async () => {
+  it("selectOrganization llama a enter, recarga /me y la marca y el rol siguen a la nueva organización", async () => {
     const s = await fresh();
-    request.mockResolvedValueOnce(me([{ id: "o1", name: "Norvia" }, { id: "o2", name: "Ariza" }]));
+    const orgs = [{ id: "o1", name: "Norvia", logo: "a.png", role: "ADMINISTRATOR" }, { id: "o2", name: "Ariza", logo: "b.png", role: "VIEWER" }];
+    request.mockResolvedValueOnce(me(orgs));
     await s.load();
+    expect(s.getSnapshot().brand.logo).toBe("a.png");
+    const roleA = s.getSnapshot().user.role;
     const before = s.epoch;
     const listener = vi.fn();
     s.subscribe(listener);
-    request.mockResolvedValueOnce(undefined);
+    request.mockResolvedValueOnce(undefined).mockResolvedValueOnce(me(orgs));
     await s.selectOrganization("o2");
-    expect(request).toHaveBeenLastCalledWith("POST", "/api/organizations/o2/enter");
+    expect(request).toHaveBeenCalledWith("POST", "/api/organizations/o2/enter");
+    expect(request).toHaveBeenLastCalledWith("GET", "/api/me");
     expect(s.getSnapshot().activeOrgId).toBe("o2");
+    expect(s.getSnapshot().brand.logo).toBe("b.png");
+    expect(s.getSnapshot().user.role).not.toBe(roleA);
     expect(store.get("estiba-active-org")).toBe("o2");
     expect(s.epoch).toBe(before + 1);
     expect(listener).toHaveBeenCalled();
@@ -81,10 +87,11 @@ describe("sessionConsumer", () => {
     request
       .mockResolvedValueOnce({ uuid: "o5", name: "Nueva", logo_url: null })
       .mockResolvedValueOnce(me([{ id: "o5", name: "Nueva" }]))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(me([{ id: "o5", name: "Nueva" }]));
     await s.createOrganization("Nueva");
     expect(request).toHaveBeenCalledWith("POST", "/api/organizations", { name: "Nueva" });
-    expect(request).toHaveBeenLastCalledWith("POST", "/api/organizations/o5/enter");
+    expect(request).toHaveBeenCalledWith("POST", "/api/organizations/o5/enter");
     expect(s.getSnapshot().activeOrgId).toBe("o5");
   });
 
@@ -116,7 +123,7 @@ describe("sessionConsumer", () => {
     let resolveLate!: (v: unknown) => void;
     request.mockReturnValueOnce(new Promise((r) => (resolveLate = r)));
     const late = s.load();
-    request.mockResolvedValueOnce(undefined);
+    request.mockResolvedValueOnce(undefined).mockResolvedValueOnce(me([{ id: "o1", name: "Norvia" }, { id: "o2", name: "Ariza" }]));
     await s.selectOrganization("o2");
     resolveLate(me([{ id: "o1", name: "Viejo" }]));
     await late;

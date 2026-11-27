@@ -66,8 +66,8 @@ export const sessionConsumer = {
     if (!org) throw Error("Organización no encontrada.");
     await api.request("POST", `/api/organizations/${orgId}/enter`);
     storage((s) => s.setItem(ACTIVE_ORG_KEY, orgId));
-    // Volver a elegir la misma organización no cambia datos: el epoch solo sube si cambia.
-    publishSession({ ...sessionSnapshot, activeOrgId: org.id });
+    // Recargar /me reconstruye marca y rol con la membresía nueva; el epoch solo sube si cambia la organización.
+    await this.load();
     return org;
   },
   async createOrganization(name: string) {
