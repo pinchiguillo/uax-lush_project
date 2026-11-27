@@ -121,7 +121,7 @@ describe("adaptadores de la API", () => {
     expect(state.transfersList).toEqual([]);
     expect(state.cycleCounts!.map((c) => c.code)).toEqual(["c2"]);
     expect(state.cycleCounts![0]).toMatchObject({ status: "Pendiente de aprobar", scope: "Pasillo A01", netDiff: -2, locationsTotal: 1, locationsCounted: 1 });
-    expect(state.cycleCounts![0].discrepancies).toEqual([{ sku: "CJ-1", name: "Caja", location: "A01-1", expected: 10, counted: 8, diff: -2 }]);
+    expect(state.cycleCounts![0].discrepancies).toEqual([{ id: "c2-1", sku: "CJ-1", name: "Caja", location: "A01-1", expected: 10, counted: 8, diff: -2 }]);
   });
 
   it("une el layout con los muelles", () => {
@@ -139,7 +139,7 @@ describe("adaptadores de la API", () => {
   it("ofrece todas las líneas de un recuento abierto para poder contarlas", () => {
     const raw = base();
     raw.counts = [{ uuid: "c1", warehouse: "w1", code: "CT-1", zone: null, aisle: "A01", status: "OPEN", counted_by: null, created_at: at(-1), lines: [{ uuid: "cl1", location: "l1", product: "p1", expected_qty: "10", counted_qty: null }] }];
-    expect(run(raw).cycleCounts![0].discrepancies).toEqual([{ sku: "CJ-1", name: "Caja", location: "A01-1", expected: 10, counted: 10, diff: 0 }]);
+    expect(run(raw).cycleCounts![0].discrepancies).toEqual([{ id: "cl1", sku: "CJ-1", name: "Caja", location: "A01-1", expected: 10, counted: 10, diff: 0 }]);
   });
 
   it("lista las invitaciones vivas como personas pendientes", () => {

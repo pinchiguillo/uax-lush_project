@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import * as config from "./config";
 import { ApiError, api } from "./http";
 import { sessionConsumer } from "./sessions";
-import { toWarehouseState, visibleCode, type RawData } from "./adapters";
+import { toWarehouseState, type RawData } from "./adapters";
 import { validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
 import type { EditableGeneralSettings, GeneralSettings, LegalProfileState } from "./legal";
 export { LegalValidationError } from "./legal";
@@ -195,7 +195,9 @@ function publish() {
 // Pide los grupos en paralelo. Si la organización cambia mientras tanto, la respuesta es de otra y se descarta.
 async function refresh(groups: readonly Group[]) {
   const started = sessionConsumer.epoch;
-  const parts = await Promise.all(groups.map(fetchGroup));
+  // El stock apunta a productos, lotes y ubicaciones: se piden juntos para que el adaptador no encuentre referencias huérfanas.
+  const wanted = groups.includes("stock") ? [...new Set<Group>([...groups, "catalog", "layout"])] : groups;
+  const parts = await Promise.all(wanted.map(fetchGroup));
   if (started !== sessionConsumer.epoch) return;
   Object.assign(raw, ...parts);
   publish();
@@ -209,7 +211,6 @@ const need = <T>(row: T | undefined, what: string): T => {
 };
 const warehouseByCode = (code: string) => need(raw.warehouses.find((w) => w.code === code), `El almacén ${code}`);
 const productBySku = (sku: string) => need(raw.products.find((p) => p.sku === sku), `El artículo ${sku}`);
-const productSku = (productId: string) => raw.products.find((p) => p.uuid === productId)?.sku ?? "";
 const locationAt = (warehouse: string, visible: string) =>
   need(raw.locations.find((l) => l.code === `${warehouse}-${visible}`), `La ubicación ${visible} de ${warehouse}`);
 const dockId = (warehouseId: string, code: string) => raw.docks.find((d) => d.warehouse === warehouseId && d.code === code)?.uuid ?? null;
@@ -409,7 +410,7 @@ export const warehouseConsumer = {
   async confirmReceipt(id: string) {
     const reception = need(raw.receptions.find((r) => r.uuid === id), "La recepción");
     const lines = reception.lines.map((line) => ({
-      line: line.uuid, received_qty: line.expected_qty,
+      line: line.uuid, received_qty: line.expected_qty, lot_code: line.lot_code, expires_at: line.expires_at,
       putaway_location: need(line.putaway_location ?? stockOf(line.product, reception.warehouse)?.location, "La ubicación de destino"),
     }));
     await post(`/api/receptions/${id}/confirm`, { lines });
@@ -466,7 +467,7 @@ export const warehouseConsumer = {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.pickupDate)) throw Error("Indica una fecha de recogida válida.");
     const origin = warehouseByCode(input.originWh);
     const destination = warehouseByCode(input.destWh);
-    await post("/api/transfers", {
+    const created = await post<{ uuid: string }>("/api/transfers", {
       code: newCode("TR"), source_warehouse: origin.uuid, target_warehouse: destination.uuid,
       pickup_at: new Date(`${input.pickupDate}T00:00`).toISOString(), inbound_dock: dockId(destination.uuid, input.dock),
       carrier: input.carrier, vehicle_type: input.vehicleType, instructions: input.instructions,
@@ -475,7 +476,15 @@ export const warehouseConsumer = {
         target_location: raw.locations.find((loc) => loc.code === `${input.destWh}-${l.dest}`)?.uuid ?? null,
       })),
     });
-    await refresh(["transfers", "stock"]);
+    try {
+      // Confirmar reserva el stock de origen; si no hay existencias, el borrador no debe quedarse en el servidor.
+      await post(`/api/transfers/${created.uuid}/confirm`);
+    } catch (error) {
+      await api.request("DELETE", `/api/transfers/${created.uuid}`).catch(() => undefined);
+      throw error;
+    } finally {
+      await refresh(["transfers", "stock"]);
+    }
   },
 
   // En preparación se confirma (reserva), sin recoger se recoge y en tránsito se recibe.
@@ -497,13 +506,11 @@ export const warehouseConsumer = {
     await refresh(["counts"]);
   },
 
-  // Las cantidades van por «sku|ubicación»: la API pide una por línea del recuento.
+  // Las cantidades van por uuid de línea: la API pide una por línea y un lote puede repetirse en una ubicación.
   async submitCycleCount(id: string, quantities: Record<string, number>) {
     const count = need(raw.counts.find((c) => c.uuid === id), "El recuento");
-    const warehouse = need(raw.warehouses.find((w) => w.uuid === count.warehouse), "El almacén");
     const lines = Object.fromEntries(count.lines.map((line) => {
-      const location = need(raw.locations.find((l) => l.uuid === line.location), "La ubicación");
-      const qty = quantities[`${productSku(line.product)}|${visibleCode(location.code, warehouse.code)}`];
+      const qty = quantities[line.uuid];
       if (!Number.isInteger(qty) || qty < 0) throw Error("Comprueba las cantidades.");
       return [line.uuid, qty];
     }));

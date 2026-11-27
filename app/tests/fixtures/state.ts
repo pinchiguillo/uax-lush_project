@@ -61,7 +61,7 @@ const dataState = (): WarehouseState => ({
   cycleCounts: seed.cycleCounts.map((c) => ({
     ...c,
     id: `c-${c.code}`,
-    discrepancies: c.discrepancies.map((d) => ({ ...d })),
+    discrepancies: c.discrepancies.map((d, i) => ({ ...d, id: `c-${c.code}-${i}` })),
   })),
   people: seed.initialPeople.map((p) => ({ ...p, id: `m-${p.name}`, wh: [...p.wh] })),
   settings: { ...emptyState().settings, ...structuredClone(seed.initialGeneralSettings) },

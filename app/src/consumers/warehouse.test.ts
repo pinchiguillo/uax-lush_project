@@ -48,9 +48,9 @@ const world = (): RawData => ({
   orderLines: [{ uuid: "ol2", order: "o2", product: "p1", quantity: "4.000", weight_kg: "6.000" }],
   receptions: [
     { uuid: "r1", warehouse: "w1", code: "RC-1", supplier: "s1", dock: "d1", expected_at: new Date().toISOString(), status: "EXPECTED", incident_reason: "", asn: "", carrier: "", received_by: null,
-      lines: [{ uuid: "rl1", product: "p1", expected_qty: "20.000", received_qty: "0.000", putaway_location: "l1" }] },
+      lines: [{ uuid: "rl1", product: "p1", expected_qty: "20.000", received_qty: "0.000", lot_code: "LT-9", expires_at: "2027-01-31", putaway_location: "l1" }] },
     { uuid: "r2", warehouse: "w1", code: "RC-2", supplier: null, dock: null, expected_at: new Date().toISOString(), status: "EXPECTED", incident_reason: "", asn: "", carrier: "", received_by: null,
-      lines: [{ uuid: "rl2", product: "p1", expected_qty: "8.000", received_qty: "0.000", putaway_location: null }] },
+      lines: [{ uuid: "rl2", product: "p1", expected_qty: "8.000", received_qty: "0.000", lot_code: "", expires_at: null, putaway_location: null }] },
   ],
   counts: [{
     uuid: "ct1", warehouse: "w1", code: "CT-1", zone: null, aisle: "A01", status: "OPEN", counted_by: null, created_at: new Date().toISOString(),
@@ -193,6 +193,15 @@ describe("carga", () => {
     expect(w.getSnapshot().movements.map((m) => m.id)).toEqual(["recent"]);
     // Se corta en el primer movimiento fuera de la ventana: no sigue pidiendo páginas.
     expect(calls.filter((c) => c.path === "/api/stock-movements")).toHaveLength(1);
+  });
+
+  it("un refresco de stock trae también productos, lotes y ubicaciones nuevos", async () => {
+    const { w } = await fresh();
+    data.o1.products.push({ ...data.o1.products[1], uuid: "p3", sku: "NU-3", name: "Nuevo" });
+    data.o1.lots.push({ uuid: "lot3", product: "p3", lot_code: "LT-3", expires_at: null, supplier: null, cold_chain: false });
+    data.o1.stockItems.push({ uuid: "i4", location: "l1", product: "p3", lot: "lot3", on_hand: "2.000", reserved: "0.000", available: "2.000", status: "AVAILABLE" });
+    await w.refresh(["stock"]);
+    expect(w.getSnapshot().lots.map((l) => l.lot)).toContain("LT-3");
   });
 
   it("sin permiso para ver las invitaciones, la lista de personas solo tiene a los miembros", async () => {
@@ -365,9 +374,9 @@ describe("recepciones y expediciones", () => {
     routes["POST /api/receptions/r2/confirm"] = () => ({});
     await w.confirmReceipt("r1");
     await w.confirmReceipt("r2");
-    expect(sent("POST", "/api/receptions/r1/confirm").body).toEqual({ lines: [{ line: "rl1", received_qty: "20.000", putaway_location: "l1" }] });
+    expect(sent("POST", "/api/receptions/r1/confirm").body).toEqual({ lines: [{ line: "rl1", received_qty: "20.000", lot_code: "LT-9", expires_at: "2027-01-31", putaway_location: "l1" }] });
     // Sin ubicación prevista: la del stock de ese producto con más unidades.
-    expect(sent("POST", "/api/receptions/r2/confirm").body).toEqual({ lines: [{ line: "rl2", received_qty: "8.000", putaway_location: "l2" }] });
+    expect(sent("POST", "/api/receptions/r2/confirm").body).toEqual({ lines: [{ line: "rl2", received_qty: "8.000", lot_code: "", expires_at: null, putaway_location: "l2" }] });
     expect(w.getSnapshot().receipts[0].status).toBe("Confirmada");
   });
 
@@ -413,7 +422,8 @@ describe("recepciones y expediciones", () => {
 describe("traspasos", () => {
   it("crea el traspaso con los almacenes, el muelle y las ubicaciones resueltos", async () => {
     const { w } = await fresh();
-    routes["POST /api/transfers"] = () => ({});
+    routes["POST /api/transfers"] = () => ({ uuid: "t9" });
+    routes["POST /api/transfers/t9/confirm"] = () => ({});
     await w.createTransferOrder({
       originWh: "MAD-01", destWh: "BCN-02", pickupDate: "2026-03-10", carrier: "DHL", dock: "E1", vehicleType: "Camión", instructions: "Cargar",
       lines: [{ sku: "CJ-1", qty: 4, dest: "B01-1", pallet: 100, kg: 1.5 }, { sku: "FS-2", qty: 1, dest: "", pallet: 1, kg: 1 }],
@@ -424,6 +434,18 @@ describe("traspasos", () => {
       lines: [{ product: "p1", quantity: 4, target_location: "l3" }, { product: "p2", quantity: 1, target_location: null }],
     });
     expect(body!.code).toMatch(/^TR-[0-9a-f]{8}$/);
+    expect(writes()).toEqual(["POST /api/transfers", "POST /api/transfers/t9/confirm"]);
+  });
+
+  it("borra el borrador si no se puede confirmar el traspaso", async () => {
+    const { w } = await fresh();
+    routes["POST /api/transfers"] = () => ({ uuid: "t9" });
+    failing["POST /api/transfers/t9/confirm"] = [409, "Not enough stock"];
+    routes["DELETE /api/transfers/t9"] = () => json({}, 204);
+    await expect(w.createTransferOrder({
+      originWh: "MAD-01", destWh: "BCN-02", pickupDate: "2026-03-10", carrier: "", dock: "", vehicleType: "", instructions: "", lines: [{ sku: "CJ-1", qty: 4, dest: "", pallet: 1, kg: 1 }],
+    })).rejects.toThrow();
+    expect(writes()).toEqual(["POST /api/transfers", "POST /api/transfers/t9/confirm", "DELETE /api/transfers/t9"]);
   });
 
   it("rechaza una fecha de recogida que no es una fecha antes de llamar a la API", async () => {
@@ -468,13 +490,14 @@ describe("recuentos", () => {
     };
     routes["POST /api/cycle-counts/ct2/reject"] = () => ({});
     expect(w.getSnapshot().cycleCounts[0].discrepancies.map((d) => [d.sku, d.location])).toEqual([["CJ-1", "A01-1"], ["CJ-1", "A01-2"]]);
-    await w.submitCycleCount("ct1", { "CJ-1|A01-1": 9, "CJ-1|A01-2": 30 });
+    expect(w.getSnapshot().cycleCounts[0].discrepancies.map((d) => d.id)).toEqual(["cl1", "cl2"]);
+    await w.submitCycleCount("ct1", { cl1: 9, cl2: 30 });
     expect(sent("POST", "/api/cycle-counts/ct1/submit").body).toEqual({ quantities: { cl1: 9, cl2: 30 } });
     await w.approveCycleCount("ct2");
     await w.requestRecount("ct2");
     expect(sent("POST", "/api/cycle-counts/ct2/reject").body).toEqual({ reason: "Segundo conteo solicitado" });
     expect(w.getSnapshot().cycleCounts[1].status).toBe("Aprobado");
-    await expect(w.submitCycleCount("ct1", { "CJ-1|A01-1": 9 })).rejects.toThrow("Comprueba las cantidades");
+    await expect(w.submitCycleCount("ct1", { cl1: 9 })).rejects.toThrow("Comprueba las cantidades");
   });
 });
 

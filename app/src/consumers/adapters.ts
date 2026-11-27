@@ -24,7 +24,7 @@ export interface RawData {
   lotAssignments: { uuid: Id; lot: Id; warehouse: Id; released_at: string | null }[];
   orders: { uuid: Id; warehouse: Id; code: string; status: "PENDING" | "PICKING" | "PACKED" | "SHIPPED" | "CANCELLED"; cutoff_at: string; destination_address: string; customer: string; carrier: string; service: string; notes: string; dock: Id | null }[];
   orderLines: { uuid: Id; order: Id; product: Id; quantity: Dec; weight_kg: Dec }[];
-  receptions: { uuid: Id; warehouse: Id; code: string; supplier: Id | null; dock: Id | null; expected_at: string; status: "EXPECTED" | "RECEIVED" | "INCIDENT"; incident_reason: string; asn: string; carrier: string; received_by: Id | null; lines: { uuid: Id; product: Id; expected_qty: Dec; received_qty: Dec; putaway_location: Id | null }[] }[];
+  receptions: { uuid: Id; warehouse: Id; code: string; supplier: Id | null; dock: Id | null; expected_at: string; status: "EXPECTED" | "RECEIVED" | "INCIDENT"; incident_reason: string; asn: string; carrier: string; received_by: Id | null; lines: { uuid: Id; product: Id; expected_qty: Dec; received_qty: Dec; lot_code: string; expires_at: string | null; putaway_location: Id | null }[] }[];
   counts: { uuid: Id; warehouse: Id; code: string; zone: Id | null; aisle: string; status: "OPEN" | "PENDING_APPROVAL" | "APPROVED" | "REJECTED"; counted_by: Id | null; created_at: string; lines: { uuid: Id; location: Id; product: Id; expected_qty: Dec; counted_qty: Dec | null }[] }[];
   transfers: { uuid: Id; code: string; source_warehouse: Id; target_warehouse: Id; status: "DRAFT" | "CONFIRMED" | "IN_TRANSIT" | "RECEIVED" | "CANCELLED"; pickup_at: string | null; inbound_dock: Id | null; carrier: string; vehicle_type: string; instructions: string; created_by: Id | null; lines: { product: Id; quantity: Dec; target_location: Id | null }[] }[];
   members: { uuid: Id; user: { uuid: Id; username: string; email: string; first_name: string; last_name: string }; role: "ADMINISTRATOR" | "MANAGER" | "OPERATOR" | "VIEWER"; job_title: string; last_access_at: string | null; warehouses: { uuid: Id; role: string }[] }[];
@@ -180,10 +180,9 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig, organi
   const shipmentLines = Object.fromEntries(orders.map((o) => [o.code, (linesByOrder.get(o.uuid) ?? []).map((l) => ({ sku: productById.get(l.product)?.sku ?? "", qty: n(l.quantity) }))]));
 
   const receipts = raw.receptions.map((r) => {
-    const upp = (line: (typeof r.lines)[number]) => productById.get(line.product)?.units_per_pallet ?? null;
     return {
       id: r.uuid, code: r.code, supplier: supplierById.get(r.supplier)?.name ?? "", warehouse: whCode(r.warehouse), dock: dockCode(r.dock), eta: when(r.expected_at),
-      status: receptionStatuses[r.status], palletsReceived: sum(r.lines, (l) => pallets(n(l.received_qty), upp(l))), palletsExpected: sum(r.lines, (l) => pallets(n(l.expected_qty), upp(l))),
+      status: receptionStatuses[r.status], linesReceived: r.lines.filter((l) => n(l.received_qty) > 0).length, linesExpected: r.lines.length,
       unitsReceived: sum(r.lines, (l) => n(l.received_qty)), unitsExpected: sum(r.lines, (l) => n(l.expected_qty)), operator: person(r.received_by), asn: r.asn, carrier: r.carrier,
       ...(r.incident_reason && { notes: r.incident_reason }),
       lines: r.lines.map((l) => ({ sku: productById.get(l.product)?.sku ?? "", name: productById.get(l.product)?.name ?? "", expected: n(l.expected_qty), received: n(l.received_qty), destLoc: locCode(l.putaway_location) })),
@@ -200,7 +199,7 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig, organi
       locationsTotal: new Set(c.lines.map((l) => l.location)).size, locationsCounted: new Set(counted.map((l) => l.location)).size,
       netDiff: sum(counted, (l) => n(l.counted_qty) - n(l.expected_qty)),
       discrepancies: off.map((l) => ({
-        sku: productById.get(l.product)?.sku ?? "", name: productById.get(l.product)?.name ?? "", location: locCode(l.location),
+        id: l.uuid, sku: productById.get(l.product)?.sku ?? "", name: productById.get(l.product)?.name ?? "", location: locCode(l.location),
         expected: n(l.expected_qty), counted: n(l.counted_qty ?? l.expected_qty), diff: n(l.counted_qty ?? l.expected_qty) - n(l.expected_qty),
       })),
     };

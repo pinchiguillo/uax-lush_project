@@ -115,8 +115,8 @@ export interface ReceiptOrder {
   dock: string;
   eta: string;
   status: ReceiptStatus;
-  palletsReceived: number;
-  palletsExpected: number;
+  linesReceived: number;
+  linesExpected: number;
   unitsReceived: number;
   unitsExpected: number;
   operator: string;
@@ -177,6 +177,7 @@ export interface CycleCount {
   locationsCounted: number;
   netDiff: number;
   discrepancies: {
+    id: string;
     sku: string;
     name: string;
     location: string;

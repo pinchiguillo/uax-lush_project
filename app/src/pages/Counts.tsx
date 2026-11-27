@@ -356,7 +356,7 @@ export function Counts() {
                   <div className="space-y-3 mt-3">
                     {selected.discrepancies.map((d) => (
                       <div
-                        key={`${d.sku}-${d.location}`}
+                        key={d.id}
                         className="py-2 border-b border-line text-sm"
                       >
                         <div className="flex justify-between">
@@ -447,8 +447,8 @@ export function Counts() {
               const form = new FormData(e.currentTarget);
               const quantities: Record<string, number> = {};
               for (const line of selected.discrepancies) {
-                // Una misma referencia puede estar en varias ubicaciones del recuento.
-                quantities[`${line.sku}|${line.location}`] = Number(form.get(`${line.sku}|${line.location}`));
+                // Por línea: un mismo artículo puede tener varios lotes en la misma ubicación.
+                quantities[line.id] = Number(form.get(line.id));
               }
               void runConsumerAction(
                 () =>
@@ -460,10 +460,10 @@ export function Counts() {
             }}
           >
             {selected.discrepancies.map((line) => (
-              <label className="form-field" key={`${line.sku}|${line.location}`}>
+              <label className="form-field" key={line.id}>
                 {line.name} · {line.location}
                 <input
-                  name={`${line.sku}|${line.location}`}
+                  name={line.id}
                   type="number"
                   min="0"
                   step="1"
