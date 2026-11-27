@@ -42,6 +42,13 @@ class OrganizationTestCase(APITestCase):
 
 
 class AccountTests(OrganizationTestCase):
+    def test_a_code_taken_meanwhile_is_retried_without_breaking_the_creation(self):
+        make_organization("A")  # ORG-0001
+        with mock.patch.object(OrganizationAccount, "next_code", side_effect=["ORG-0001", "ORG-0002"]):
+            org = make_organization("B")
+        self.assertEqual(OrganizationAccount.objects.get(pk=org.pk).code, "ORG-0002")
+        self.assertEqual(OrganizationAccount.objects.count(), 2)  # la transacción sigue usable
+
     def test_codes_keep_counting_past_four_digits(self):
         OrganizationAccount.objects.filter(pk=make_organization("A").pk).update(code="ORG-9999")
         self.assertEqual(make_organization("B").account.code, "ORG-10000")
@@ -188,6 +195,9 @@ class BillingDetailsTests(OrganizationTestCase):
         self.assertEqual((body["settings"]["legal_name"], body["settings"]["tax_id"], body["settings"]["version"]),
                          ("Acme SL", "B12345678", 2))
         self.assertEqual(body["payment_method"], "SEPA")
+        OrganizationSettings.objects.update(privacy_email="dpo@acme.es")
+        self.client.put(url, self.body(2), format="json")  # sin privacy_email: se conserva
+        self.assertEqual(OrganizationSettings.objects.get().privacy_email, "dpo@acme.es")
         # Sin cambios no hay versión nueva ni auditoría.
         self.client.put(url, self.body(2), format="json")
         self.assertEqual(self.actions(), [("account.billing_details_updated", "ORG-0001", "")])

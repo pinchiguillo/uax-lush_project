@@ -230,7 +230,8 @@ class BackofficeBillingDetailsSerializer(serializers.Serializer):
     city = serializers.CharField(max_length=80)
     province = serializers.ChoiceField(plans.PROVINCES)
     billing_email = serializers.EmailField()
-    privacy_email = serializers.EmailField(required=False, allow_blank=True, default="")
+    # Opcional: si no viene, se conserva el guardado.
+    privacy_email = serializers.EmailField(required=False, allow_blank=True)
     payment_method = serializers.CharField(max_length=80)
     # Control de concurrencia de OrganizationSettings: la app también edita estos datos.
     version = serializers.IntegerField()
@@ -247,7 +248,8 @@ class BackofficeBillingDetailsSerializer(serializers.Serializer):
         for name in ("legal_name", "fiscal_address", "city", "payment_method"):
             attrs[name] = _clean(attrs[name])
         for name in ("billing_email", "privacy_email"):
-            attrs[name] = attrs[name].strip().lower()
+            if name in attrs:
+                attrs[name] = attrs[name].strip().lower()
         return attrs
 
 
