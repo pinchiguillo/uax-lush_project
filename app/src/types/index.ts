@@ -3,6 +3,7 @@ export type StockStatus = "out" | "low" | "ok" | "blocked";
 export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "primary";
 
 export interface InventoryItem {
+  id?: string;
   sku: string;
   name: string;
   cat: string;
@@ -16,9 +17,11 @@ export interface InventoryItem {
   o: [number, number, number];
   ean: string;
   unitCost?: number;
+  imageUrl?: string;
 }
 
 export interface WarehouseSummary {
+  id?: string;
   code: string;
   n: number;
   name: string;
@@ -76,6 +79,7 @@ export interface MovementRecord {
 export type LotStatus = "urgent" | "warning" | "ok" | "blocked";
 
 export interface LotRecord {
+  id?: string;
   lot: string;
   sku: string;
   itemName: string;
@@ -91,6 +95,8 @@ export interface LotRecord {
   status: LotStatus;
   supplier: string;
   coldChain: boolean;
+  // Retención abierta del lote: sin ella no se puede liberar.
+  assignmentId?: string;
 }
 
 export type ReceiptStatus =
@@ -101,6 +107,7 @@ export type ReceiptStatus =
   | "Confirmada";
 
 export interface ReceiptOrder {
+  id?: string;
   code: string;
   supplier: string;
   warehouse: string;
@@ -132,6 +139,7 @@ export type ShipmentStatus =
   | "Expedido";
 
 export interface ShipmentOrder {
+  id?: string;
   code: string;
   customer: string;
   destinationCity: string;
@@ -156,6 +164,7 @@ export type CountStatus =
   | "Aprobado";
 
 export interface CycleCount {
+  id?: string;
   code: string;
   warehouse: string;
   zone: string;
@@ -177,6 +186,7 @@ export interface CycleCount {
 }
 
 export interface TransferRecord {
+  id?: string;
   lines?: { sku: string; qty: number; location: string }[];
   code: string;
   origin: string;
@@ -296,4 +306,4 @@ export interface ReportPeriod { days: number; label: string }
 
 export interface AbcRow { cls: string; skus: string; movementsShare: string; occupancy: string; accuracy: string; note: string }
 export interface ShrinkageRow { reason: string; incidents: number; units: number; value: string; warehouse: string }
-export interface Person { name: string; job: string; role: string; wh: string[]; last: string }
+export interface Person { id?: string; name: string; job: string; role: string; wh: string[]; last: string }
