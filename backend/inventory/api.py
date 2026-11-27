@@ -21,7 +21,8 @@ from warehouses.models import Location, Warehouse
 
 from .adjustments import AdjustmentSvc
 from .counts import CountSvc
-from .models import CountLine, CycleCount, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
+from .lots import LotSvc
+from .models import CountLine, CycleCount, LotAssignment, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
 from .services import StockSvc
 
 QUANTITY = {"max_digits": 14, "decimal_places": 3, "min_value": Decimal("0.001")}
@@ -213,6 +214,31 @@ class StockAdjustmentViewSet(mixins.CreateModelMixin, OrgReadOnlyViewSet):
         return Response(self.get_serializer(decided).data)
 
 
+class LotAssignmentSerializer(UuidSerializer):
+    lot = serializers.SlugRelatedField(source="stock_item.lot", slug_field="uuid", read_only=True)
+    warehouse = serializers.SlugRelatedField(source="stock_item.location.zone.warehouse", slug_field="uuid", read_only=True)
+
+    class Meta:
+        model = LotAssignment
+        fields = ["uuid", "stock_item", "lot", "warehouse", "quantity", "assigned_by", "created_at", "released_at"]
+        read_only_fields = fields
+
+
+class LotAssignmentViewSet(OrgReadOnlyViewSet):
+    write_role = OrgRole.OPERATOR
+    queryset = LotAssignment.objects.select_related(
+        "stock_item__lot", "stock_item__location__zone__warehouse", "assigned_by"
+    ).order_by("-id")
+    serializer_class = LotAssignmentSerializer
+
+    @extend_schema(request=None, responses={200: LotAssignmentSerializer})
+    @action(detail=True, methods=["post"])
+    def release(self, request, uuid=None):
+        assignment = self.get_object()
+        require_role(request, OrgRole.OPERATOR, _warehouse_of_item(assignment.stock_item))
+        return Response(self.get_serializer(LotSvc().release(assignment, request.user)).data)
+
+
 class CountLineSerializer(UuidSerializer):
     class Meta:
         model = CountLine
@@ -298,3 +324,4 @@ router.register("stock-policies", StockPolicyViewSet)
 router.register("stock-movements", StockMovementViewSet)
 router.register("stock-adjustments", StockAdjustmentViewSet)
 router.register("cycle-counts", CycleCountViewSet)
+router.register("lot-assignments", LotAssignmentViewSet)

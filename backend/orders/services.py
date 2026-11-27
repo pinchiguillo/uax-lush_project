@@ -5,6 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from common.errors import DomainError
+from inventory.lots import LotSvc
 from inventory.models import StockItem
 from inventory.services import StockSvc
 from organizations.services import audit
@@ -15,6 +16,7 @@ from .models import Order, OrderLine, OrderStatus
 class OrderService:
     def __init__(self, stock: StockSvc | None = None) -> None:
         self._stock = stock or StockSvc()
+        self._lots = LotSvc(self._stock)
 
     @transaction.atomic
     def launch_picking_wave(self, warehouse, order_uuids, actor) -> list[Order]:
@@ -30,11 +32,15 @@ class OrderService:
         if not_pending:
             raise DomainError(f"Orders not PENDING: {not_pending}")
         lines = list(OrderLine.objects.filter(order__in=orders).select_related("product").order_by("order_id", "pk"))
+        # Las retenciones de lote de esos productos van antes que las ubicaciones (orden de bloqueo)
+        # y se liberan una vez bloqueadas, para que la ola pueda reservar esas unidades.
+        holds = self._lots.open_holds(warehouse, {l.product_id for l in lines})
         # Todas las ubicaciones candidatas de golpe y en orden de pk, antes de reservar nada.
         self._stock._lock_locations(
             StockItem.objects.in_warehouse(warehouse.pk).filter(product__in={l.product_id for l in lines})
             .values_list("location_id", flat=True)
         )
+        self._lots.release_holds(holds)
         for line in lines:
             line.reserved_item = self._stock.reserve(warehouse=warehouse, product=line.product, quantity=line.quantity)
             line.save(update_fields=["reserved_item"])

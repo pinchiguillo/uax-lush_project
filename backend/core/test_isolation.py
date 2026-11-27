@@ -15,7 +15,7 @@ from common.testing import (
 )
 from core.test_api import api_routes
 from integrations.models import ChannelConnection
-from inventory.models import CycleCount, MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy
+from inventory.models import CycleCount, LotAssignment, MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
 from receiving.models import Reception
 from reports.models import ScheduledExport
@@ -69,6 +69,9 @@ class IsolationTestCase(APITestCase):
             "stock-adjustments": StockAdjustment.objects.create(
                 stock_item=item, delta=Decimal("1"), reason="OTHER", justification="x", proposed_by=user
             ),
+            "lot-assignments": LotAssignment.objects.create(
+                stock_item=item, quantity=Decimal("1"), assigned_by=user
+            ),
             "cycle-counts": CycleCount.objects.create(warehouse=wa, code="CC-1", zone=wa.zones.get()),
             "orders": order,
             "order-lines": OrderLine.objects.create(order=order, product=product, quantity=Decimal("1")),
@@ -115,7 +118,7 @@ class CrossOrganizationTests(IsolationTestCase):
                 continue
             seen.add(parts[2])
             # Acciones anidadas (p. ej. almacenes de un miembro) y de colección (entradas y salidas, solo POST).
-            if len(parts) > 4 or parts[3:] in (["entries"], ["exits"], ["picking-waves"]):
+            if len(parts) > 4 or parts[3:] in (["entries"], ["exits"], ["picking-waves"], ["fefo"]):
                 continue
             row = rows[parts[2]]  # un KeyError aquí es un recurso nuevo sin fila de prueba
             with self.subTest(path=path):
