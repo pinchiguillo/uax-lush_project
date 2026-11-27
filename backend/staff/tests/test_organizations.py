@@ -1,15 +1,20 @@
 import json
 import tempfile
+from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 
 from django.core.files.storage import default_storage
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
-from common.testing import make_member, make_organization, make_user, make_warehouse
-from organizations.models import Invitation, OrganizationSettings, OrgRole
+from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from inventory.models import StockItem
+from organizations.models import Invitation, OrganizationSettings, OrgRole, WarehouseAccess, WarehouseRole
 from staff.models import OrganizationAccount, OrganizationNote
+from warehouses.models import Warehouse
 
 from .utils import make_staff
 
@@ -82,6 +87,28 @@ class ListTests(OrganizationTestCase):
         self.assertEqual(names("q=b1234"), [bravo_settings.organization.name])
         self.assertEqual(names("q=org-0002"), ["Bravo"])
 
+    def test_filters_by_province_and_manager_and_near_limit_needs_a_limit_above_one(self):
+        manager = make_staff("support", username="sara")
+        org_with("Uno", warehouses=1, account_manager=manager)  # 1 de 1 almacén: el límite 1 no cuenta
+        OrganizationSettings.objects.create(organization=make_organization("Sevilla SL"), province="Sevilla")
+        names = lambda query: [r["name"] for r in self.client.get(f"{BASE}?{query}").json()["results"]]  # noqa: E731
+        self.assertEqual(names("near_limit=true"), [])
+        self.assertEqual(names("province=Sevilla"), ["Sevilla SL"])
+        self.assertEqual(names(f"account_manager={manager.uuid}"), ["Uno"])
+
+    def test_the_list_is_ordered_by_last_access_by_default_and_on_request(self):
+        acme, bravo = org_with("Acme", people=1), org_with("Bravo", people=1)
+        org_with("Charlie")
+        acme.memberships.update(last_access_at=timezone.now() - timedelta(days=2))
+        bravo.memberships.update(last_access_at=timezone.now())
+        names = lambda query="": [r["name"] for r in self.client.get(f"{BASE}?{query}").json()["results"]]  # noqa: E731
+        self.assertEqual(names(), ["Bravo", "Acme", "Charlie"])  # sin accesos, al final
+        self.assertEqual(names("ordering=name"), ["Acme", "Bravo", "Charlie"])
+        self.assertEqual(names("ordering=last_access_at"), ["Acme", "Bravo", "Charlie"])
+        for query in ("ordering=pk", "q=a%00b", "province=%00"):
+            with self.subTest(query=query):
+                self.assertEqual(self.client.get(f"{BASE}?{query}").status_code, 400)
+
     def test_a_malformed_uuid_in_a_filter_is_a_400(self):
         response = self.client.get(f"{BASE}?account_manager=not-a-uuid")
         self.assertEqual((response.status_code, list(response.json())), (400, ["account_manager"]))
@@ -96,6 +123,17 @@ class ListTests(OrganizationTestCase):
         body = self.client.get(f"{BASE}/{org.uuid}").json()
         self.assertEqual([m["role"] for m in body["members"]], ["OPERATOR"])
         self.assertEqual([(w["code"], w["locations"]) for w in body["warehouses"]], [("ACM0", 0)])
+
+    def test_the_detail_has_the_occupancy_of_each_warehouse(self):
+        org = org_with("Acme")
+        warehouse = make_warehouse("WA", organization=org)
+        full, empty = make_location(warehouse, "WA-1"), make_location(warehouse, "WA-2")
+        make_location(warehouse, "WA-3"), make_location(warehouse, "WA-4")
+        StockItem.objects.create(location=full, product=make_product("SKU-1", organization=org), on_hand=Decimal("2"))
+        StockItem.objects.create(location=empty, product=make_product("SKU-2", organization=org), on_hand=Decimal("0"))
+        row = self.client.get(f"{BASE}/{org.uuid}").json()["warehouses"][0]
+        self.assertEqual((row["locations"], row["occupied_locations"], row["occupancy_pct"], row["occupancy_warning_pct"]),
+                         (4, 1, 25.0, 85))
 
 
 class CreateTests(OrganizationTestCase):
@@ -127,6 +165,13 @@ class CreateTests(OrganizationTestCase):
             "name": "  ", "cif": "123", "province": "Narnia", "plan": "GOLD", "start": "SUSPENDED",
             "account_manager": str(make_user("cliente").uuid), "admin_email": "no-email",
         }
+        # Dígitos de otro alfabeto y un correo más largo que la columna: 400 y no un CIF colado o un 500.
+        cases_more = {"cif": "B١٢٣٤٥٦٧8", "admin_email": f"{'a' * 64}@{'b' * 63}.{'c' * 63}.{'d' * 63}.es"}
+        for field, value in cases_more.items():
+            with self.subTest(field=field, value=value[:20]):
+                response = self.client.post(BASE, self.body(**{field: value}), format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json())
         for field, value in cases.items():
             with self.subTest(field=field):
                 response = self.client.post(BASE, self.body(**{field: value}), format="json")
@@ -236,6 +281,13 @@ class OwnerTransferTests(OrganizationTestCase):
         self.assertEqual([a[0] for a in self.actions()],
                          ["account.owner_transfer_requested", "account.owner_transfer_cancelled"])
 
+    def test_the_reason_is_optional_as_in_the_frontend(self):
+        org = org_with("Acme", account_manager=self.staff)
+        target = make_staff("support", username="sara")
+        response = self.client.post(f"{BASE}/{org.uuid}/owner-transfer", {"account_manager": str(target.uuid)},
+                                    format="json")
+        self.assertEqual((response.status_code, response.json()["transfer"]["reason"]), (200, ""))
+
     def test_the_current_manager_or_a_non_staff_is_a_400(self):
         org = org_with("Acme", account_manager=self.staff)
         url = f"{BASE}/{org.uuid}/owner-transfer"
@@ -261,6 +313,13 @@ class ExportTests(OrganizationTestCase):
     def test_admin_downloads_the_organization_data_and_nothing_is_stored(self):
         org = org_with("Acme", warehouses=1, people=1)
         other = org_with("Other", warehouses=1)
+        OrganizationSettings.objects.create(organization=org, tax_id="B12345678")
+        OrganizationSettings.objects.create(organization=other, tax_id="B87654321")
+        # Filas de Other que cuelgan de forma indirecta (zona, ubicación, acceso a almacén).
+        other_warehouse = Warehouse.objects.get(organization=other)
+        other_location = make_location(other_warehouse, "OTH-1")
+        WarehouseAccess.objects.create(membership=make_member(make_user("ajeno"), other, OrgRole.OPERATOR),
+                                       warehouse=other_warehouse, role=WarehouseRole.OPERATOR)
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
             response = self.client.post(f"{BASE}/{org.uuid}/export")
             self.assertEqual(response.status_code, 200, response.content)
@@ -270,8 +329,15 @@ class ExportTests(OrganizationTestCase):
         rows = json.loads(response.content)
         models = [row["model"] for row in rows]
         self.assertTrue({"organizations.organization", "warehouses.warehouse", "organizations.membership"} <= set(models))
-        self.assertEqual(models.count("organizations.organizationsettings"), 0)
+        settings_rows = [row for row in rows if row["model"] == "organizations.organizationsettings"]
+        self.assertEqual([row["fields"]["tax_id"] for row in settings_rows], ["B12345678"])  # una vez y solo la suya
         self.assertNotIn(other.pk, [row["fields"].get("organization") for row in rows])
+        exported = {(row["model"], row["pk"]) for row in rows}
+        for model, pk in (("warehouses.warehouse", other_warehouse.pk), ("warehouses.location", other_location.pk),
+                          ("warehouses.zone", other_location.zone_id)):
+            with self.subTest(model=model):
+                self.assertNotIn((model, pk), exported)
+        self.assertEqual([row["model"] for row in rows].count("organizations.warehouseaccess"), 0)
         self.assertEqual(self.actions(), [("account.export_requested", "ORG-0001", "")])
 
     def test_only_admin_exports(self):

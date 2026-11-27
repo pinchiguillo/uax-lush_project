@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from importlib import import_module
 
 from django.test import TestCase
 
@@ -23,3 +24,12 @@ class ReasonHashTests(TestCase):
         entry.reason = "SOP-0001 la clienta lo pide"
         self.assertEqual(AuditLog.objects.get().reason, "SOP-0001 la clienta lo pide")
         self.assertIsNone(AuditLog.first_broken())
+
+    def test_the_reason_column_cannot_be_reverted_once_used(self):
+        from django.apps import apps
+
+        revert = import_module("audit.migrations.0003_auditlog_reason").refuse_to_revert
+        revert(apps, None)  # sin motivos guardados se puede revertir
+        AuditLog.append(action="x.y", target_ref="item:1", reason="motivo")
+        with self.assertRaises(RuntimeError):
+            revert(apps, None)

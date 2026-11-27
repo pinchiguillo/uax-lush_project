@@ -7,12 +7,11 @@ import re
 from datetime import timedelta
 
 from django.core import serializers as django_serializers
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Case, Count, F, IntegerField, Max, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
 from django.utils import timezone
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field
 from rest_framework import mixins, serializers, status
 from rest_framework.decorators import action
@@ -28,10 +27,15 @@ from organizations.services import AccessSvc
 from warehouses.models import Location, Warehouse
 
 from . import plans
-from .api import ANY_STAFF, BackofficeReasonSerializer, BackofficeStaffUserSerializer, BackofficeViewSet, record, uuid_param
+from .api import (
+    ANY_STAFF, BackofficeReasonSerializer, BackofficeStaffUserSerializer, BackofficeViewSet, record, text_param, uuid_param,
+)
 from .models import OrganizationAccount, OrganizationNote, OrganizationStatus
 
-CIF = re.compile(r"^[A-Z]\d{7}[A-Z0-9]$")
+# ASCII: sin él, \d admite dígitos de otros alfabetos («B١٢٣...») y se colaría un CIF repetido.
+CIF = re.compile(r"^[A-Z][0-9]{7}[A-Z0-9]$", re.ASCII)
+# Campos de orden de la lista (cerrado: un nombre libre sería un 500 al ordenar).
+ORDERINGS = {"code", "name", "created_at", "last_access_at"}
 
 
 def staff_users():
@@ -65,6 +69,20 @@ def accounts():
         )
         .order_by("code")
     )
+
+
+def warehouses_with_occupancy(qs):
+    """Almacenes con ubicaciones y ubicaciones ocupadas (con stock), como el panel de la app."""
+    def per_warehouse(locations):
+        return Coalesce(Subquery(locations.filter(zone__warehouse=OuterRef("pk")).values("zone__warehouse")
+                                 .annotate(n=Count("pk", distinct=True)).values("n")), 0)
+
+    return qs.annotate(locations=per_warehouse(Location.objects.all()),
+                       occupied_locations=per_warehouse(Location.objects.filter(stock_items__on_hand__gt=0)))
+
+
+def occupancy_pct(warehouse) -> float:
+    return round(warehouse.occupied_locations / warehouse.locations * 100, 1) if warehouse.locations else 0.0
 
 
 class BackofficeSettingsSerializer(serializers.ModelSerializer):
@@ -132,10 +150,16 @@ class BackofficeMemberSerializer(serializers.ModelSerializer):
 
 class BackofficeWarehouseSummarySerializer(serializers.ModelSerializer):
     locations = serializers.IntegerField()
+    occupied_locations = serializers.IntegerField()
+    occupancy_pct = serializers.SerializerMethodField()
 
     class Meta:
         model = Warehouse
-        fields = ["uuid", "code", "name", "city", "color_index", "locations"]
+        fields = ["uuid", "code", "name", "city", "color_index", "locations", "occupied_locations", "occupancy_pct",
+                  "occupancy_warning_pct"]
+
+    def get_occupancy_pct(self, warehouse) -> float:
+        return occupancy_pct(warehouse)
 
 
 class BackofficeOrganizationDetailSerializer(BackofficeOrganizationSerializer):
@@ -152,11 +176,8 @@ class BackofficeOrganizationDetailSerializer(BackofficeOrganizationSerializer):
 
     @extend_schema_field(BackofficeWarehouseSummarySerializer(many=True))
     def get_warehouses(self, account):
-        locations = (Location.objects.filter(zone__warehouse=OuterRef("pk")).values("zone__warehouse")
-                     .annotate(n=Count("pk")).values("n"))
-        warehouses = (Warehouse.objects.filter(organization=account.organization)
-                      .annotate(locations=Coalesce(Subquery(locations), 0)).order_by("code"))
-        return BackofficeWarehouseSummarySerializer(warehouses, many=True).data
+        warehouses = warehouses_with_occupancy(Warehouse.objects.filter(organization=account.organization))
+        return BackofficeWarehouseSummarySerializer(warehouses.order_by("code"), many=True).data
 
 
 def _clean(value: str) -> str:
@@ -187,7 +208,8 @@ class BackofficeOrganizationCreateSerializer(serializers.Serializer):
     plan = serializers.ChoiceField(plans.Plan.choices)
     start = serializers.ChoiceField([OrganizationStatus.TRIAL, OrganizationStatus.ACTIVE])
     account_manager = StaffUserField()
-    admin_email = serializers.EmailField()
+    # 254: el EmailField del modelo; uno más largo daría un DataError (500) al guardar.
+    admin_email = serializers.EmailField(max_length=254)
 
     def validate_name(self, value):
         return _clean(value)
@@ -226,12 +248,12 @@ class BackofficeBillingDetailsSerializer(serializers.Serializer):
     legal_name = serializers.CharField(max_length=160)
     tax_id = serializers.CharField(max_length=30)
     fiscal_address = serializers.CharField(max_length=200)
-    postal_code = serializers.RegexField(r"^\d{5}$", error_messages={"invalid": "Use 5 digits."})
+    postal_code = serializers.RegexField(r"^[0-9]{5}$", error_messages={"invalid": "Use 5 digits."})
     city = serializers.CharField(max_length=80)
     province = serializers.ChoiceField(plans.PROVINCES)
-    billing_email = serializers.EmailField()
+    billing_email = serializers.EmailField(max_length=254)
     # Opcional: si no viene, se conserva el guardado.
-    privacy_email = serializers.EmailField(required=False, allow_blank=True)
+    privacy_email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
     payment_method = serializers.CharField(max_length=80)
     # Control de concurrencia de OrganizationSettings: la app también edita estos datos.
     version = serializers.IntegerField()
@@ -255,6 +277,8 @@ class BackofficeBillingDetailsSerializer(serializers.Serializer):
 
 class BackofficeOwnerTransferSerializer(BackofficeReasonSerializer):
     account_manager = StaffUserField()
+    # Opcional, como en el frontend («Motivo (opcional)»): si se da, queda en la auditoría.
+    reason = serializers.CharField(max_length=2000, required=False, allow_blank=True, default="")
 
     def validate_account_manager(self, value):
         if value.pk == self.context["account"].account_manager_id:
@@ -284,6 +308,8 @@ def _organization_filters():
         OpenApiParameter("province"),
         OpenApiParameter("near_limit", bool, description="al 90 % o más de algún límite del plan"),
         OpenApiParameter("q", description="nombre, CIF o código"),
+        OpenApiParameter("ordering", enum=sorted({*ORDERINGS, *(f"-{o}" for o in ORDERINGS)}),
+                         description="por defecto, -last_access_at (lo más reciente primero)"),
     ]
 
 
@@ -302,15 +328,21 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
                 qs = qs.filter(**{name: params[name]})
         if manager := uuid_param(self.request, "account_manager"):
             qs = qs.filter(account_manager__uuid=manager)
-        if params.get("province"):
-            qs = qs.filter(organization__settings__province=params["province"])
+        if province := text_param(self.request, "province"):
+            qs = qs.filter(organization__settings__province=province)
         if params.get("near_limit") in ("1", "true"):
             qs = qs.filter(_near("used_warehouses", "max_warehouses") | _near("used_people", "max_people"))
-        if params.get("q"):
-            q = params["q"].strip()
+        if q := text_param(self.request, "q"):
             qs = qs.filter(Q(organization__name__icontains=q) | Q(code__icontains=q)
                            | Q(organization__settings__tax_id__icontains=q.replace(" ", "")))
-        return qs
+        ordering = params.get("ordering", "-last_access_at")
+        name = ordering.removeprefix("-")
+        if name not in ORDERINGS:
+            raise serializers.ValidationError({"ordering": [f"Use one of: {', '.join(sorted(ORDERINGS))}."]})
+        field = {"name": "organization__name", "created_at": "organization__created_at"}.get(name, name)
+        expression = F(field).desc(nulls_last=True) if ordering.startswith("-") else F(field).asc(nulls_last=True)
+        # code al final: un orden único, para que la paginación no repita ni pierda filas.
+        return qs.order_by(expression, "code")
 
     def get_serializer_class(self):
         return BackofficeOrganizationDetailSerializer if self.action != "list" else BackofficeOrganizationSerializer
@@ -435,7 +467,10 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         record(request, "account.suspended", account.code, account.organization, data["reason"])
         return self.detail_response(account.pk)
 
-    @extend_schema(request=None, responses={(200, "application/json"): OpenApiTypes.OBJECT})
+    @extend_schema(request=None, responses={(200, "application/json"): {
+        "type": "array", "description": "Filas en el formato de serialización de Django (model, pk, fields).",
+        "items": {"type": "object", "properties": {
+            "model": {"type": "string"}, "pk": {}, "fields": {"type": "object"}}}}})
     @action(detail=True, methods=["post"], permission_classes=[HasStaffRole()])
     def export(self, request, uuid=None):
         """Descarga los datos de la organización en JSON (formato de serialización de Django).
@@ -446,11 +481,17 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         account = self.get_object()
         organization = account.organization
         # shortcut: síncrono; pasar a una tarea en segundo plano cuando una exportación tarde más de ~10 s.
-        rows = [organization]
-        for model, scope in SCOPES.items():
-            rows.extend(model.objects.filter(**{scope.org: organization}).order_by("pk"))
-        body = django_serializers.serialize("json", rows)
+        outermost = not connection.in_atomic_block
         with transaction.atomic():
+            if outermost and connection.vendor == "postgresql":
+                # Una sola instantánea para todas las tablas: sin ella, un cambio a mitad dejaría
+                # filas que no casan (un movimiento sin su stock). Tiene que ser la primera sentencia
+                # de la transacción (dentro de otra, como en los tests, ya no se puede).
+                connection.cursor().execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            rows = [organization]
+            for model, scope in SCOPES.items():
+                rows.extend(model.objects.filter(**{scope.org: organization}).order_by("pk"))
+            body = django_serializers.serialize("json", rows)
             record(request, "account.export_requested", account.code, organization)
         response = HttpResponse(body, content_type="application/json")
         response["Content-Disposition"] = f'attachment; filename="{account.code}-{timezone.now():%Y%m%d}.json"'

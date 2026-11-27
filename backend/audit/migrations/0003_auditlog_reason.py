@@ -3,6 +3,13 @@
 from django.db import migrations, models
 
 
+def refuse_to_revert(apps, schema_editor):
+    # Los motivos forman parte del hash: quitar la columna con alguno guardado rompería la cadena
+    # de auditoría. Sin ninguno (una base nueva, los tests de migraciones) revertir no pierde nada.
+    if apps.get_model("audit", "AuditLog").objects.exclude(reason="").exists():
+        raise RuntimeError("audit.0003 cannot be reverted: AuditLog.reason is part of the audit hash chain.")
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -15,4 +22,6 @@ class Migration(migrations.Migration):
             name='reason',
             field=models.TextField(blank=True, default=''),
         ),
+        # Al revertir se ejecuta antes que el RemoveField y lo impide.
+        migrations.RunPython(migrations.RunPython.noop, refuse_to_revert),
     ]

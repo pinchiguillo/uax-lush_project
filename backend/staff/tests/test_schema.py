@@ -4,6 +4,8 @@ from django.core.management import call_command
 from django.test import SimpleTestCase
 from rest_framework.test import APITestCase
 
+from common.testing import make_user
+
 from .utils import make_staff
 
 
@@ -23,3 +25,12 @@ class SchemaEndpointTests(APITestCase):
         self.assertIn("/api/backoffice/me", schema["paths"])
         self.assertNotIn("/health", schema["paths"])
         self.assertEqual(schema["components"]["securitySchemes"]["cognitoBearer"]["scheme"], "bearer")
+
+    def test_a_client_person_gets_the_schema_without_the_backoffice(self):
+        self.client.force_login(make_user("cliente"))
+        paths = self.client.get("/api/schema?format=json").json()["paths"]
+        self.assertIn("/api/warehouses", paths)
+        self.assertFalse([path for path in paths if path.startswith("/api/backoffice/")])
+        # La siguiente petición, de staff, vuelve a recibir el contrato entero.
+        self.client.force_login(make_staff())
+        self.assertIn("/api/backoffice/me", self.client.get("/api/schema?format=json").json()["paths"])

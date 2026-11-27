@@ -24,7 +24,8 @@ from organizations.models import Membership, Organization
 from warehouses.models import Warehouse
 
 from . import plans
-from .api import BackofficeViewSet, BackofficeStaffUserSerializer, record
+from .api import BackofficeStaffUserSerializer, BackofficeViewSet, record
+from .organizations import occupancy_pct, warehouses_with_occupancy
 from .models import SupportSession
 
 SUPPORT = HasStaffRole("staff:support")
@@ -89,7 +90,8 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
         "warehouses": inline_serializer("BackofficeSupportWarehouse", {
             "uuid": serializers.UUIDField(), "code": serializers.CharField(), "name": serializers.CharField(),
             "city": serializers.CharField(), "color_index": serializers.IntegerField(),
-            "role": serializers.CharField(),
+            "role": serializers.CharField(), "occupancy_pct": serializers.FloatField(),
+            "occupancy_warning_pct": serializers.IntegerField(),
         }, many=True),
         "alerts": inline_serializer("BackofficeSupportAlerts", {
             "open": serializers.IntegerField(), "critical": serializers.IntegerField()}),
@@ -109,7 +111,7 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
             raise Conflict("The person is no longer a member of the organization.")
         access = Access(organization=session.organization, membership=membership, role=membership.role,
                         warehouse_roles={a.warehouse_id: a.role for a in membership.warehouse_access.all()})
-        warehouses = scoped(Warehouse.objects.all(), access).order_by("code")
+        warehouses = warehouses_with_occupancy(scoped(Warehouse.objects.all(), access)).order_by("code")
         alerts = scoped(Alert.objects.filter(resolved_at__isnull=True), access).aggregate(
             open=Count("pk"), critical=Count("pk", filter=Q(severity=Severity.CRITICAL)))
         activity = scoped(AuditLog.objects.select_related("warehouse"), access).order_by("-seq")[:20]
@@ -118,7 +120,8 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
             "role": membership.role,
             "warehouses": [{"uuid": w.uuid, "code": w.code, "name": w.name, "city": w.city,
                             "color_index": w.color_index,
-                            "role": membership.role if access.is_admin else access.warehouse_roles[w.pk]}
+                            "role": membership.role if access.is_admin else access.warehouse_roles[w.pk],
+                            "occupancy_pct": occupancy_pct(w), "occupancy_warning_pct": w.occupancy_warning_pct}
                            for w in warehouses],
             "alerts": alerts,
             "activity": [{"action": e.action, "target_ref": e.target_ref, "occurred_at": e.occurred_at,

@@ -51,6 +51,14 @@ def uuid_param(request, name: str) -> UUID | None:
         raise serializers.ValidationError({name: ["Must be a valid UUID."]}) from None
 
 
+def text_param(request, name: str) -> str:
+    """Un filtro de texto ?name=...; un NUL (%00) es un 400 y no un DataError (500) de Postgres."""
+    value = request.query_params.get(name, "").strip()
+    if "\x00" in value:
+        raise serializers.ValidationError({name: ["Contains a null character."]})
+    return value
+
+
 def record(request, action: str, target_ref: str, organization=None, reason: str = "", **fields):
     """Apunta en la auditoría una acción del staff. Llamar dentro de la transacción del cambio."""
     return AuditLog.append(action=action, target_ref=target_ref[:120], actor_id=request.user.pk,

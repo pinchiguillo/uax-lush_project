@@ -1,7 +1,7 @@
 """Facturas y panel de inicio del backoffice."""
-from django.db.models import Count, Q
+from django.db.models import Count, F, Q
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import mixins, serializers, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException
@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from common.errors import Conflict
 from common.permissions import HasStaffRole
 
-from .api import BackofficeView, BackofficeViewSet, uuid_param
+from .api import BackofficeView, BackofficeViewSet, text_param, uuid_param
 from .models import Invoice, InvoiceStatus, OrganizationAccount, OrganizationStatus
 from .organizations import _near, accounts
 
@@ -36,20 +36,44 @@ class InvoiceViewSet(mixins.ListModelMixin, BackofficeViewSet):
     serializer_class = BackofficeInvoiceSerializer
 
     def get_queryset(self):
-        qs = Invoice.objects.select_related("organization", "organization__account").order_by("-issued_on", "code")
+        qs = Invoice.objects.select_related("organization", "organization__account")
         params = self.request.query_params
         if params.get("status"):
-            qs = qs.filter(status=params["status"])
+            # Varios a la vez, como la pestaña «fallidas» (FAILED,RETRYING).
+            statuses = params["status"].split(",")
+            unknown = set(statuses) - set(InvoiceStatus.values)
+            if unknown:
+                raise serializers.ValidationError({"status": [f"Unknown status: {', '.join(sorted(unknown))}."]})
+            qs = qs.filter(status__in=statuses)
         if organization := uuid_param(self.request, "organization"):
             qs = qs.filter(organization__uuid=organization)
-        return qs
+        if q := text_param(self.request, "q"):
+            qs = qs.filter(Q(code__icontains=q) | Q(organization__name__icontains=q)
+                           | Q(organization__account__code__icontains=q))
+        ordering = params.get("ordering", "-issued_on")
+        if ordering.removeprefix("-") not in ("issued_on", "next_attempt_on", "amount"):
+            raise serializers.ValidationError({"ordering": ["Use issued_on, next_attempt_on or amount."]})
+        field = F(ordering.removeprefix("-"))
+        # code al final: un orden único, para que la paginación no repita ni pierda filas.
+        return qs.order_by(field.desc(nulls_last=True) if ordering.startswith("-") else field.asc(nulls_last=True),
+                           "code")
 
-    @extend_schema(parameters=[OpenApiParameter("status", enum=InvoiceStatus.values),
-                               OpenApiParameter("organization", description="uuid de la organización")])
+    @extend_schema(parameters=[
+        OpenApiParameter("status", description=f"uno o varios separados por comas: {', '.join(InvoiceStatus.values)}"),
+        OpenApiParameter("organization", description="uuid de la organización"),
+        OpenApiParameter("q", description="código de factura, nombre o código de la organización"),
+        OpenApiParameter("ordering", enum=["issued_on", "-issued_on", "next_attempt_on", "-next_attempt_on",
+                                           "amount", "-amount"], description="por defecto, -issued_on"),
+    ])
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
-    @extend_schema(request=None, responses={501: None, 409: None})
+    @extend_schema(request=None, responses={
+        501: OpenApiResponse(inline_serializer("BackofficeRetryNotImplemented", {"detail": serializers.CharField()}),
+                             description="Sin pasarela de pagos: no se ha cobrado nada."),
+        409: OpenApiResponse(inline_serializer("BackofficeRetryConflict", {"detail": serializers.CharField()}),
+                             description="La factura no admite más reintentos."),
+    })
     @action(detail=True, methods=["post"], permission_classes=[HasStaffRole("staff:billing")])
     def retry(self, request, uuid=None):
         invoice = self.get_object()

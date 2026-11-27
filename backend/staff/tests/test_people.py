@@ -10,8 +10,9 @@ from rest_framework.test import APITestCase
 from accounts import cognito_admin
 from accounts.models import CognitoIdentity, User
 from audit.models import AuditLog
-from common.testing import make_member, make_organization, make_user
-from organizations.models import Invitation, LegalChangeRequest, OrgRole
+from common.testing import make_member, make_organization, make_user, make_warehouse
+from organizations.models import Invitation, LegalChangeRequest, OrgRole, WarehouseAccess, WarehouseRole
+from warehouses.models import Warehouse
 
 from .utils import make_staff
 
@@ -52,6 +53,16 @@ class DirectoryTests(PeopleTestCase):
         self.assertEqual(rows[0]["status"], "ACTIVE")
         self.assertEqual(self.client.get(f"{PEOPLE}?q=lucía").json()["count"], 1)
         self.assertEqual(self.client.get(f"{PEOPLE}?q=nadie").json()["count"], 0)
+        self.assertEqual(self.client.get(f"{PEOPLE}?q=%00").status_code, 400)
+
+    def test_each_membership_lists_its_warehouses_with_their_colour(self):
+        warehouse = make_warehouse("WA", self.acme)
+        Warehouse.objects.filter(pk=warehouse.pk).update(color_index=3)
+        WarehouseAccess.objects.create(membership=self.person.memberships.get(organization=self.acme),
+                                       warehouse=warehouse, role=WarehouseRole.OPERATOR)
+        acme = self.client.get(PEOPLE).json()["results"][0]["memberships"][0]
+        self.assertEqual(acme["warehouses"], [{"uuid": str(warehouse.uuid), "code": "WA", "color_index": 3,
+                                               "role": "OPERATOR"}])
 
     def test_the_detail_adds_the_cognito_state_or_null_if_it_fails(self):
         self.cognito.admin_get_user.return_value = {"Enabled": True, "UserStatus": "CONFIRMED",
@@ -64,6 +75,7 @@ class DirectoryTests(PeopleTestCase):
 
 class AccessActionTests(PeopleTestCase):
     def test_block_needs_the_typed_email_disables_the_account_and_audits_each_organization(self):
+        self.assertEqual(self.post("unblock").status_code, 409)  # no está bloqueada
         self.assertEqual(self.post("block", email="otra@acme.es").status_code, 400)
         response = self.post("block", email=" LUCIA@acme.es ")
         self.assertEqual((response.status_code, response.json()["status"]), (200, "BLOCKED"))
@@ -74,7 +86,7 @@ class AccessActionTests(PeopleTestCase):
         self.assertEqual(self.post("block", email="lucia@acme.es").status_code, 409)
         self.assertEqual(self.post("password-reset").status_code, 409)
         self.assertEqual(self.post("unblock").json()["status"], "ACTIVE")
-        self.cognito.admin_enable_user.assert_called_once()
+        self.cognito.admin_enable_user.assert_called_once_with(UserPoolId=mock.ANY, Username="lucia-sub")
         self.assertIsNone(AuditLog.first_broken())
 
     def test_if_cognito_fails_nothing_changes(self):
@@ -84,20 +96,29 @@ class AccessActionTests(PeopleTestCase):
         self.assertEqual(AuditLog.objects.count(), 0)
 
     def test_reset_mfa_turns_it_off_and_closes_the_sessions(self):
+        self.cognito.admin_get_user.return_value = {"UserMFASettingList": ["SOFTWARE_TOKEN_MFA"]}
         self.assertEqual(self.post("reset-mfa").status_code, 200)
         off = {"Enabled": False, "PreferredMfa": False}
         self.cognito.admin_set_user_mfa_preference.assert_called_once_with(
             UserPoolId=mock.ANY, Username="lucia-sub", SoftwareTokenMfaSettings=off, SMSMfaSettings=off)
-        self.cognito.admin_user_global_sign_out.assert_called_once()
+        self.cognito.admin_user_global_sign_out.assert_called_once_with(UserPoolId=mock.ANY, Username="lucia-sub")
+
+    def test_reset_mfa_without_mfa_is_a_409_like_in_the_frontend(self):
+        self.cognito.admin_get_user.return_value = {"UserMFASettingList": []}
+        self.assertEqual(self.post("reset-mfa").status_code, 409)
+        self.cognito.admin_user_global_sign_out.assert_not_called()
+        self.assertEqual(AuditLog.objects.count(), 0)
 
     def test_close_sessions_and_password_reset_reach_cognito_with_a_reason(self):
         self.assertEqual(self.post("close-sessions").status_code, 200)
+        self.cognito.admin_user_global_sign_out.assert_called_once_with(UserPoolId=mock.ANY, Username="lucia-sub")
         self.assertEqual(self.post("password-reset").status_code, 200)
-        self.cognito.admin_reset_user_password.assert_called_once()
+        self.cognito.admin_reset_user_password.assert_called_once_with(UserPoolId=mock.ANY, Username="lucia-sub")
         self.assertEqual(self.post("close-sessions", reason="").status_code, 400)
         self.assertEqual([e[0] for e in self.entries()], ["security.sessions_closed"] * 2 + ["security.password_reset"] * 2)
 
     def test_reset_mfa_closes_the_sessions_first_and_a_later_failure_changes_nothing(self):
+        self.cognito.admin_get_user.return_value = {"UserMFASettingList": ["SOFTWARE_TOKEN_MFA"]}
         calls = []
         self.cognito.admin_user_global_sign_out.side_effect = lambda **kw: calls.append("sign_out")
         self.cognito.admin_set_user_mfa_preference.side_effect = EndpointConnectionError(endpoint_url="http://x")
@@ -149,6 +170,14 @@ class LegalChangeTests(PeopleTestCase):
         self.assertEqual((body["status"], body["decision_reason"]), ("APPROVED", "documentación ok"))
         self.assertEqual(self.client.post(f"{url}/reject?status=PENDING", {"reason": "x"}, format="json").status_code, 409)
         self.assertEqual(self.entries(), [("account.legal_change_approved", "Acme", "documentación ok")])
+
+    def test_billing_rejects_with_its_reason(self):
+        change = LegalChangeRequest.objects.create(organization=self.acme, kind="PRIVACY", reason="otro DPO",
+                                                   requested_by=self.person)
+        body = self.client.post(f"/api/backoffice/legal-change-requests/{change.uuid}/reject",
+                                {"reason": "falta el documento"}, format="json").json()
+        self.assertEqual((body["status"], body["decision_reason"]), ("REJECTED", "falta el documento"))
+        self.assertEqual(self.entries(), [("account.legal_change_rejected", "Acme", "falta el documento")])
 
     def test_support_cannot_decide(self):
         change = LegalChangeRequest.objects.create(organization=self.acme, kind="PRIVACY", reason="x",

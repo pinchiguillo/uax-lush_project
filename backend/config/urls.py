@@ -15,15 +15,15 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.urls import include, path
-from drf_spectacular.views import SpectacularAPIView
 
+from common.schema import SchemaView
 from core import views
 
 urlpatterns = [
     path('health', views.health, name='health'),
     path('health/deep', views.health_deep, name='health-deep'),
     path('version', views.version, name='version'),
-    path('api/schema', SpectacularAPIView.as_view(), name='schema'),
+    path('api/schema', SchemaView.as_view(), name='schema'),
     path('api/', include('catalog.urls')),
     path('api/', include('warehouses.urls')),
     path('api/', include('inventory.urls')),

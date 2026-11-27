@@ -21,7 +21,7 @@ from organizations.models import (
 )
 from organizations.services import AccessSvc
 
-from .api import BackofficeViewSet, BackofficeReasonSerializer, record
+from .api import BackofficeReasonSerializer, BackofficeViewSet, record, text_param
 
 SUPPORT = HasStaffRole("staff:support")
 
@@ -34,10 +34,11 @@ class PersonStatus(models.TextChoices):
 class BackofficeWarehouseGrantSerializer(serializers.ModelSerializer):
     uuid = serializers.UUIDField(source="warehouse.uuid")
     code = serializers.CharField(source="warehouse.code")
+    color_index = serializers.IntegerField(source="warehouse.color_index")
 
     class Meta:
         model = WarehouseAccess
-        fields = ["uuid", "code", "role"]
+        fields = ["uuid", "code", "color_index", "role"]
 
 
 class BackofficePersonMembershipSerializer(serializers.ModelSerializer):
@@ -107,7 +108,7 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
 
     def get_queryset(self):
         qs = people()
-        q = self.request.query_params.get("q", "").strip()
+        q = text_param(self.request, "q")
         if q and self.action == "list":
             qs = qs.filter(Q(username__icontains=q) | Q(email__icontains=q) | Q(first_name__icontains=q)
                            | Q(last_name__icontains=q))
@@ -127,7 +128,10 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
         commit y no debe quedar bloqueada mientras se espera a Cognito.
         """
         with transaction.atomic():
-            person = User.objects.select_for_update().get(pk=self.get_object().pk)
+            # FOR NO KEY UPDATE: serializa dos acciones del staff sobre la persona sin frenar los
+            # INSERT que la referencian (su propia auditoría en la app pide FOR KEY SHARE al validar
+            # la FK y, con FOR UPDATE, esperaría con la cadena de auditoría bloqueada: deadlock).
+            person = User.objects.select_for_update(no_key=True).get(pk=self.get_object().pk)
             if staff_roles(person):
                 # Las cuentas del staff se gestionan con grant_staff, no desde el soporte a clientes.
                 raise Conflict("This person is Estiba staff; their access is not managed here.")
@@ -146,13 +150,18 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
     @extend_schema(request=BackofficeReasonSerializer, responses=BackofficePersonSerializer)
     @action(detail=True, methods=["post"], url_path="reset-mfa", permission_classes=[SUPPORT])
     def reset_mfa(self, request, uuid=None):
+        def require_mfa(person, data):
+            # Como el frontend: restablecer solo tiene sentido si la tiene activa.
+            if not cognito_admin.call("admin_get_user", person).get("UserMFASettingList"):
+                raise Conflict("The person has no two-step verification enabled.")
+
         off = {"Enabled": False, "PreferredMfa": False}
         return self.act(request, "security.mfa_reset", [
             # Primero cerrar las sesiones (idempotente e inocuo): si después falla quitar el MFA,
             # no queda la cuenta sin MFA y sin auditoría, solo sin sesiones.
             ("admin_user_global_sign_out", {}),
             ("admin_set_user_mfa_preference", {"SoftwareTokenMfaSettings": off, "SMSMfaSettings": off}),
-        ], blocked=False)
+        ], blocked=False, change=require_mfa)
 
     @extend_schema(request=BackofficeReasonSerializer, responses=BackofficePersonSerializer)
     @action(detail=True, methods=["post"], url_path="close-sessions", permission_classes=[SUPPORT])
@@ -204,7 +213,7 @@ class InvitationViewSet(mixins.ListModelMixin, BackofficeViewSet):
 
     def get_queryset(self):
         qs = Invitation.objects.filter(status=InvitationStatus.PENDING).select_related("organization")
-        q = self.request.query_params.get("q", "").strip()
+        q = text_param(self.request, "q")
         return (qs.filter(email__icontains=q) if q else qs).order_by("email", "organization__name", "pk")
 
     @extend_schema(parameters=[OpenApiParameter("q", description="correo")])
