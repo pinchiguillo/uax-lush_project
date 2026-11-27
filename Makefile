@@ -298,8 +298,10 @@ check-images:
 	@[ -n "$(PUBLISH_REGISTRY)" ] || { echo "make deploy necesita PUBLISH_REGISTRY: ECS saca la imagen de ahí."; exit 1; }
 	@docker image inspect lush-backend:$(RELEASE) >/dev/null 2>&1 || { echo "No hay imagen local lush-backend:$(RELEASE). Ejecuta make publish antes."; exit 1; }
 	@# Antes del push (tag inmutable): sin ellas, terraform apply las pediría por pantalla.
-	@for v in TF_VAR_cognito_issuer TF_VAR_cognito_app_client_id TF_VAR_cognito_jwks_url; do \
-		[ -n "$$(printenv $$v)" ] || { echo "make deploy necesita $$v (datos del pool de Cognito)."; exit 1; }; done
+	@for v in TF_VAR_cognito_issuer TF_VAR_cognito_app_client_id TF_VAR_cognito_jwks_url \
+		TF_VAR_s3_endpoint_url TF_VAR_s3_bucket TF_VAR_s3_public_url TF_VAR_s3_credentials_secret_arn \
+		TF_VAR_cors_allowed_origins TF_VAR_app_public_url; do \
+		[ -n "$$(printenv $$v)" ] || { echo "make deploy necesita $$v (ver Despliegue en el README)."; exit 1; }; done
 
 deploy: check-images push tf-init ## Sube la imagen ya construida y aplica Terraform en producción (pide confirmación)
 	@$(TF) apply -var region=$(AWS_REGION) -var image_tag=$(RELEASE) -var image_registry=$(PUBLISH_REGISTRY)

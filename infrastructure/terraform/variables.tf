@@ -156,3 +156,86 @@ variable "cognito_jwks_url" {
     error_message = "cognito_jwks_url es obligatoria y debe empezar por https://."
   }
 }
+
+# --- Caché (ElastiCache con Valkey) ---
+
+variable "redis_node_type" {
+  description = "Tipo de nodo de ElastiCache. t4g es Graviton, el más barato."
+  type        = string
+  default     = "cache.t4g.micro"
+}
+
+variable "redis_multi_az" {
+  description = "Réplica en otra zona con failover automático. Doble coste del nodo; en prod, activado."
+  type        = bool
+  default     = true
+}
+
+# --- Ficheros (Cloudflare R2, API compatible con S3) ---
+# El bucket no lo gestiona este Terraform: es de Cloudflare. Como las de Cognito, sin default y
+# validadas: si faltan, falla el plan y no la tarea al arrancar. Van como TF_VAR_s3_* en make deploy.
+
+variable "s3_endpoint_url" {
+  description = "Endpoint de la API S3 de R2: https://<cuenta>.r2.cloudflarestorage.com (S3_ENDPOINT_URL)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[^/]+$", var.s3_endpoint_url))
+    error_message = "s3_endpoint_url es obligatoria: https://<cuenta>.r2.cloudflarestorage.com, sin ruta ni barra final."
+  }
+}
+
+variable "s3_bucket" {
+  description = "Nombre del bucket de R2 (S3_BUCKET)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", var.s3_bucket))
+    error_message = "s3_bucket es obligatoria: el nombre del bucket de R2 (minúsculas, números y guiones)."
+  }
+}
+
+variable "s3_public_url" {
+  description = "URL pública de los objetos: el dominio público del bucket, con su ruta si la tiene (S3_PUBLIC_URL)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[^/]+", var.s3_public_url))
+    error_message = "s3_public_url es obligatoria: https://<dominio>, con su ruta si la tiene."
+  }
+}
+
+variable "s3_credentials_secret_arn" {
+  description = "ARN completo del secreto con el token de R2: un JSON con access_key_id y secret_access_key."
+  type        = string
+
+  validation {
+    # ARN completo, con el sufijo aleatorio: ECS lo necesita para leer un campo del JSON.
+    condition     = can(regex("^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+-[A-Za-z0-9]{6}$", var.s3_credentials_secret_arn))
+    error_message = "s3_credentials_secret_arn es obligatoria: el ARN completo del secreto, con su sufijo de 6 caracteres."
+  }
+}
+
+# --- Front ---
+
+variable "cors_allowed_origins" {
+  description = "Orígenes de los front que pueden llamar a la API, separados por comas (CORS_ALLOWED_ORIGINS)."
+  # Cadena y no lista: es el formato de la variable de Django y se escribe sin comillas en TF_VAR_*.
+  type = string
+
+  validation {
+    # django-cors-headers rechaza un origen con ruta: solo esquema y dominio.
+    condition     = alltrue([for o in split(",", var.cors_allowed_origins) : can(regex("^https://[^/,]+$", trimspace(o)))])
+    error_message = "cors_allowed_origins es obligatoria: orígenes https://<dominio> separados por comas, sin ruta ni barra final."
+  }
+}
+
+variable "app_public_url" {
+  description = "URL pública de la app: el enlace de los correos de invitación (APP_PUBLIC_URL)."
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[^/]+", var.app_public_url))
+    error_message = "app_public_url es obligatoria: https://<dominio de la app>."
+  }
+}
