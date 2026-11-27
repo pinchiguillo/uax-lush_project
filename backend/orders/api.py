@@ -53,7 +53,8 @@ class OrderSerializer(UuidSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         lock_pending(instance.pk)
-        return super().update(instance, validated_data)
+        # Con la fila ya bloqueada se relee: el objeto de la petición pudo cambiar desde entonces.
+        return super().update(Order.objects.get(pk=instance.pk), validated_data)
 
 
 class OrderLineSerializer(UuidSerializer):

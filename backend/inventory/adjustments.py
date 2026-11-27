@@ -25,6 +25,9 @@ class AdjustmentSvc:
         warehouse = item.location.zone.warehouse
         if delta < 0 and -delta > item.on_hand - item.reserved:
             raise DomainError("Cannot take more than the unreserved quantity")
+        if apply_now:
+            # La ubicación se bloquea antes del alta: su KEY SHARE va después del bloqueo, no antes (orden de bloqueos).
+            self._stock._lock_locations([item.location_id])
         adjustment = StockAdjustment.objects.create(
             stock_item=item, delta=delta, reason=reason, justification=justification, proposed_by=actor
         )

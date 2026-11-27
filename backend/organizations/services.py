@@ -64,7 +64,7 @@ class AccessSvc:
 
     def _lock_admins(self, org) -> list[Membership]:
         # Bloquear las filas de los administradores serializa los cambios que podrían dejar la organización sin ninguno.
-        return list(Membership.objects.select_for_update().filter(organization=org, role=OrgRole.ADMINISTRATOR))
+        return list(Membership.objects.select_for_update().filter(organization=org, role=OrgRole.ADMINISTRATOR).order_by("pk"))
 
     @transaction.atomic
     def update_member(self, membership, actor, *, role=None, job_title=None) -> Membership:
@@ -94,7 +94,7 @@ class AccessSvc:
 
     @transaction.atomic
     def set_warehouse_role(self, membership, warehouse, role, actor) -> None:
-        membership = Membership.objects.select_for_update().select_related("organization").get(pk=membership.pk)
+        membership = Membership.objects.select_for_update(of=("self",)).select_related("organization").get(pk=membership.pk)
         if membership.role == OrgRole.ADMINISTRATOR:
             raise DomainError("An administrator has access to every warehouse.")
         if ROLE_LEVEL[role] > ROLE_LEVEL[membership.role]:
@@ -128,7 +128,7 @@ class AccessSvc:
         return invitation
 
     def _pending(self, invitation) -> Invitation:
-        locked = Invitation.objects.select_for_update().select_related("organization").get(pk=invitation.pk)
+        locked = Invitation.objects.select_for_update(of=("self",)).select_related("organization").get(pk=invitation.pk)
         if locked.status != InvitationStatus.PENDING:
             raise DomainError("The invitation is not pending.")
         return locked

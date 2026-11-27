@@ -8,6 +8,7 @@ from rest_framework.routers import SimpleRouter
 
 from common.api import OrgViewSet, UuidSerializer
 from common.permissions import require_role
+from inventory.models import StockItem
 from inventory.services import StockSvc
 from organizations.models import OrgRole
 from organizations.services import audit
@@ -48,6 +49,15 @@ class ZoneSerializer(UuidSerializer):
         model = Zone
         fields = ["uuid", "warehouse", "zone_type", "name"]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        warehouse = attrs.get("warehouse")
+        if self.instance and warehouse and warehouse != self.instance.warehouse and StockItem.objects.filter(
+            location__zone=self.instance, on_hand__gt=0
+        ).exists():
+            raise serializers.ValidationError({"warehouse": ["The zone holds stock: it cannot change warehouse."]})
+        return attrs
+
 
 class LocationSerializer(UuidSerializer):
     class Meta:
@@ -58,6 +68,16 @@ class LocationSerializer(UuidSerializer):
         ]
         # El bloqueo tiene su propia regla (Location.block) y se hará con ella, no escribiendo el campo.
         read_only_fields = ["status", "block_reason", "blocked_by"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        zone = attrs.get("zone")
+        # Mover la ubicación a una zona de otro almacén con existencias sacaría el stock de su almacén.
+        if self.instance and zone and zone.warehouse_id != self.instance.zone.warehouse_id and StockItem.objects.filter(
+            location=self.instance, on_hand__gt=0
+        ).exists():
+            raise serializers.ValidationError({"zone": ["The location holds stock: it cannot move to another warehouse."]})
+        return attrs
 
 
 class BlockSerializer(serializers.Serializer):

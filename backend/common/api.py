@@ -7,7 +7,7 @@ from copy import copy
 
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import CheckConstraint, F, ProtectedError, Q, RestrictedError, UniqueConstraint
 from drf_spectacular.openapi import AutoSchema
 from drf_spectacular.utils import OpenApiParameter
@@ -72,6 +72,16 @@ class UuidSerializer(serializers.ModelSerializer):
                 errors[api_settings.NON_FIELD_ERRORS_KEY] = errors.pop(NON_FIELD_ERRORS)
             raise serializers.ValidationError(errors)
         return attrs
+
+    def update(self, instance, validated_data):
+        # Solo se escriben los campos cambiados: guardar la fila entera pisaría lo que otra petición
+        # (bloqueo de ubicación, imagen, plano) haya escrito en otras columnas desde que se leyó.
+        if not validated_data:
+            return instance
+        for name, value in validated_data.items():
+            setattr(instance, name, value)
+        instance.save(update_fields=list(validated_data))
+        return instance
 
     def _move_unique_errors_to_field(self, candidate, errors):
         """Una restricción que, sin la organización, afecta a un solo campo se informa en ese campo.
@@ -277,6 +287,15 @@ class OrgReadOnlyViewSet(OrgScopedMixin, UuidReadOnlyViewSet):
     pass
 
 
+# deadlock_detected y serialization_failure: la transacción se deshizo entera y repetirla es seguro.
+RETRYABLE_SQLSTATES = {"40P01", "40001"}
+
+
+def _sqlstate(exc):
+    cause = exc.__cause__
+    return getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+
+
 def exception_handler(exc, context):
     """Borrar algo que otros datos usan, o una carrera entre dos peticiones, es un 409 y no un 500."""
     response = drf_exception_handler(exc, context)
@@ -286,6 +305,8 @@ def exception_handler(exc, context):
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     if isinstance(exc, (ProtectedError, RestrictedError)):
         return Response({"detail": "The row is still used by other data."}, status=status.HTTP_409_CONFLICT)
+    if isinstance(exc, OperationalError) and _sqlstate(exc) in RETRYABLE_SQLSTATES:
+        return Response({"detail": "The operation collided with another one; retry it."}, status=status.HTTP_409_CONFLICT)
     if isinstance(exc, IntegrityError):
         return Response({"detail": "The data breaks a rule of the database."}, status=status.HTTP_409_CONFLICT)
     return None

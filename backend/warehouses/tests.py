@@ -1,9 +1,14 @@
 """Muelles y ajustes del almacén (plano y avisos)."""
 from rest_framework.test import APITestCase
 
-from common.testing import make_member, make_organization, make_user, make_warehouse
+from decimal import Decimal
+from unittest import mock
+
+from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from inventory.models import StockItem
 from organizations.models import OrgRole
-from warehouses.models import Dock
+from warehouses.api import LocationViewSet
+from warehouses.models import Dock, Location, Zone
 
 
 class WarehouseSettingsTests(APITestCase):
@@ -74,3 +79,39 @@ class DockTests(APITestCase):
         body = {"warehouse": str(self.wh.uuid), "code": "D1", "direction": "INBOUND"}
         self.assertEqual(self.client.post("/api/docks", body, format="json").status_code, 403)
         self.assertFalse(Dock.objects.exists())
+
+
+class PartialUpdateTests(APITestCase):
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.wh, self.other = make_warehouse("W1", self.org), make_warehouse("W2", self.org)
+        admin = make_user("adm")
+        make_member(admin, self.org, OrgRole.ADMINISTRATOR)
+        self.client.force_login(admin)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+        self.loc = make_location(self.wh, "W1-1")
+
+    def test_patch_does_not_overwrite_columns_written_after_the_read(self):
+        original = LocationViewSet.get_object
+
+        def get_then_block(view):
+            obj = original(view)  # lo lee AVAILABLE y, antes de guardar, otra petición lo bloquea
+            Location.objects.filter(pk=obj.pk).update(status="BLOCKED", block_reason="wet")
+            return obj
+
+        with mock.patch.object(LocationViewSet, "get_object", get_then_block):
+            response = self.client.patch(f"/api/locations/{self.loc.uuid}", {"aisle": "B"}, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.loc.refresh_from_db()
+        self.assertEqual((self.loc.aisle, self.loc.status, self.loc.block_reason), ("B", "BLOCKED", "wet"))
+
+    def test_zone_and_location_with_stock_cannot_change_warehouse(self):
+        StockItem.objects.create(location=self.loc, product=make_product("P", self.org), on_hand=Decimal("1"))
+        zone_other = self.other.zones.get()
+        moved = self.client.patch(f"/api/zones/{self.wh.zones.get().uuid}", {"warehouse": str(self.other.uuid), "name": "Moved"}, format="json")
+        self.assertEqual((moved.status_code, "warehouse" in moved.json()), (400, True), moved.content)
+        moved = self.client.patch(f"/api/locations/{self.loc.uuid}", {"zone": str(zone_other.uuid)}, format="json")
+        self.assertEqual((moved.status_code, "zone" in moved.json()), (400, True))
+        empty = make_location(self.wh, "W1-2")
+        ok = self.client.patch(f"/api/locations/{empty.uuid}", {"zone": str(zone_other.uuid)}, format="json")
+        self.assertEqual(ok.status_code, 200, ok.content)
