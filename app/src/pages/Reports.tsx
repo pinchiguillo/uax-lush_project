@@ -16,6 +16,7 @@ import {
   stockStatus,
   runConsumerAction,
 } from "../consumers/warehouse";
+import { useSession } from "../consumers/sessions";
 import { StatusTabs } from "../components";
 
 export function Reports() {
@@ -59,9 +60,11 @@ export function Reports() {
   const [exportMessage, setExportMessage] = useState("");
 
   const scopeId = warehouses.find((w) => w.code === scope)?.id;
+  // Sin organización activa la petición iría sin X-Organization: se pide al cargar la sesión o al cambiar de organización.
+  const { activeOrgId } = useSession();
   useEffect(() => {
-    void warehouseConsumer.loadAnalytics(period, scopeId);
-  }, [period, scopeId]);
+    if (activeOrgId) void warehouseConsumer.loadAnalytics(period, scopeId);
+  }, [period, scopeId, activeOrgId]);
 
   const warehouseRows = useMemo(
     () =>
