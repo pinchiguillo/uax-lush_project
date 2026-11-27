@@ -186,6 +186,8 @@ describe("store por recursos", () => {
       "ordering=code&limit=200&offset=200",
     ]);
     expect(c.getSnapshot().organizations).toHaveLength(250);
+    // Sin último acceso en ninguna: queda el orden por code.
+    expect(c.getSnapshot().organizations[0].id).toBe("o0");
     expect(c.getSnapshot().organizationTotals).toMatchObject({ Todas: 250, Activa: 125, "En prueba": 125 });
   });
 
@@ -390,10 +392,12 @@ describe("ficha y soporte", () => {
     expect(c.getSnapshot().supportViews.s1.session.active).toBe(true);
   });
 
-  it("si se invalida mientras carga, lo que llega queda caducado", async () => {
+  it("si se invalida mientras carga, se vuelve a pedir al llegar", async () => {
     let release!: () => void;
+    let calls = 0;
     routes({
-      "GET organizations/o1": () => new Promise<Response>((r) => (release = () => r(json(detail)))),
+      "GET organizations/o1": () =>
+        calls++ ? json(detail) : new Promise<Response>((r) => (release = () => r(json(detail)))),
       "GET organizations/o1/notes": () => json([]),
       "GET audit-events": () => json(page([])),
     });
@@ -402,7 +406,9 @@ describe("ficha y soporte", () => {
     c.invalidate("org:o1");
     release();
     await loading;
-    expect(c.getSnapshot().status["org:o1"]).toMatchObject({ loaded: true, stale: true });
+    // Lo que llegó es de antes de la mutación: se vuelve a pedir solo.
+    await vi.waitFor(() => expect(urls().filter((u) => u === "organizations/o1")).toHaveLength(2));
+    await vi.waitFor(() => expect(c.getSnapshot().status["org:o1"]).toMatchObject({ loaded: true, stale: false }));
   });
 
   it("support:<id> no pide nada a la API si el id no es un uuid", async () => {

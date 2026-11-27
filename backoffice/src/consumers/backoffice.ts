@@ -245,8 +245,12 @@ async function fetchResource(key: string): Promise<Patch> {
     }
     case "organizations": {
       // shortcut: carga la lista completa; pasar a filtros de servidor cuando haya más de unas 1000 filas.
-      // Orden fijo: el de por defecto (último acceso) cambia entre páginas y saltaría filas.
-      const list = await apiAll<ApiOrganization>("organizations", { ordering: "code" });
+      // Se pagina por code, que no cambia entre páginas (el último acceso sí, si alguien entra), y
+      // se ordena aquí como el servidor por defecto: último acceso primero, sin acceso al final.
+      const list = (await apiAll<ApiOrganization>("organizations", { ordering: "code" })).sort(
+        (a, b) =>
+          (b.last_access_at ?? "").localeCompare(a.last_access_at ?? "") || a.code.localeCompare(b.code),
+      );
       const organizations = list.map((o) => adaptOrganization(o, now));
       return () => ({ organizations, organizationTotals: totalsOf(organizations) });
     }
@@ -381,7 +385,8 @@ function load(key: string): Promise<void> {
     )
     .finally(() => {
       inflight.delete(key);
-      dirty.delete(key);
+      // Invalidado durante el vuelo: la vista ya estaba esperando y no volvería a pedirlo.
+      if (dirty.delete(key)) void load(key);
     });
   inflight.set(key, run);
   return run;
