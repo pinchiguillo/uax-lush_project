@@ -138,3 +138,34 @@ class ReceptionTests(ReceptionCase):
         url = f"/api/receptions/{reception.uuid}"
         self.assertEqual(self.client.post(f"{url}/confirm", self.confirm_body(reception), format="json").status_code, 403)
         self.assertEqual(self.client.post(f"{url}/incident", {"reason": "x"}, format="json").status_code, 403)
+
+
+class ReceptionImmutabilityTests(ReceptionCase):
+    def test_patch_of_a_received_reception_is_400_and_changes_nothing(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        self.client.post(f"/api/receptions/{reception.uuid}/confirm", self.confirm_body(reception), format="json")
+        url = f"/api/receptions/{reception.uuid}"
+        self.assertEqual(self.client.patch(url, {"code": "NEW"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(url, {"warehouse": str(self.other.uuid)}, format="json").status_code, 400)
+        reception.refresh_from_db()
+        self.assertEqual((reception.code, reception.warehouse, reception.status), ("RC-1", self.wh, ReceptionStatus.RECEIVED))
+
+    def test_update_and_delete_recheck_the_status_on_the_locked_row(self):
+        from unittest import mock
+
+        from receiving.api import ReceptionViewSet
+
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        url = f"/api/receptions/{reception.uuid}"
+        original = ReceptionViewSet.get_object
+
+        def get_then_receive(view):
+            obj = original(view)
+            Reception.objects.filter(pk=obj.pk).update(status=ReceptionStatus.RECEIVED)
+            return obj
+
+        with mock.patch.object(ReceptionViewSet, "get_object", get_then_receive):
+            self.assertEqual(self.client.patch(url, {"code": "NEW"}, format="json").status_code, 400)
+            self.assertEqual(self.client.delete(url).status_code, 400)
+        reception.refresh_from_db()
+        self.assertEqual((reception.code, reception.status), ("RC-1", ReceptionStatus.RECEIVED))

@@ -31,10 +31,18 @@ class TransferSvc:
     @transaction.atomic
     def confirm(self, transfer: Transfer, actor) -> Transfer:
         locked = self._locked(transfer, TransferStatus.DRAFT)
+        products = locked.lines.values_list("product_id", flat=True)
+        self._lock_locations(
+            StockItem.objects.in_warehouse(locked.source_warehouse_id).filter(product__in=products)
+            .values_list("location_id", flat=True)
+        )
+        for line in locked.lines.select_related("target_location__zone"):
+            if line.target_location.zone.warehouse_id != locked.target_warehouse_id:
+                raise DomainError(f"Location {line.target_location.code} is not in the target warehouse")
         issues = self.validate_lines(locked)
         if any(issue["level"] == "error" for issue in issues):
             raise serializers.ValidationError({"issues": issues})
-        # shortcut: reserve reserves each line in a single location; split across locations when a line exceeds the largest one.
+        # shortcut: cada línea se reserva en una sola ubicación, se reparte entre varias cuando una línea supera a la mayor.
         for line in locked.lines.select_related("product").order_by("pk"):
             line.reserved_item = self._stock.reserve(
                 warehouse=locked.source_warehouse, product=line.product, quantity=line.quantity
@@ -45,6 +53,7 @@ class TransferSvc:
     @transaction.atomic
     def pick_up(self, transfer: Transfer, actor) -> Transfer:
         locked = self._locked(transfer, TransferStatus.CONFIRMED)
+        self._lock_reserved(locked)
         for line in locked.lines.select_related("reserved_item").order_by("pk"):
             self._stock.consume_reserved(
                 item=line.reserved_item, quantity=line.quantity, actor=actor, reference=locked.code,
@@ -73,11 +82,22 @@ class TransferSvc:
         if locked.status not in (TransferStatus.DRAFT, TransferStatus.CONFIRMED):
             raise DomainError(f"The transfer is {locked.status} and cannot be cancelled")
         if locked.status == TransferStatus.CONFIRMED:
+            self._lock_reserved(locked)
             for line in locked.lines.select_related("reserved_item").order_by("pk"):
                 self._stock.release(item=line.reserved_item, quantity=line.quantity)
         return self._finish(locked, TransferStatus.CANCELLED, "transfer.cancel", actor, locked.source_warehouse_id)
 
     # -------------------------------------------------------------- auxiliares
+    def _lock_locations(self, ids) -> None:
+        # Todas las ubicaciones de golpe y en orden de clave primaria: bloquearlas línea a línea
+        # interbloquearía dos traspasos que las tocan en orden contrario (y sería un 500).
+        self._stock._lock_locations(ids)
+
+    def _lock_reserved(self, transfer: Transfer) -> None:
+        self._lock_locations(
+            transfer.lines.exclude(reserved_item=None).values_list("reserved_item__location_id", flat=True)
+        )
+
     @staticmethod
     def _locked(transfer: Transfer, expected: str) -> Transfer:
         locked = (

@@ -182,3 +182,50 @@ class TransferTests(TransferCase):
             movement_type=MovementType.TRANSFER_IN,
         )
         self.assertEqual(entry.movement_type, MovementType.TRANSFER_IN)
+
+
+class TransferImmutabilityTests(TransferCase):
+    def test_patch_or_delete_of_a_confirmed_transfer_is_400_and_changes_nothing(self):
+        transfer = self.transfer("4")
+        self.act(transfer, "confirm")
+        url = f"/api/transfers/{transfer.uuid}"
+        self.assertEqual(self.client.patch(url, {"carrier": "X"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(url, {"target_warehouse": str(self.src.uuid)}, format="json").status_code, 400)
+        self.assertEqual(self.client.delete(url).status_code, 400)
+        transfer.refresh_from_db()
+        self.assertEqual((transfer.carrier, transfer.target_warehouse, transfer.status), ("", self.dst, TransferStatus.CONFIRMED))
+
+    def test_update_and_delete_recheck_the_status_on_the_locked_row(self):
+        from unittest import mock
+
+        from transfers.api import TransferViewSet
+
+        transfer = self.transfer("4")
+        url = f"/api/transfers/{transfer.uuid}"
+        original = TransferViewSet.get_object
+
+        def get_then_confirm(view):
+            obj = original(view)  # lo lee en DRAFT y, antes de escribir, otra petición lo confirma
+            Transfer.objects.filter(pk=obj.pk).update(status=TransferStatus.CONFIRMED)
+            return obj
+
+        with mock.patch.object(TransferViewSet, "get_object", get_then_confirm):
+            self.assertEqual(self.client.patch(url, {"carrier": "X"}, format="json").status_code, 400)
+            self.assertEqual(self.client.delete(url).status_code, 400)
+        transfer.refresh_from_db()
+        self.assertEqual((transfer.carrier, transfer.status), ("", TransferStatus.CONFIRMED))
+
+    def test_changing_the_target_warehouse_revalidates_existing_lines(self):
+        transfer = self.transfer("4")
+        third = make_warehouse("THR", self.org)
+        make_member(user := make_user("all"), self.org, OrgRole.ADMINISTRATOR)
+        self.login(user)
+        response = self.client.patch(f"/api/transfers/{transfer.uuid}", {"target_warehouse": str(third.uuid)}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("target_location", response.json()["lines"][0])
+
+    def test_confirm_rechecks_that_target_locations_are_in_the_target_warehouse(self):
+        transfer = self.transfer("4")
+        transfer.lines.update(target_location=self.src_loc)
+        self.assertEqual(self.act(transfer, "confirm").status_code, 400)
+        self.assertEqual(self.source_item().reserved, 0)

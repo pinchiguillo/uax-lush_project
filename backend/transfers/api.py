@@ -1,6 +1,7 @@
 """Capa HTTP de los traspasos. Las líneas van anidadas y el estado solo lo cambian las acciones."""
 from decimal import Decimal
 
+from django.db import transaction
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
@@ -63,9 +64,12 @@ class TransferViewSet(OrgViewSet):
 
     def perform_destroy(self, instance):
         # Borrar un traspaso con reservas o stock en camino dejaría ese stock sin dueño.
-        if instance.status != TransferStatus.DRAFT:
-            raise DomainError("Only a draft transfer can be deleted")
-        super().perform_destroy(instance)
+        # Se comprueba sobre la fila bloqueada: una acción pudo cambiar el estado tras leerla.
+        with transaction.atomic():
+            locked = Transfer.objects.select_for_update(of=("self",)).get(pk=instance.pk)
+            if locked.status != TransferStatus.DRAFT:
+                raise DomainError("Only a draft transfer can be deleted")
+            super().perform_destroy(locked)
 
     def _act(self, request, role, side, method):
         transfer = self.get_object()

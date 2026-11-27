@@ -116,19 +116,34 @@ class DocumentSerializer(UuidSerializer):
         # Las líneas no son un campo del modelo: se apartan para que la validación de restricciones no las vea.
         lines = attrs.pop("lines", None)
         attrs = super().validate(attrs)
+        if self.instance is not None:
+            self._check_editable(self.instance)
+        warehouse = attrs.get(self.warehouse_field) or getattr(self.instance, self.warehouse_field, None)
         if lines is not None:
-            if self.instance is not None and self.instance.status != self.editable_status:
-                raise serializers.ValidationError({"lines": [f"Lines can only be edited while {self.editable_status}."]})
-            warehouse = attrs.get(self.warehouse_field) or getattr(self.instance, self.warehouse_field, None)
-            errors = [
-                {self.location_field: ["The location is not in the warehouse of the document."]}
-                if (loc := line.get(self.location_field)) and loc.zone.warehouse_id != warehouse.pk else {}
-                for line in lines
-            ]
-            if any(errors):
-                raise serializers.ValidationError({"lines": errors})
+            locations = [line.get(self.location_field) for line in lines]
+        elif self.instance is not None and self.warehouse_field in attrs:
+            # Si cambia el almacén sin mandar líneas, las que ya hay deben caber en el nuevo.
+            locations = [getattr(line, self.location_field) for line in self.instance.lines.select_related(
+                f"{self.location_field}__zone")]
+        else:
+            return attrs
+        errors = [
+            {self.location_field: ["The location is not in the warehouse of the document."]}
+            if loc and loc.zone.warehouse_id != warehouse.pk else {}
+            for loc in locations
+        ]
+        if any(errors):
+            raise serializers.ValidationError({"lines": errors})
+        if lines is not None:
             attrs["lines"] = lines
         return attrs
+
+    def _check_editable(self, document):
+        # Fuera de su estado editable el documento es inmutable: lo cambian solo las acciones.
+        if document.status != self.editable_status:
+            raise serializers.ValidationError(
+                {"non_field_errors": [f"The document can only be edited while {self.editable_status}."]}
+            )
 
     @transaction.atomic
     def create(self, validated_data):
@@ -140,7 +155,11 @@ class DocumentSerializer(UuidSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         lines = validated_data.pop("lines", None)
-        document = super().update(instance, validated_data)
+        # El objeto de la petición se leyó sin bloqueo: una acción pudo cambiar el estado desde entonces.
+        # Se reescribe la fila bloqueada, no una copia vieja.
+        locked = type(instance).objects.select_for_update(of=("self",)).get(pk=instance.pk)
+        self._check_editable(locked)
+        document = super().update(locked, validated_data)
         if lines is not None:
             document.lines.all().delete()
             self._write_lines(document, lines)
