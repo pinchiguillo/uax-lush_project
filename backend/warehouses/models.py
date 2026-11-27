@@ -15,7 +15,8 @@ class Warehouse(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["organization", "code"], name="warehouse_code_unique_per_org"),
+            models.UniqueConstraint(fields=["organization", "code"], name="warehouse_code_unique_per_org",
+                violation_error_message="A warehouse with this code already exists in the organization."),
         ]
 
     def __str__(self) -> str:
@@ -39,7 +40,8 @@ class Zone(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["warehouse", "name"], name="zone_name_unique_per_warehouse"),
+            models.UniqueConstraint(fields=["warehouse", "name"], name="zone_name_unique_per_warehouse",
+                violation_error_message="This warehouse already has a zone with this name."),
         ]
 
     def __str__(self) -> str:
@@ -71,14 +73,18 @@ class Location(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["organization", "code"], name="location_code_unique_per_org"),
+            models.UniqueConstraint(fields=["organization", "code"], name="location_code_unique_per_org",
+                violation_error_message="A location with this code already exists in the organization."),
             # Regla de negocio del UC-12: un bloqueo siempre tiene un motivo.
             models.CheckConstraint(
                 condition=Q(status="AVAILABLE") | ~Q(block_reason=""),
                 name="location_block_needs_reason",
+                violation_error_message="A blocked location needs a reason.",
             ),
-            models.CheckConstraint(condition=Q(max_weight_kg__gt=0), name="location_weight_positive"),
-            models.CheckConstraint(condition=Q(volume_m3__gt=0), name="location_volume_positive"),
+            models.CheckConstraint(condition=Q(max_weight_kg__gt=0), name="location_weight_positive",
+                violation_error_message="The maximum weight must be greater than zero."),
+            models.CheckConstraint(condition=Q(volume_m3__gt=0), name="location_volume_positive",
+                violation_error_message="The volume must be greater than zero."),
         ]
 
     def __str__(self) -> str:

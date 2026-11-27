@@ -113,9 +113,16 @@ class RequireAdmin:
 
 # --- Sesión ---
 
+class OwnOrganizationField(serializers.SlugRelatedField):
+    """Solo ofrece las organizaciones de la persona: un uuid ajeno es "no existe", igual que uno inventado."""
+
+    def get_queryset(self):
+        return Organization.objects.filter(memberships__user=self.context["request"].user)
+
+
 class MeSerializer(serializers.ModelSerializer):
-    last_organization = serializers.SlugRelatedField(
-        slug_field="uuid", queryset=Organization.objects.all(), allow_null=True, required=False
+    last_organization = OwnOrganizationField(
+        slug_field="uuid", allow_null=True, required=False, queryset=Organization.objects.none()
     )
 
     class Meta:
@@ -128,15 +135,62 @@ class MeSerializer(serializers.ModelSerializer):
         return org
 
 
+class OrganizationBriefSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    name = serializers.CharField()
+    logo_url = serializers.CharField(allow_null=True)
+
+
+class MeWarehouseSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    code = serializers.CharField()
+    name = serializers.CharField()
+    # Rol efectivo: NONE, un rol de almacén o ADMINISTRATOR (lo es en todos); por eso no es un enum.
+    role = serializers.CharField()
+
+
+class MeMembershipSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    organization = OrganizationBriefSerializer()
+    role = serializers.ChoiceField(choices=OrgRole.choices)
+    job_title = serializers.CharField()
+    last_access_at = serializers.DateTimeField(allow_null=True)
+    warehouses = MeWarehouseSerializer(many=True)
+
+
+class MePendingInvitationSerializer(serializers.Serializer):
+    uuid = serializers.UUIDField()
+    organization = OrganizationBriefSerializer()
+    role = serializers.ChoiceField(choices=OrgRole.choices)
+    expires_at = serializers.DateTimeField()
+    created_at = serializers.DateTimeField()
+
+
+class MeResponseSerializer(serializers.Serializer):
+    """Lo que devuelven GET y PATCH de /api/me (me_payload)."""
+
+    uuid = serializers.UUIDField()
+    username = serializers.CharField()
+    email = serializers.CharField()
+    first_name = serializers.CharField()
+    last_name = serializers.CharField()
+    auto_enter_last_organization = serializers.BooleanField()
+    last_organization = serializers.UUIDField(allow_null=True)
+    memberships = MeMembershipSerializer(many=True)
+    pending_invitations = MePendingInvitationSerializer(many=True)
+
+
 class MeView(APIView):
     permission_classes = [IsAuthenticated]
     serializer_class = MeSerializer
 
+    @extend_schema(responses=MeResponseSerializer)
     def get(self, request):
         return Response(me_payload(request.user))
 
+    @extend_schema(request=MeSerializer, responses=MeResponseSerializer)
     def patch(self, request):
-        serializer = MeSerializer(request.user, data=request.data, partial=True)
+        serializer = MeSerializer(request.user, data=request.data, partial=True, context={"request": request})
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(me_payload(request.user))

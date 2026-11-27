@@ -14,7 +14,8 @@ class Category(models.Model):
     class Meta:
         verbose_name_plural = "categories"
         constraints = [
-            models.UniqueConstraint(fields=["organization", "name"], name="category_name_unique_per_org"),
+            models.UniqueConstraint(fields=["organization", "name"], name="category_name_unique_per_org",
+                violation_error_message="A category with this name already exists in the organization."),
         ]
 
     def __str__(self) -> str:
@@ -28,7 +29,8 @@ class Supplier(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["organization", "name"], name="supplier_name_unique_per_org"),
+            models.UniqueConstraint(fields=["organization", "name"], name="supplier_name_unique_per_org",
+                violation_error_message="A supplier with this name already exists in the organization."),
         ]
 
     def __str__(self) -> str:
@@ -57,17 +59,21 @@ class Product(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=Q(unit_cost__isnull=True) | Q(unit_cost__gte=0), name="product_unit_cost_not_negative"
+                condition=Q(unit_cost__isnull=True) | Q(unit_cost__gte=0), name="product_unit_cost_not_negative",
+                violation_error_message="The unit cost cannot be negative."
             ),
             # El índice exacto sirve para las búsquedas. El de Upper hace que "ab-1" y "AB-1"
             # sean el mismo SKU dentro de la organización, como ya supone matches_sku.
-            models.UniqueConstraint(fields=["organization", "sku"], name="product_sku_unique_per_org"),
+            models.UniqueConstraint(fields=["organization", "sku"], name="product_sku_unique_per_org",
+                violation_error_message="A product with this SKU already exists in the organization."),
             models.UniqueConstraint(
-                Upper("sku"), "organization", name="product_sku_unique_ignoring_case_per_org"
+                Upper("sku"), "organization", name="product_sku_unique_ignoring_case_per_org",
+                violation_error_message="A product with this SKU already exists in the organization."
             ),
             models.CheckConstraint(
                 condition=Q(ean="") | Q(ean__regex=r"^[0-9]{8,14}$"),
                 name="product_ean_is_digits",
+                violation_error_message="The EAN must have between 8 and 14 digits.",
             ),
         ]
 
@@ -91,7 +97,8 @@ class Lot(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["product", "lot_code"], name="lot_code_unique_per_product"),
+            models.UniqueConstraint(fields=["product", "lot_code"], name="lot_code_unique_per_product",
+                violation_error_message="This product already has a lot with this code."),
         ]
 
     def __str__(self) -> str:

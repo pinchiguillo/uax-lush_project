@@ -10,6 +10,7 @@ from PIL import Image
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
+from common.images import replace_image
 from common.testing import make_member, make_organization, make_product, make_user
 from organizations.models import OrgRole
 
@@ -162,6 +163,43 @@ class ImageTests(APITestCase):
     def test_other_organization_product_is_404_and_stores_nothing(self):
         other = make_product("SKU-9", organization=make_organization("Other"))
         self.assertEqual(self.put(f"/api/products/{other.uuid}/image", image_file()).status_code, 404)
+        self.assertEqual(stored(), [])
+
+    def test_product_image_put_delete_of_other_org_is_404(self):
+        other = make_product("SKU-9", organization=make_organization("Other"))
+        other.image = default_storage.save("products/theirs.png", ContentFile(b"x"))
+        other.save()
+        path = f"/api/products/{other.uuid}/image"
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.put(path, image_file()).status_code, 404)
+            self.assertEqual(self.client.delete(path).status_code, 404)
+        other.refresh_from_db()
+        self.assertEqual(other.image.name, "products/theirs.png")
+        self.assertEqual(stored(), ["products/theirs.png"])
+
+    def test_logo_delete_is_204_removes_file_and_audits(self):
+        self.put(self.logo_path, image_file())
+        self.org.refresh_from_db()
+        name = self.org.logo.name
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.delete(self.logo_path).status_code, 204)
+        self.org.refresh_from_db()
+        self.assertFalse(self.org.logo)
+        self.assertFalse(default_storage.exists(name))
+        self.assertTrue(AuditLog.objects.filter(action="organization.logo.delete").exists())
+
+    def test_deleting_a_product_deletes_its_image(self):
+        self.put(self.image_path, image_file())
+        self.product.refresh_from_db()
+        name = self.product.image.name
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.delete(f"/api/products/{self.product.uuid}").status_code, 204)
+        self.assertFalse(default_storage.exists(name))
+
+    def test_failed_transaction_removes_the_new_image(self):
+        with mock.patch.object(type(self.product), "save", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                replace_image(self.product, "image", image_file(), "products")
         self.assertEqual(stored(), [])
 
     def test_organization_itself_cannot_be_put_or_deleted(self):

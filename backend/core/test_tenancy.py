@@ -202,6 +202,20 @@ class SchemaTests(APITestCase):
     def test_schema_validates(self):
         call_command("spectacular", "--validate", "--fail-on-warn", stdout=StringIO(), stderr=StringIO())
 
+    def test_me_schema_describes_memberships(self):
+        self.client.force_login(make_user())
+        schema = self.client.get("/api/schema").content.decode()
+        import yaml
+        doc = yaml.safe_load(schema)
+        me = doc["components"]["schemas"]["MeResponse"]
+        self.assertEqual(
+            set(me["properties"]),
+            {"uuid", "username", "email", "first_name", "last_name", "auto_enter_last_organization",
+             "last_organization", "memberships", "pending_invitations"},
+        )
+        ref = doc["paths"]["/api/me"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
+        self.assertTrue(ref.endswith("/MeResponse"))
+
     def test_schema_route_needs_a_session(self):
         self.assertIn(self.client.get("/api/schema").status_code, (401, 403))
         self.client.force_login(make_user())

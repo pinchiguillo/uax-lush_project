@@ -8,7 +8,7 @@ from copy import copy
 from django.core.exceptions import NON_FIELD_ERRORS
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import F, ProtectedError, RestrictedError, UniqueConstraint
+from django.db.models import CheckConstraint, F, ProtectedError, Q, RestrictedError, UniqueConstraint
 from drf_spectacular.openapi import AutoSchema
 from drf_spectacular.utils import OpenApiParameter
 from rest_framework import serializers, status, viewsets
@@ -39,8 +39,9 @@ class UuidRelatedField(serializers.SlugRelatedField):
     def get_queryset(self):
         qs = super().get_queryset()
         # Sin esto se podría enlazar un objeto de otra organización conociendo su uuid.
+        # Sin cabecera (sin `access`) no hay organización de referencia: cierra y no ofrece nada.
         access = getattr(self.context.get("request"), "access", None)
-        return scoped(qs, access) if access else qs
+        return scoped(qs, access) if access else qs.none()
 
 
 class UuidSerializer(serializers.ModelSerializer):
@@ -72,17 +73,22 @@ class UuidSerializer(serializers.ModelSerializer):
 
     @staticmethod
     def _move_unique_errors_to_field(candidate, errors):
-        """Un UNIQUE que, sin la organización, afecta a un solo campo se informa en ese campo.
+        """Una restricción que, sin la organización, afecta a un solo campo se informa en ese campo.
 
-        Django solo lo hace con los UNIQUE de un único campo; los de (organización, campo) y los
-        de expresión (Upper) salen como errores del objeto entero.
+        Django solo lo hace con los UNIQUE de un único campo; los de (organización, campo), los
+        de expresión (Upper) y los CHECK salen como errores del objeto entero.
         """
         for constraint in candidate._meta.constraints:
-            if not isinstance(constraint, UniqueConstraint) or NON_FIELD_ERRORS not in errors:
+            if NON_FIELD_ERRORS not in errors:
                 continue
-            names = set(constraint.fields) | {
-                e.name for expr in constraint.expressions for e in _field_refs(expr)
-            }
+            if isinstance(constraint, UniqueConstraint):
+                names = set(constraint.fields) | {
+                    e.name for expr in constraint.expressions for e in _field_refs(expr)
+                }
+            elif isinstance(constraint, CheckConstraint):
+                names = _condition_fields(constraint.condition)
+            else:
+                continue
             names.discard("organization")
             if len(names) != 1:
                 continue
@@ -94,6 +100,20 @@ class UuidSerializer(serializers.ModelSerializer):
                 errors[NON_FIELD_ERRORS] = [m for m in errors[NON_FIELD_ERRORS] if m not in message]
                 if not errors[NON_FIELD_ERRORS]:
                     del errors[NON_FIELD_ERRORS]
+
+
+def _condition_fields(q):
+    """Los campos que nombra una condición Q, también los de F() (p. ej. max >= F("min"))."""
+    names = set()
+    for child in q.children:
+        if isinstance(child, Q):
+            names |= _condition_fields(child)
+        else:
+            lookup, value = child
+            names.add(lookup.split("__")[0])
+            if isinstance(value, F):
+                names.add(value.name)
+    return names
 
 
 def _field_refs(expression):

@@ -110,9 +110,12 @@ class StockPolicy(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["product", "warehouse"], name="stockpolicy_unique_pair"),
-            models.CheckConstraint(condition=Q(min_qty__gte=0), name="stockpolicy_min_not_negative"),
-            models.CheckConstraint(condition=Q(max_qty__gte=F("min_qty")), name="stockpolicy_max_not_below_min"),
+            models.UniqueConstraint(fields=["product", "warehouse"], name="stockpolicy_unique_pair",
+                violation_error_message="This product already has a stock policy in this warehouse."),
+            models.CheckConstraint(condition=Q(min_qty__gte=0), name="stockpolicy_min_not_negative",
+                violation_error_message="The minimum quantity cannot be negative."),
+            models.CheckConstraint(condition=Q(max_qty__gte=F("min_qty")), name="stockpolicy_max_not_below_min",
+                violation_error_message="The maximum quantity cannot be below the minimum."),
         ]
 
     def is_below_min(self, quantity: Decimal) -> bool:
@@ -211,6 +214,8 @@ class StockAdjustment(models.Model):
 
     class Meta:
         constraints = [
-            models.CheckConstraint(condition=~Q(delta=0), name="adjustment_delta_not_zero"),
-            models.CheckConstraint(condition=~Q(justification=""), name="adjustment_justification_not_blank"),
+            models.CheckConstraint(condition=~Q(delta=0), name="adjustment_delta_not_zero",
+                violation_error_message="The adjustment cannot be zero."),
+            models.CheckConstraint(condition=~Q(justification=""), name="adjustment_justification_not_blank",
+                violation_error_message="The adjustment needs a justification."),
         ]

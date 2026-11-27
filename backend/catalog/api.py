@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
 from common.api import OrgViewSet, UuidSerializer
-from common.images import clear_image, replace_image
+from common.images import clear_image, delete_after_commit, replace_image
 from common.storage import signed_url
 from organizations.models import OrgRole
 from organizations.services import audit
@@ -61,6 +61,12 @@ class ProductViewSet(OrgViewSet):
     write_role = OrgRole.MANAGER
     queryset = Product.objects.select_related("category", "supplier").order_by("sku")
     serializer_class = ProductSerializer
+
+    def perform_destroy(self, instance):
+        name = instance.image.name
+        super().perform_destroy(instance)
+        # Solo si el borrado se confirma; si falla (p. ej. PROTECT), la imagen se queda.
+        delete_after_commit(name)
 
     @extend_schema(
         request={"multipart/form-data": {

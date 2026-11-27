@@ -42,7 +42,7 @@ def store_image(upload, prefix: str) -> str:
     return default_storage.save(f"{prefix}/{uuid4().hex}.{EXTENSIONS[fmt]}", upload)
 
 
-def _delete_after_commit(name):
+def delete_after_commit(name):
     if name:
         transaction.on_commit(lambda: default_storage.delete(name))
 
@@ -50,9 +50,15 @@ def _delete_after_commit(name):
 def replace_image(instance, field: str, upload, prefix: str):
     """Guarda la nueva y borra la anterior solo cuando la transacción se confirma."""
     previous = getattr(instance, field).name
-    setattr(instance, field, store_image(upload, prefix))
-    instance.save(update_fields=[field])
-    _delete_after_commit(previous)
+    new = store_image(upload, prefix)
+    try:
+        setattr(instance, field, new)
+        instance.save(update_fields=[field])
+    except BaseException:
+        # Si el guardado falla (o la transacción se revierte), la clave nueva quedaría huérfana.
+        default_storage.delete(new)
+        raise
+    delete_after_commit(previous)
 
 
 def clear_image(instance, field: str) -> bool:
@@ -62,5 +68,5 @@ def clear_image(instance, field: str) -> bool:
         return False
     setattr(instance, field, None)
     instance.save(update_fields=[field])
-    _delete_after_commit(previous)
+    delete_after_commit(previous)
     return True

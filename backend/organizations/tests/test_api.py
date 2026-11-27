@@ -1,5 +1,6 @@
 """Sesión, organizaciones, miembros, invitaciones, ajustes y cambios legales."""
 from datetime import timedelta
+from uuid import uuid4
 
 from django.core import mail
 from django.test import override_settings
@@ -114,6 +115,9 @@ class MeTests(ApiCase):
         response = self.client.patch("/api/me", {"last_organization": str(other.uuid)}, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertIn("last_organization", response.json())
+        # Igual que un uuid inventado: no revela si la organización existe.
+        invented = self.client.patch("/api/me", {"last_organization": str(uuid4())}, format="json")
+        self.assertEqual(response.json().keys(), invented.json().keys())
 
 
 class OrganizationTests(ApiCase):

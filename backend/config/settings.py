@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+from corsheaders.defaults import default_headers
 from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -60,6 +61,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'corsheaders',
     'rest_framework',
     'drf_spectacular',
     'core',
@@ -79,10 +81,19 @@ INSTALLED_APPS = [
 # Enlace a la app en los correos (invitaciones).
 APP_PUBLIC_URL = os.environ.get('APP_PUBLIC_URL', 'http://localhost:5190')
 
+# CORS: lista cerrada de orígenes (coma), vacía por defecto; nunca CORS_ALLOW_ALL_ORIGINS.
+# Sin credenciales: la API usa Bearer, no cookies.
+CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS', '').split(',') if o.strip()]
+CORS_ALLOW_CREDENTIALS = False
+CORS_ALLOW_HEADERS = (*default_headers, 'x-organization')
+
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Antes de CommonMiddleware y de cualquier cosa que pueda responder: el preflight
+    # (OPTIONS) no lleva token y lo contesta este middleware.
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',

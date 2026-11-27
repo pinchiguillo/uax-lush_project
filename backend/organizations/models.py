@@ -48,7 +48,8 @@ class Membership(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["user", "organization"], name="membership_unique_per_user_and_org"),
+            models.UniqueConstraint(fields=["user", "organization"], name="membership_unique_per_user_and_org",
+                violation_error_message="The user is already a member of the organization."),
         ]
 
 
@@ -59,7 +60,8 @@ class WarehouseAccess(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["membership", "warehouse"], name="access_unique_per_membership_warehouse"),
+            models.UniqueConstraint(fields=["membership", "warehouse"], name="access_unique_per_membership_warehouse",
+                violation_error_message="The member already has access to this warehouse."),
         ]
 
 
@@ -89,6 +91,7 @@ class Invitation(models.Model):
                 fields=["organization", "email"],
                 condition=Q(status="PENDING"),
                 name="invitation_one_pending_per_org_email",
+                violation_error_message="There is already a pending invitation for this email.",
             ),
         ]
 

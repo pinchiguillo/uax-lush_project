@@ -1,7 +1,8 @@
 """Aislamiento de la API entre organizaciones y entre almacenes, y roles de escritura."""
 from decimal import Decimal
 
-from django.urls import get_resolver
+from django.urls import get_resolver, resolve
+from rest_framework import serializers
 from rest_framework.test import APITestCase
 
 from alerts.models import Alert
@@ -104,15 +105,33 @@ class CrossOrganizationTests(IsolationTestCase):
             row = rows[parts[2]]  # un KeyError aquí es un recurso nuevo sin fila de prueba
             with self.subTest(path=path):
                 if len(parts) == 4:
+                    detail = f"/api/{parts[2]}/{row.uuid}"
+                    view = resolve(detail).func.cls
+                    # Los de solo lectura rechazan la escritura con 405 antes de buscar el objeto;
+                    # los editables la buscan en la organización activa y no la encuentran (404).
+                    handler = {"get": "retrieve", "patch": "partial_update", "delete": "destroy"}
                     for method in ("get", "patch", "delete"):
-                        response = getattr(self.client, method)(f"/api/{parts[2]}/{row.uuid}")
-                        # Los de solo lectura rechazan la escritura con 405 antes de buscar el objeto.
-                        self.assertIn(response.status_code, (404, 405) if method != "get" else (404,), method)
+                        response = getattr(self.client, method)(detail)
+                        writable = (
+                            method == "get"
+                            or view.write_role is not None
+                            and method in view.http_method_names and hasattr(view, handler[method])
+                        )
+                        self.assertEqual(response.status_code, 404 if writable else 405, method)
                 else:
                     listing = self.client.get(path)
                     self.assertEqual(listing.status_code, 200)
                     self.assertNotIn(str(row.uuid), listing.content.decode())
         self.assertEqual(seen, set(rows))
+
+    def test_detail_get_succeeds_for_members_invitations_and_legal_requests(self):
+        rows = self.rows_of_a()
+        self.login(self.a, OrgRole.ADMINISTRATOR)
+        for resource in ("members", "invitations", "legal-change-requests"):
+            with self.subTest(resource=resource):
+                response = self.client.get(f"/api/{resource}/{rows[resource].uuid}")
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json()["uuid"], str(rows[resource].uuid))
 
     def test_nested_actions_with_uuids_of_another_org_are_404_and_change_nothing(self):
         rows = self.rows_of_a()
@@ -184,6 +203,32 @@ class CrossOrganizationTests(IsolationTestCase):
         self.assertEqual(self.client.post("/api/products", body, format="json").status_code, 201)
         response = self.client.post("/api/products", body, format="json")
         self.assertEqual((response.status_code, "sku" in response.json()), (400, True))
+
+
+class ConstraintMessageTests(IsolationTestCase):
+    def test_repeated_sku_message_has_no_constraint_name(self):
+        make_product("SKU-1", self.a)
+        self.login(self.a, OrgRole.ADMINISTRATOR)
+        response = self.client.post("/api/products", {"sku": "sku-1", "name": "X"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"sku": ["A product with this SKU already exists in the organization."]})
+
+    def test_negative_unit_cost_is_reported_on_unit_cost(self):
+        self.login(self.a, OrgRole.ADMINISTRATOR)
+        response = self.client.post("/api/products", {"sku": "S", "name": "X", "unit_cost": "-1"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"unit_cost": ["The unit cost cannot be negative."]})
+
+    def test_related_field_without_access_is_empty(self):
+        from common.api import UuidRelatedField
+
+        category = Category.objects.create(organization=self.a, name="Cat")
+
+        class Probe(serializers.Serializer):
+            category = UuidRelatedField(queryset=Category.objects.all())
+
+        field = Probe(context={}).fields["category"]
+        self.assertFalse(field.get_queryset().filter(pk=category.pk).exists())
 
 
 class RoleTests(IsolationTestCase):
