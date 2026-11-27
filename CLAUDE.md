@@ -6,7 +6,7 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 
 ## Estructura
 
-- `app/`, `backoffice/` y `auth/`: frontends Vite. `auth/` no tiene imagen: se entrega como estáticos.
+- `app/`, `backoffice/` y `auth/`: frontends Vite. `app/` y `auth/` no tienen imagen: se entregan como estáticos.
 - `backend/`: API Django + DRF (la usan app, auth y backoffice).
 - `infrastructure/`: `compose.yml` de desarrollo y `terraform/` de producción.
 - `Makefile`: punto de entrada de todos los flujos. Usa siempre `make`, no comandos sueltos.
