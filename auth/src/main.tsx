@@ -5,7 +5,8 @@ import { App } from "./App";
 import "./index.css";
 
 const root = document.getElementById("root");
-if (root) {
+// Anti-clickjacking: auth no se monta dentro de un iframe.
+if (root && window.top === window.self) {
   createRoot(root).render(
     <StrictMode>
       <BrowserRouter>
