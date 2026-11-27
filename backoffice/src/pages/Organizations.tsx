@@ -10,6 +10,7 @@ import {
 import { AddOrganizationDialog } from "../components/AddOrganizationDialog";
 import { initials, useDebouncedAnnouncement } from "../components/helpers";
 import { useBackoffice } from "../consumers/backoffice";
+import { useCan } from "../consumers/roles";
 import { filterOrganizations, isNearLimit } from "../consumers/filters";
 import { statusPill } from "../consumers/status";
 import type { OrganizationStatus } from "../types";
@@ -28,6 +29,7 @@ const TABS: { key: "" | OrganizationStatus; label: string; total: "Todas" | Orga
 
 export function Organizations() {
   const { organizations, organizationTotals, accountManagers } = useBackoffice();
+  const can = useCan();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState("");
   const [plan, setPlan] = useState("");
@@ -144,14 +146,16 @@ export function Organizations() {
             ].filter((f): f is string => Boolean(f))}
             rows={exportRows}
           />
-          <button
-            className="es-btn es-btn--primary"
-            type="button"
-            onClick={() => setAdding(true)}
-          >
-            <EsIcon name="plus" />
-            Añadir organización
-          </button>
+          {can("createOrganization") && (
+            <button
+              className="es-btn es-btn--primary"
+              type="button"
+              onClick={() => setAdding(true)}
+            >
+              <EsIcon name="plus" />
+              Añadir organización
+            </button>
+          )}
         </div>
       </div>
 

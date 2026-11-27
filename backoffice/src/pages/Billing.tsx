@@ -6,6 +6,7 @@ import { EsNotice, EsStatMore, EsTabs, EsToast, ExportAction } from "../componen
 import { eur, usePopover } from "../components/helpers";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { filterInvoices } from "../consumers/filters";
+import { useCan } from "../consumers/roles";
 import type { BillingTab as Tab } from "../consumers/filters";
 import { invoicePill, isFailing } from "../consumers/status";
 import type { InvoiceRecord } from "../types";
@@ -145,6 +146,7 @@ function MoreMenu({
 
 export function Billing() {
   const { invoices, organizations } = useBackoffice();
+  const can = useCan();
   const [params, setParams] = useSearchParams();
   const [asc, setAsc] = useState(true);
   // Anuncio del orden: solo se rellena tras activar el botón de ordenar.
@@ -457,7 +459,7 @@ export function Billing() {
                         gap: 4,
                       }}
                     >
-                      {retrying && (
+                      {retrying && can("retryInvoice") && (
                         <button
                           className="es-btn es-btn--sm"
                           type="button"

@@ -715,3 +715,49 @@ describe("arranque y permisos", () => {
     expect(html).toContain("Reintentar");
   });
 });
+
+describe("botones según el rol", () => {
+  const as = (role: string, url: string) => {
+    backofficeConsumer.seed({
+      currentStaff: { ...fixtureState().currentStaff!, roles: [role] },
+    });
+    return render(url);
+  };
+  const active = people.find((p) => p.status === "Activa")!;
+  const ficha = `/organizations/${ORG["ORG-0412"]}`;
+  const admin = (url: string) => as("staff:admin", url);
+
+  afterEach(() => backofficeConsumer.seed(fixtureState()));
+
+  it("admin ve todos los botones", () => {
+    expect(admin("/organizations")).toContain("Añadir organización");
+    const html = admin(ficha);
+    expect(html).toContain("Gestionar organización");
+    expect(html).toContain("Entrar como soporte");
+    expect(html).toContain("datos de facturación</span>");
+    expect(admin(`/people?q=${active.email}`)).toContain("Administrar");
+    expect(admin("/billing")).toContain("Reintentar ahora");
+  });
+
+  it("soporte solo ve entrar como soporte y administrar personas", () => {
+    const s = "staff:support";
+    expect(as(s, "/organizations")).not.toContain("Añadir organización");
+    const html = as(s, ficha);
+    expect(html).toContain("Entrar como soporte");
+    expect(html).not.toContain("Gestionar organización");
+    expect(html).not.toContain("datos de facturación</span>");
+    expect(as(s, `/people?q=${active.email}`)).toContain("Administrar");
+    expect(as(s, "/billing")).not.toContain("Reintentar ahora");
+  });
+
+  it("cobros ve el menú, edita la facturación y reintenta, pero no entra como soporte ni administra personas", () => {
+    const b = "staff:billing";
+    expect(as(b, "/organizations")).not.toContain("Añadir organización");
+    const html = as(b, ficha);
+    expect(html).toContain("Gestionar organización");
+    expect(html).toContain("datos de facturación</span>");
+    expect(html).not.toContain("Entrar como soporte");
+    expect(as(b, `/people?q=${active.email}`)).not.toContain("Administrar");
+    expect(as(b, "/billing")).toContain("Reintentar ahora");
+  });
+});

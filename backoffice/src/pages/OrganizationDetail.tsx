@@ -12,6 +12,7 @@ import { SuspendDialog } from "../components/SuspendDialog";
 import { eur, initials, usePopover } from "../components/helpers";
 import { EsIcon } from "../components/icons";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
+import { useCan } from "../consumers/roles";
 import { suspendBlockedMessage } from "../consumers/organizationForm";
 import { invoicePill, personPill, statusPill } from "../consumers/status";
 import type {
@@ -177,6 +178,7 @@ export function OrganizationDetail() {
   const location = useLocation();
   const navigate = useNavigate();
   const state = useBackoffice();
+  const can = useCan();
   const [tab, setTab] = useState<TabKey>("summary");
   const tabsId = useId();
   const [manage, setManage] = useState<Manage | null>(null);
@@ -224,6 +226,8 @@ export function OrganizationDetail() {
   const manageMenuId = useId();
   const restoreFocus = useRef(false);
 
+  // Sin ninguna acción permitida el menú «Gestionar» no se pinta.
+  const hasManage = (["plan", "ownerTransfer", "export", "suspend"] as const).some(can);
   const dialogOpen = manage !== null;
   useEffect(() => {
     if (dialogOpen) {
@@ -534,13 +538,15 @@ export function OrganizationDetail() {
         <h2 className="es-card__title" id="t-datos-fact">
           Datos de facturación
         </h2>
-        <button
-          className="es-btn es-btn--ghost es-btn--sm"
-          type="button"
-          onClick={() => setManage("billing")}
-        >
-          Editar<span className="es-sr-only"> datos de facturación</span>
-        </button>
+        {can("billingDetails") && (
+          <button
+            className="es-btn es-btn--ghost es-btn--sm"
+            type="button"
+            onClick={() => setManage("billing")}
+          >
+            Editar<span className="es-sr-only"> datos de facturación</span>
+          </button>
+        )}
       </div>
       <BillingDetailsList details={org.billingDetails} className="bo-dl" />
     </section>
@@ -807,6 +813,7 @@ export function OrganizationDetail() {
               <EsIcon name="edit" />
               Añadir nota<span className="es-sr-only"> interna</span>
             </button>
+            {hasManage && (
             <div className="bo-manage" ref={menuRef}>
               <button
                 ref={menuButton}
@@ -825,17 +832,21 @@ export function OrganizationDetail() {
                   role="group"
                   aria-label="Gestionar organización"
                 >
-                  <button
-                    className="es-menu__item"
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setManage("plan");
-                    }}
-                  >
-                    <EsIcon name="transfer" />
-                    Cambiar de plan
-                  </button>
+                  {can("plan") && (
+                    <button
+                      className="es-menu__item"
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setManage("plan");
+                      }}
+                    >
+                      <EsIcon name="transfer" />
+                      Cambiar de plan
+                    </button>
+                  )}
+                  {can("ownerTransfer") && (
+                    <>
                   <button
                     className="es-menu__item"
                     type="button"
@@ -869,18 +880,26 @@ export function OrganizationDetail() {
                       Cancelar traspaso
                     </button>
                   )}
-                  <button
-                    className="es-menu__item"
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setManage("export");
-                    }}
-                  >
-                    <EsIcon name="download" />
-                    Exportar sus datos
-                  </button>
-                  <div className="es-menu__sep" />
+                    </>
+                  )}
+                  {can("export") && (
+                    <button
+                      className="es-menu__item"
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setManage("export");
+                      }}
+                    >
+                      <EsIcon name="download" />
+                      Exportar sus datos
+                    </button>
+                  )}
+                  {can("suspend") && (
+                    <>
+                  {(can("plan") || can("ownerTransfer") || can("export")) && (
+                    <div className="es-menu__sep" />
+                  )}
                   <button
                     className="es-menu__item es-menu__item--danger"
                     type="button"
@@ -899,17 +918,22 @@ export function OrganizationDetail() {
                       )}
                     </span>
                   </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>
-            <Link
-              id="entrar-soporte"
-              className="es-btn es-btn--primary"
-              to={`/organizations/${org.id}/support/new`}
-            >
-              <EsIcon name="eye" />
-              Entrar como soporte
-            </Link>
+            )}
+            {can("support") && (
+              <Link
+                id="entrar-soporte"
+                className="es-btn es-btn--primary"
+                to={`/organizations/${org.id}/support/new`}
+              >
+                <EsIcon name="eye" />
+                Entrar como soporte
+              </Link>
+            )}
           </div>
         </div>
       </div>
@@ -928,15 +952,17 @@ export function OrganizationDetail() {
               {transfer.requestedOn}
               {transfer.reason ? `. Motivo: ${transfer.reason}` : ""}.
             </span>
-            <div className="es-alert__actions">
-              <button
-                className="es-btn es-btn--sm"
-                type="button"
-                onClick={() => setManage("cancelTransfer")}
-              >
-                Cancelar traspaso
-              </button>
-            </div>
+            {can("ownerTransfer") && (
+              <div className="es-alert__actions">
+                <button
+                  className="es-btn es-btn--sm"
+                  type="button"
+                  onClick={() => setManage("cancelTransfer")}
+                >
+                  Cancelar traspaso
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}

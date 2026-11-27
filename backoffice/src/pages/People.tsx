@@ -9,6 +9,7 @@ import { PersonActionDialog } from "../components/PersonActionDialog";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { filterPeople, normalizeSearch } from "../consumers/filters";
 import { hasActiveMfa, personActionBlocked } from "../consumers/personActions";
+import { useCan } from "../consumers/roles";
 import { personPill } from "../consumers/status";
 import type { DirectoryPerson, PersonActionKind } from "../types";
 import "./People.css";
@@ -101,6 +102,7 @@ function Avatar({
 
 export function People() {
   const { people, organizationTotals, status } = useBackoffice();
+  const can = useCan();
   const [params, setParams] = useSearchParams();
   const urlQuery = params.get("q");
   const [q, setQ] = useState(urlQuery ?? "");
@@ -621,6 +623,7 @@ export function People() {
               ))}
             </section>
           </div>
+          {can("personAccess") && (
           <div className="es-drawer__foot">
             <div
               style={{ position: "relative", marginRight: "auto" }}
@@ -702,6 +705,7 @@ export function People() {
               {cur.action.label}
             </button>
           </div>
+          )}
         </aside>
       )}
 

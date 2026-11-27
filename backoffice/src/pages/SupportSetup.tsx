@@ -3,12 +3,14 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { EsDialog, EsEmpty, EsOrgContext, EsSegmented } from "../components/es";
 import { EsIcon } from "../components/icons";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
+import { useCan } from "../consumers/roles";
 import { OrganizationDetail } from "./OrganizationDetail";
 
 export function SupportSetup() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const state = useBackoffice();
+  const allowed = useCan()("support");
   const org = state.organizations.find((o) => o.id === id);
   const supportPeople = state.organizationProfiles[id]?.supportPeople ?? [];
   const durations = state.supportDurations;
@@ -68,7 +70,8 @@ export function SupportSetup() {
             >
               Cancelar
             </Link>
-            {supportPeople.length > 0 &&
+            {allowed &&
+              supportPeople.length > 0 &&
               (empty ? (
                 <button
                   className="es-btn es-btn--primary"
@@ -104,7 +107,13 @@ export function SupportSetup() {
 
         <EsOrgContext name={org.name} code={org.code} />
 
-        {supportPeople.length === 0 ? (
+        {!allowed ? (
+          <EsEmpty
+            icon="lock"
+            title="Sin permiso"
+            text="Tu rol no permite entrar como soporte."
+          />
+        ) : supportPeople.length === 0 ? (
           <EsEmpty
             icon="people"
             title="Sin personas para ver"
