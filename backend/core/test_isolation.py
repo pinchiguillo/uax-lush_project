@@ -114,7 +114,7 @@ class CrossOrganizationTests(IsolationTestCase):
             # El backoffice (/api/backoffice/) es del staff y ve todas las organizaciones a propósito:
             # sus permisos se prueban en staff/tests.
             if parts[2] in ("schema", "organizations", "me", "my-invitations", "organization-settings", "dashboard",
-                            "plan", "backoffice"):
+                            "reports", "plan", "backoffice"):
                 continue
             seen.add(parts[2])
             # Acciones anidadas (p. ej. almacenes de un miembro) y de colección (entradas y salidas, solo POST).

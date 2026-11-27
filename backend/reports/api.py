@@ -5,12 +5,13 @@ from decimal import Decimal
 from uuid import UUID
 
 from django.core.cache import cache
-from django.db.models import Count, DecimalField, ExpressionWrapper, F, Sum
+from django.db.models import Avg, Count, DecimalField, DurationField, ExpressionWrapper, F, Q, Sum
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
@@ -22,8 +23,12 @@ from audit.models import AuditLog
 from common.api import OrgAutoSchema, OrgViewSet, UuidSerializer
 from common.permissions import OrganizationMember
 from common.tenancy import scoped
-from inventory.models import StockItem, StockPolicy
+from catalog.models import AbcClass
+from inventory.models import (
+    AdjustmentStatus, CountLine, MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy,
+)
 from orders.models import Order, OrderStatus
+from receiving.models import Reception
 from organizations.models import OrgRole
 from warehouses.models import Location, Warehouse
 
@@ -115,6 +120,26 @@ def _dashboard(access, warehouses, single):
     }
 
 
+def _visible(request):
+    """Almacenes visibles (o el pedido con ?warehouse) y la parte de la clave de caché que los identifica."""
+    access = request.access
+    warehouses = Warehouse.objects.filter(pk__in=access.visible_warehouse_ids()).order_by("code")
+    requested = request.query_params.get("warehouse")
+    if requested is not None:
+        try:
+            warehouses = warehouses.filter(uuid=UUID(requested))
+        except ValueError:
+            raise NotFound() from None
+        if not warehouses:
+            raise NotFound()
+    # El rol y los roles por almacén van en la clave: si cambian, lo cacheado ya no vale.
+    roles = f"{access.role}|{sorted((str(k), v) for k, v in access.warehouse_roles.items())}"
+    scope = hashlib.sha256(roles.encode()).hexdigest()[:12]
+    key = (f"{access.organization.uuid}:{access.membership.uuid}:{scope}:"
+           f"{str(UUID(requested)) if requested is not None else 'all'}")
+    return access, list(warehouses), requested is not None, key
+
+
 class DashboardView(APIView):
     permission_classes = [IsAuthenticated, OrganizationMember]
     schema = OrgAutoSchema()
@@ -124,24 +149,131 @@ class DashboardView(APIView):
         responses=DashboardSerializer,
     )
     def get(self, request):
-        access = request.access
-        warehouses = Warehouse.objects.filter(pk__in=access.visible_warehouse_ids()).order_by("code")
-        requested = request.query_params.get("warehouse")
-        if requested is not None:
-            try:
-                warehouses = warehouses.filter(uuid=UUID(requested))
-            except ValueError:
-                raise NotFound() from None
-            if not warehouses:
-                raise NotFound()
-        warehouses = list(warehouses)
-        # El rol y los roles por almacén van en la clave: si cambian, el panel cacheado ya no vale.
-        roles = f"{access.role}|{sorted((str(k), v) for k, v in access.warehouse_roles.items())}"
-        scope = hashlib.sha256(roles.encode()).hexdigest()[:12]
-        key = (f"dashboard:{access.organization.uuid}:{access.membership.uuid}:{scope}:"
-               f"{str(UUID(requested)) if requested is not None else 'all'}")
+        access, warehouses, single, key = _visible(request)
         # shortcut: TTL sin invalidar, cambia en ≤2 min; invalidar en los servicios si la app necesita tiempo real.
-        return Response(cache.get_or_set(key, lambda: _dashboard(access, warehouses, requested is not None), 120))
+        return Response(cache.get_or_set(f"dashboard:{key}", lambda: _dashboard(access, warehouses, single), 120))
+
+
+AnalyticsSerializer = inline_serializer("ReportAnalytics", {
+    "days": serializers.IntegerField(),
+    "since": serializers.DateTimeField(),
+    "rotation_days": serializers.FloatField(allow_null=True),
+    "abc": inline_serializer("AnalyticsAbc", {
+        "abc_class": serializers.CharField(),
+        "products": serializers.IntegerField(),
+        "exit_lines": serializers.IntegerField(),
+        "exit_lines_pct": serializers.FloatField(),
+        "locations": serializers.IntegerField(),
+        "count_accuracy_pct": serializers.FloatField(allow_null=True),
+    }, many=True),
+    "shrinkage": inline_serializer("AnalyticsShrinkage", {
+        "reason": serializers.CharField(),
+        "warehouse": serializers.CharField(),
+        "incidents": serializers.IntegerField(),
+        "units": serializers.DecimalField(max_digits=18, decimal_places=3),
+        "value": serializers.DecimalField(max_digits=18, decimal_places=2),
+    }, many=True),
+    "warehouses": inline_serializer("AnalyticsWarehouse", {
+        "uuid": serializers.UUIDField(),
+        "reception_delay_minutes": serializers.FloatField(allow_null=True),
+        "orders_shipped": serializers.IntegerField(),
+        "shipped_per_day": serializers.FloatField(),
+    }, many=True),
+})
+
+ANALYTICS_DAYS = (7, 30, 90)
+COUNT_CORRECTION = "COUNT_CORRECTION"
+
+
+def _analytics(warehouses, days, now):
+    ids = [w.pk for w in warehouses]
+    since = now - timedelta(days=days)
+    stock = StockItem.objects.filter(location__zone__warehouse_id__in=ids, on_hand__gt=0)
+    exits = StockMovement.objects.filter(warehouse_id__in=ids, occurred_at__gte=since)
+    cost = Coalesce("product__unit_cost", Decimal(0))
+
+    on_hand = StockItem.objects.filter(location__zone__warehouse_id__in=ids).aggregate(t=Sum("on_hand"))["t"] or 0
+    out = exits.filter(movement_type__in=[MovementType.EXIT, MovementType.TRANSFER_OUT]).aggregate(t=Sum("quantity"))["t"]
+    rotation = round(float(on_hand) / (float(out) / days), 1) if out else None
+
+    products = dict(stock.values_list("product__abc_class").annotate(n=Count("product", distinct=True)))
+    locations = dict(stock.values_list("product__abc_class").annotate(n=Count("location", distinct=True)))
+    lines = dict(exits.filter(movement_type=MovementType.EXIT).values_list("product__abc_class").annotate(n=Count("pk")))
+    counted = CountLine.objects.filter(
+        count__warehouse_id__in=ids, count__created_at__gte=since, counted_qty__isnull=False,
+    ).values_list("product__abc_class").annotate(n=Count("pk"), ok=Count("pk", filter=Q(counted_qty=F("expected_qty"))))
+    accuracy = {c: round(ok / n * 100, 1) for c, n, ok in counted}
+    total_lines = sum(lines.values())
+    abc = [{
+        "abc_class": c, "products": products.get(c, 0), "exit_lines": lines.get(c, 0),
+        "exit_lines_pct": round(lines.get(c, 0) / total_lines * 100, 1) if total_lines else 0,
+        "locations": locations.get(c, 0), "count_accuracy_pct": accuracy.get(c),
+    } for c in AbcClass.values]
+
+    # Mermas: ajustes aprobados a la baja más las correcciones de recuento de salida.
+    loss = {}
+
+    def add(reason, code, incidents, units, value):
+        row = loss.setdefault((reason, code), {"reason": reason, "warehouse": code, "incidents": 0, "units": 0, "value": 0})
+        row["incidents"] += incidents
+        row["units"] += units
+        row["value"] += value
+
+    adjustments = StockAdjustment.objects.filter(
+        status=AdjustmentStatus.APPROVED, delta__lt=0, decided_at__gte=since,
+        stock_item__location__zone__warehouse_id__in=ids,
+    ).values_list("reason", "stock_item__location__zone__warehouse__code").annotate(
+        n=Count("pk"), units=-Sum("delta"),
+        value=-Sum(ExpressionWrapper(F("delta") * Coalesce("stock_item__product__unit_cost", Decimal(0)),
+                                     output_field=DecimalField())),
+    )
+    for reason, code, n, units, value in adjustments:
+        add(reason, code, n, units, value)
+    corrections = exits.filter(movement_type=COUNT_CORRECTION, from_location__isnull=False).values_list(
+        "warehouse__code").annotate(
+        n=Count("pk"), units=Sum("quantity"),
+        value=Sum(ExpressionWrapper(F("quantity") * cost, output_field=DecimalField())),
+    )
+    for code, n, units, value in corrections:
+        add(COUNT_CORRECTION, code, n, units, value)
+
+    delay = dict(Reception.objects.filter(warehouse_id__in=ids, received_at__gte=since)
+                 .values_list("warehouse_id").annotate(
+        d=Avg(ExpressionWrapper(F("received_at") - F("expected_at"), output_field=DurationField()))))
+    shipped = dict(Order.objects.filter(warehouse_id__in=ids, shipped_at__gte=since)
+                   .values_list("warehouse_id").annotate(n=Count("pk")))
+    return {
+        "days": days, "since": since, "rotation_days": rotation, "abc": abc,
+        "shrinkage": [{**r, "units": f"{r['units']:.3f}", "value": f"{r['value']:.2f}"}
+                      for r in sorted(loss.values(), key=lambda r: (r["warehouse"], r["reason"]))],
+        "warehouses": [{
+            "uuid": str(w.uuid),
+            "reception_delay_minutes": round(delay[w.pk].total_seconds() / 60, 1) if w.pk in delay else None,
+            "orders_shipped": shipped.get(w.pk, 0),
+            "shipped_per_day": round(shipped.get(w.pk, 0) / days, 2),
+        } for w in warehouses],
+    }
+
+
+class AnalyticsView(APIView):
+    permission_classes = [IsAuthenticated, OrganizationMember]
+    schema = OrgAutoSchema()
+
+    @extend_schema(
+        parameters=[OpenApiParameter("days", OpenApiTypes.INT, enum=ANALYTICS_DAYS, required=False),
+                    OpenApiParameter("warehouse", OpenApiTypes.UUID, required=False)],
+        responses=AnalyticsSerializer,
+    )
+    def get(self, request):
+        try:
+            days = int(request.query_params.get("days", 30))
+        except ValueError:
+            days = 0
+        if days not in ANALYTICS_DAYS:
+            raise ValidationError({"days": "Must be 7, 30 or 90."})
+        _, warehouses, _, key = _visible(request)
+        return Response(cache.get_or_set(
+            f"analytics:{key}:{days}", lambda: _analytics(warehouses, days, timezone.now()), 120))
 
 
 router = SimpleRouter(trailing_slash=False)
