@@ -28,6 +28,8 @@ urlpatterns = [
     path('api/', include('warehouses.urls')),
     path('api/', include('inventory.urls')),
     path('api/', include('orders.urls')),
+    path('api/', include('receiving.urls')),
+    path('api/', include('transfers.urls')),
     path('api/', include('alerts.urls')),
     path('api/', include('integrations.urls')),
     path('api/', include('audit.urls')),

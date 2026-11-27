@@ -72,6 +72,8 @@ INSTALLED_APPS = [
     'warehouses',
     'inventory',
     'orders',
+    'receiving',
+    'transfers',
     'integrations',
     'alerts',
     'audit',

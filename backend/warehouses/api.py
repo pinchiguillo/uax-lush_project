@@ -12,13 +12,35 @@ from inventory.services import StockSvc
 from organizations.models import OrgRole
 from organizations.services import audit
 
-from .models import Location, Warehouse, Zone
+from .models import Dock, DockDirection, Location, Warehouse, Zone
 
 
-class WarehouseSerializer(UuidSerializer):
+def check_inbound_dock(dock, warehouse, field: str = "dock"):
+    """El muelle de una entrada debe ser de entrada y estar en el almacén que recibe."""
+    if dock is not None and (dock.direction != DockDirection.INBOUND or dock.warehouse_id != warehouse.pk):
+        raise serializers.ValidationError({field: ["The dock must be an inbound dock of the receiving warehouse."]})
+
+
+class WarehouseLayoutSerializer(UuidSerializer):
     class Meta:
         model = Warehouse
-        fields = ["uuid", "code", "name", "city", "color_index"]
+        fields = ["layout", "occupancy_warning_pct", "expiry_warning_days", "expiry_critical_days"]
+
+    def validate_layout(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("The layout must be a JSON object.")
+        return value
+
+
+class WarehouseSerializer(WarehouseLayoutSerializer):
+    class Meta(WarehouseLayoutSerializer.Meta):
+        fields = ["uuid", "code", "name", "city", "color_index", "is_active", *WarehouseLayoutSerializer.Meta.fields]
+
+
+class DockSerializer(UuidSerializer):
+    class Meta:
+        model = Dock
+        fields = ["uuid", "warehouse", "code", "direction"]
 
 
 class ZoneSerializer(UuidSerializer):
@@ -46,6 +68,17 @@ class WarehouseViewSet(OrgViewSet):
     write_role = OrgRole.ADMINISTRATOR
     queryset = Warehouse.objects.order_by("code")
     serializer_class = WarehouseSerializer
+
+    # El rol del recurso (ADMINISTRATOR) es para el alta y los datos del almacén; el plano y los avisos los ajusta un MANAGER.
+    @extend_schema(request=WarehouseLayoutSerializer, responses={200: WarehouseSerializer})
+    @action(detail=True, methods=["patch"])
+    def layout(self, request, uuid=None):
+        warehouse = self.get_object()
+        require_role(request, OrgRole.MANAGER, warehouse)
+        body = WarehouseLayoutSerializer(warehouse, data=request.data, partial=True, context=self.get_serializer_context())
+        body.is_valid(raise_exception=True)
+        body.save()
+        return Response(self.get_serializer(warehouse).data)
 
 
 class ZoneViewSet(OrgViewSet):
@@ -85,7 +118,14 @@ class LocationViewSet(OrgViewSet):
         return Response(self.get_serializer(location).data)
 
 
+class DockViewSet(OrgViewSet):
+    write_role = OrgRole.MANAGER
+    queryset = Dock.objects.select_related("warehouse").order_by("id")
+    serializer_class = DockSerializer
+
+
 router = SimpleRouter(trailing_slash=False)
 router.register("warehouses", WarehouseViewSet)
 router.register("zones", ZoneViewSet)
 router.register("locations", LocationViewSet)
+router.register("docks", DockViewSet)

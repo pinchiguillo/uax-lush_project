@@ -1,0 +1,184 @@
+"""Traspasos: validación, reserva, ciclo completo entre almacenes, permisos y cancelación."""
+from decimal import Decimal
+
+from rest_framework.test import APITestCase
+
+from audit.models import AuditLog
+from common.testing import (
+    make_location, make_lot, make_member, make_organization, make_product, make_user, make_warehouse,
+)
+from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
+from inventory.services import StockSvc
+from organizations.models import OrgRole
+from transfers.models import Transfer, TransferStatus
+
+D = Decimal
+
+
+class TransferCase(APITestCase):
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.src = make_warehouse("SRC", self.org)
+        self.dst = make_warehouse("DST", self.org)
+        self.src_loc = make_location(self.src, "SRC-A-01")
+        self.dst_loc = make_location(self.dst, "DST-A-01")
+        self.product = make_product("SKU-1", self.org)
+        self.lot = make_lot(self.product, "L1")
+        StockItem.objects.create(location=self.src_loc, product=self.product, lot=self.lot, on_hand=D("10"))
+        self.manager = make_user("mgr")  # gestiona el origen y solo ve el destino
+        make_member(self.manager, self.org, OrgRole.MANAGER, {self.src: OrgRole.MANAGER, self.dst: OrgRole.VIEWER})
+        self.src_op = make_user("src_op")
+        make_member(self.src_op, self.org, OrgRole.OPERATOR, {self.src: OrgRole.OPERATOR})
+        self.dst_op = make_user("dst_op")
+        make_member(self.dst_op, self.org, OrgRole.OPERATOR, {self.dst: OrgRole.OPERATOR})
+        self.login(self.manager)
+
+    def login(self, user):
+        self.client.force_login(user)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+
+    def create(self, qty="4", code="TR-1"):
+        return self.client.post("/api/transfers", {
+            "code": code, "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+            "lines": [{"product": str(self.product.uuid), "quantity": qty, "target_location": str(self.dst_loc.uuid)}],
+        }, format="json")
+
+    def transfer(self, qty="4"):
+        response = self.create(qty)
+        self.assertEqual(response.status_code, 201, response.content)
+        return Transfer.objects.get(uuid=response.json()["uuid"])
+
+    def act(self, transfer, name, user=None):
+        if user:
+            self.login(user)
+        return self.client.post(f"/api/transfers/{transfer.uuid}/{name}")
+
+    def source_item(self):
+        return StockItem.objects.get(location=self.src_loc)
+
+
+class TransferTests(TransferCase):
+    def test_transfer_line_over_available_is_error_and_confirm_is_400(self):
+        transfer = self.transfer("11")
+        issues = self.client.get(f"/api/transfers/{transfer.uuid}/validate").json()
+        self.assertEqual(issues, [{"line": str(transfer.lines.get().uuid), "level": "error", "code": "exceeds_available"}])
+        response = self.act(transfer, "confirm")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["issues"][0]["code"], "exceeds_available")
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, TransferStatus.DRAFT)
+        self.assertEqual(self.source_item().reserved, 0)
+
+    def test_below_min_is_warning_only(self):
+        StockPolicy.objects.create(product=self.product, warehouse=self.src, min_qty=D("8"), max_qty=D("20"))
+        transfer = self.transfer("4")
+        issues = self.client.get(f"/api/transfers/{transfer.uuid}/validate").json()
+        self.assertEqual([(i["level"], i["code"]) for i in issues], [("warning", "below_min")])
+        self.assertEqual(self.act(transfer, "confirm").status_code, 200)
+        self.assertEqual(self.source_item().reserved, D("4"))
+
+    def test_confirm_twice_reserves_once(self):
+        transfer = self.transfer("4")
+        self.assertEqual(self.act(transfer, "confirm").status_code, 200)
+        self.assertEqual(self.act(transfer, "confirm").status_code, 400)
+        self.assertEqual(self.source_item().reserved, D("4"))
+        self.assertEqual(transfer.lines.get().reserved_item, self.source_item())
+        self.assertEqual(AuditLog.objects.filter(action="transfer.confirm").count(), 1)
+
+    def test_full_cycle_moves_stock_between_warehouses(self):
+        transfer = self.transfer("4")
+        self.act(transfer, "confirm")
+        self.assertEqual(self.act(transfer, "pick-up", self.src_op).status_code, 200)
+        self.assertEqual(self.source_item().on_hand, D("6"))
+        self.assertEqual(self.source_item().reserved, 0)
+        self.assertEqual(self.act(transfer, "pick-up").status_code, 400)
+        self.assertEqual(self.act(transfer, "receive", self.dst_op).status_code, 200)
+        self.assertEqual(self.act(transfer, "receive").status_code, 400)
+        arrived = StockItem.objects.get(location=self.dst_loc)
+        self.assertEqual((arrived.on_hand, arrived.lot), (D("4"), self.lot))
+        types = list(StockMovement.objects.order_by("id").values_list("movement_type", flat=True))
+        self.assertEqual(types, [MovementType.TRANSFER_OUT, MovementType.TRANSFER_IN])
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, TransferStatus.RECEIVED)
+        for action in ("transfer.confirm", "transfer.pick_up", "transfer.receive"):
+            self.assertEqual(AuditLog.objects.filter(action=action).count(), 1, action)
+        self.assertEqual(AuditLog.objects.get(action="transfer.receive").warehouse, self.dst)
+
+    def test_cancel_releases_reservation(self):
+        transfer = self.transfer("4")
+        self.act(transfer, "confirm")
+        self.assertEqual(self.act(transfer, "cancel").status_code, 200)
+        self.assertEqual(self.source_item().reserved, 0)
+        transfer.refresh_from_db()
+        self.assertEqual(transfer.status, TransferStatus.CANCELLED)
+        self.assertEqual(self.act(transfer, "cancel").status_code, 400)
+        self.assertEqual(self.source_item().reserved, 0)
+
+    def test_cancel_from_draft_ok_and_from_in_transit_is_400(self):
+        draft = self.transfer("1")
+        self.assertEqual(self.act(draft, "cancel").status_code, 200)
+        moving = Transfer.objects.get(uuid=self.create("2", code="TR-2").json()["uuid"])
+        self.act(moving, "confirm")
+        self.act(moving, "pick-up", self.src_op)
+        self.assertEqual(self.act(moving, "cancel", self.manager).status_code, 400)
+
+    def test_target_operator_sees_but_cannot_confirm(self):
+        transfer = self.transfer("4")
+        self.login(self.dst_op)
+        self.assertEqual(self.client.get(f"/api/transfers/{transfer.uuid}").status_code, 200)
+        self.assertEqual(len(self.client.get("/api/transfers").json()["results"]), 1)
+        self.assertEqual(self.act(transfer, "confirm").status_code, 403)
+        self.assertEqual(self.act(transfer, "cancel").status_code, 403)
+        self.assertEqual(self.act(transfer, "pick-up").status_code, 403)
+        self.assertEqual(self.client.get(f"/api/transfers/{transfer.uuid}/validate").status_code, 403)
+        # Y quien solo opera el origen no puede recibir.
+        self.act(transfer, "confirm", self.manager)
+        self.act(transfer, "pick-up", self.src_op)
+        self.assertEqual(self.act(transfer, "receive").status_code, 403)
+
+    def test_a_user_with_neither_warehouse_does_not_see_it(self):
+        transfer = self.transfer("4")
+        outsider = make_user("out")
+        make_member(outsider, self.org, OrgRole.OPERATOR, {make_warehouse("OTH", self.org): OrgRole.OPERATOR})
+        self.login(outsider)
+        self.assertEqual(self.client.get(f"/api/transfers/{transfer.uuid}").status_code, 404)
+
+    def test_operator_of_the_source_cannot_create(self):
+        make_member(user := make_user("both"), self.org, OrgRole.MANAGER, {self.src: OrgRole.OPERATOR, self.dst: OrgRole.VIEWER})
+        self.login(user)
+        self.assertEqual(self.create().status_code, 403)
+        self.assertFalse(Transfer.objects.exists())
+
+    def test_warehouses_must_differ_and_code_is_unique_per_org(self):
+        body = {"code": "TR-9", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.src.uuid), "lines": []}
+        self.assertEqual(self.client.post("/api/transfers", body, format="json").status_code, 400)
+        self.transfer()
+        response = self.create()
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("code", response.json())
+
+    def test_lines_must_target_the_target_warehouse_and_only_edit_while_draft(self):
+        wrong = self.client.post("/api/transfers", {
+            "code": "TR-3", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+            "lines": [{"product": str(self.product.uuid), "quantity": "1", "target_location": str(self.src_loc.uuid)}],
+        }, format="json")
+        self.assertEqual(wrong.status_code, 400)
+        self.assertIn("target_location", wrong.json()["lines"][0])
+        transfer = self.transfer("4")
+        url = f"/api/transfers/{transfer.uuid}"
+        lines = [{"product": str(self.product.uuid), "quantity": "2", "target_location": str(self.dst_loc.uuid)}]
+        self.assertEqual(self.client.patch(url, {"lines": lines}, format="json").status_code, 200)
+        self.assertEqual(transfer.lines.get().quantity, D("2"))
+        self.act(transfer, "confirm")
+        self.assertEqual(self.client.patch(url, {"lines": lines}, format="json").status_code, 400)
+        self.assertEqual(self.client.delete(url).status_code, 400)
+
+    def test_service_uses_the_given_movement_types(self):
+        # Los traspasos reutilizan StockSvc; sin la palabra clave el movimiento seguiría siendo ENTRY/EXIT.
+        stock = StockSvc()
+        user = make_user("x")
+        entry = stock.register_entry(
+            warehouse=self.dst, sku="SKU-1", quantity=D("1"), location=self.dst_loc, actor=user,
+            movement_type=MovementType.TRANSFER_IN,
+        )
+        self.assertEqual(entry.movement_type, MovementType.TRANSFER_IN)

@@ -1,0 +1,62 @@
+from uuid import uuid4
+
+from django.db import models
+from django.db.models import F, Q
+
+from catalog.models import Product
+from warehouses.models import Dock, Location, Warehouse
+
+
+class TransferStatus(models.TextChoices):
+    DRAFT = "DRAFT"
+    CONFIRMED = "CONFIRMED"
+    IN_TRANSIT = "IN_TRANSIT"
+    RECEIVED = "RECEIVED"
+    CANCELLED = "CANCELLED"
+
+
+class Transfer(models.Model):
+    """Traspaso entre dos almacenes de la misma organización."""
+
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
+    code = models.CharField(max_length=40)
+    source_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="transfers_out")
+    target_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="transfers_in")
+    status = models.CharField(max_length=10, choices=TransferStatus, default=TransferStatus.DRAFT)
+    pickup_at = models.DateTimeField(null=True, blank=True)
+    expected_arrival_at = models.DateTimeField(null=True, blank=True)
+    inbound_dock = models.ForeignKey(Dock, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    carrier = models.CharField(max_length=80, blank=True)
+    vehicle_type = models.CharField(max_length=40, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "code"], name="transfer_code_unique_per_org",
+                violation_error_message="A transfer with this code already exists in the organization."),
+            models.CheckConstraint(
+                condition=~Q(source_warehouse=F("target_warehouse")), name="transfer_warehouses_differ",
+                violation_error_message="The source and the target warehouse must be different.",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.code
+
+
+class TransferLine(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    transfer = models.ForeignKey(Transfer, on_delete=models.CASCADE, related_name="lines")
+    product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="+")
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    # Ubicación del almacén de destino donde se coloca lo recibido.
+    target_location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="+")
+    # La fila de stock reservada en origen al confirmar.
+    reserved_item = models.ForeignKey(
+        "inventory.StockItem", null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="transferline_quantity_positive"),
+        ]

@@ -1,0 +1,140 @@
+"""Recepciones: líneas anidadas, confirmar con entradas de stock e incidencias."""
+from decimal import Decimal
+
+from rest_framework.test import APITestCase
+
+from audit.models import AuditLog
+from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from inventory.models import MovementType, StockItem, StockMovement
+from organizations.models import OrgRole
+from receiving.models import Reception, ReceptionStatus
+from warehouses.models import Dock
+
+D = Decimal
+
+
+class ReceptionCase(APITestCase):
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.wh = make_warehouse("W1", self.org)
+        self.other = make_warehouse("W2", self.org)
+        self.loc = make_location(self.wh, "W1-A-01")
+        self.loc2 = make_location(self.wh, "W1-A-02")
+        self.foreign_loc = make_location(self.other, "W2-A-01")
+        self.p1 = make_product("SKU-1", self.org)
+        self.p2 = make_product("SKU-2", self.org)
+        self.user = make_user("op")
+        make_member(self.user, self.org, OrgRole.OPERATOR, {self.wh: OrgRole.OPERATOR, self.other: OrgRole.OPERATOR})
+        self.client.force_login(self.user)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+
+    def create(self, code="RC-1", **extra):
+        body = {
+            "warehouse": str(self.wh.uuid), "code": code, "expected_at": "2026-12-01T10:00:00Z",
+            "lines": [
+                {"product": str(self.p1.uuid), "expected_qty": "10"},
+                {"product": str(self.p2.uuid), "expected_qty": "5"},
+            ],
+            **extra,
+        }
+        return self.client.post("/api/receptions", body, format="json")
+
+    def confirm_body(self, reception, qty1="10", qty2="0"):
+        l1, l2 = reception.lines.order_by("id")
+        return {"lines": [
+            {"line": str(l1.uuid), "received_qty": qty1, "lot_code": "L1", "expires_at": "2027-01-01",
+             "putaway_location": str(self.loc.uuid)},
+            {"line": str(l2.uuid), "received_qty": qty2, "putaway_location": str(self.loc2.uuid)},
+        ]}
+
+
+class ReceptionTests(ReceptionCase):
+    def test_confirm_reception_creates_entries_per_line(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        response = self.client.post(
+            f"/api/receptions/{reception.uuid}/confirm", self.confirm_body(reception, "10", "5"), format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["status"], "RECEIVED")
+        self.assertEqual(StockItem.objects.get(location=self.loc, lot__lot_code="L1").on_hand, D("10"))
+        self.assertEqual(StockItem.objects.get(location=self.loc2).on_hand, D("5"))
+        self.assertEqual(StockMovement.objects.filter(movement_type=MovementType.ENTRY).count(), 2)
+        self.assertEqual(AuditLog.objects.filter(action="reception.confirm", warehouse=self.wh).count(), 1)
+
+    def test_zero_lines_are_skipped_and_double_confirm_is_400(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        body = self.confirm_body(reception, "10", "0")
+        self.assertEqual(self.client.post(f"/api/receptions/{reception.uuid}/confirm", body, format="json").status_code, 200)
+        self.assertEqual(StockMovement.objects.count(), 1)
+        again = self.client.post(f"/api/receptions/{reception.uuid}/confirm", body, format="json")
+        self.assertEqual(again.status_code, 400)
+        self.assertEqual(StockMovement.objects.count(), 1)
+
+    def test_confirm_rejects_a_line_of_another_reception_and_writes_nothing(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        other = Reception.objects.get(uuid=self.create("RC-2").json()["uuid"])
+        body = self.confirm_body(other)
+        response = self.client.post(f"/api/receptions/{reception.uuid}/confirm", body, format="json")
+        self.assertEqual(response.status_code, 400)
+        reception.refresh_from_db()
+        self.assertEqual(reception.status, ReceptionStatus.EXPECTED)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_confirm_into_a_location_of_another_warehouse_is_400(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        body = self.confirm_body(reception)
+        body["lines"][0]["putaway_location"] = str(self.foreign_loc.uuid)
+        self.assertEqual(self.client.post(f"/api/receptions/{reception.uuid}/confirm", body, format="json").status_code, 400)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_incident_needs_a_reason_and_only_from_expected(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        url = f"/api/receptions/{reception.uuid}/incident"
+        self.assertEqual(self.client.post(url, {"reason": "  "}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, {"reason": "Damaged pallet"}, format="json").status_code, 200)
+        reception.refresh_from_db()
+        self.assertEqual((reception.status, reception.incident_reason), (ReceptionStatus.INCIDENT, "Damaged pallet"))
+        self.assertEqual(AuditLog.objects.filter(action="reception.incident").count(), 1)
+        self.assertEqual(self.client.post(url, {"reason": "again"}, format="json").status_code, 400)
+        self.assertEqual(
+            self.client.post(f"/api/receptions/{reception.uuid}/confirm", self.confirm_body(reception), format="json")
+            .status_code, 400,
+        )
+
+    def test_code_is_unique_per_warehouse_and_reported_on_code(self):
+        self.create()
+        response = self.create()
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("code", response.json())
+        self.assertEqual(Reception.objects.count(), 1)
+
+    def test_dock_must_be_inbound_and_in_the_same_warehouse(self):
+        good = Dock.objects.create(warehouse=self.wh, code="D1", direction="INBOUND")
+        out = Dock.objects.create(warehouse=self.wh, code="D2", direction="OUTBOUND")
+        elsewhere = Dock.objects.create(warehouse=self.other, code="D3", direction="INBOUND")
+        for dock in (out, elsewhere):
+            self.assertIn("dock", self.create(dock=str(dock.uuid)).json())
+        self.assertEqual(self.create(dock=str(good.uuid)).status_code, 201)
+
+    def test_lines_are_replaced_only_while_expected_and_must_be_in_the_warehouse(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        url = f"/api/receptions/{reception.uuid}"
+        lines = [{"product": str(self.p1.uuid), "expected_qty": "3", "putaway_location": str(self.loc.uuid)}]
+        self.assertEqual(self.client.patch(url, {"lines": lines}, format="json").status_code, 200)
+        self.assertEqual(list(reception.lines.values_list("expected_qty", flat=True)), [D("3")])
+        bad = [{**lines[0], "putaway_location": str(self.foreign_loc.uuid)}]
+        response = self.client.patch(url, {"lines": bad}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("putaway_location", response.json()["lines"][0])
+        self.client.post(f"{url}/incident", {"reason": "x"}, format="json")
+        self.assertEqual(self.client.patch(url, {"lines": lines}, format="json").status_code, 400)
+        self.assertEqual(self.client.delete(url).status_code, 400)
+
+    def test_viewer_cannot_confirm(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        viewer = make_user("viewer")
+        make_member(viewer, self.org, OrgRole.VIEWER, {self.wh: OrgRole.VIEWER})
+        self.client.force_login(viewer)
+        url = f"/api/receptions/{reception.uuid}"
+        self.assertEqual(self.client.post(f"{url}/confirm", self.confirm_body(reception), format="json").status_code, 403)
+        self.assertEqual(self.client.post(f"{url}/incident", {"reason": "x"}, format="json").status_code, 403)

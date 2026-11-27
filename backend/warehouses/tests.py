@@ -1,0 +1,76 @@
+"""Muelles y ajustes del almacén (plano y avisos)."""
+from rest_framework.test import APITestCase
+
+from common.testing import make_member, make_organization, make_user, make_warehouse
+from organizations.models import OrgRole
+from warehouses.models import Dock
+
+
+class WarehouseSettingsTests(APITestCase):
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.wh = make_warehouse("W1", self.org)
+        self.manager = make_user("mgr")
+        make_member(self.manager, self.org, OrgRole.MANAGER, {self.wh: OrgRole.MANAGER})
+        self.client.force_login(self.manager)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+        self.url = f"/api/warehouses/{self.wh.uuid}"
+
+    def test_manager_edits_layout_and_warnings_but_not_the_rest(self):
+        response = self.client.patch(f"{self.url}/layout", {
+            "layout": {"rows": 3}, "occupancy_warning_pct": 90, "name": "Hacked", "is_active": False,
+        }, format="json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.wh.refresh_from_db()
+        self.assertEqual((self.wh.layout, self.wh.occupancy_warning_pct), ({"rows": 3}, 90))
+        self.assertEqual((self.wh.name, self.wh.is_active), ("Warehouse W1", True))
+        self.assertEqual(self.client.patch(self.url, {"name": "n"}, format="json").status_code, 403)
+
+    def test_invalid_layout_and_thresholds_are_400(self):
+        for body, field in (
+            ({"layout": [1]}, "layout"), ({"occupancy_warning_pct": 101}, "occupancy_warning_pct"),
+            ({"expiry_critical_days": 31}, None),
+        ):
+            with self.subTest(body=body):
+                response = self.client.patch(f"{self.url}/layout", body, format="json")
+                self.assertEqual(response.status_code, 400)
+                if field:
+                    self.assertIn(field, response.json())
+
+    def test_operator_cannot_edit_layout(self):
+        op = make_user("op")
+        make_member(op, self.org, OrgRole.OPERATOR, {self.wh: OrgRole.OPERATOR})
+        self.client.force_login(op)
+        self.assertEqual(self.client.patch(f"{self.url}/layout", {"layout": {}}, format="json").status_code, 403)
+
+    def test_administrator_patches_is_active_on_the_main_route(self):
+        admin = make_user("root")
+        make_member(admin, self.org, OrgRole.ADMINISTRATOR)
+        self.client.force_login(admin)
+        self.assertEqual(self.client.patch(self.url, {"is_active": False}, format="json").status_code, 200)
+        self.wh.refresh_from_db()
+        self.assertFalse(self.wh.is_active)
+
+
+class DockTests(APITestCase):
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.wh = make_warehouse("W1", self.org)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+
+    def test_manager_creates_docks_and_code_is_unique_per_warehouse(self):
+        manager = make_user("mgr")
+        make_member(manager, self.org, OrgRole.MANAGER, {self.wh: OrgRole.MANAGER})
+        self.client.force_login(manager)
+        body = {"warehouse": str(self.wh.uuid), "code": "D1", "direction": "INBOUND"}
+        self.assertEqual(self.client.post("/api/docks", body, format="json").status_code, 201)
+        self.assertEqual(self.client.post("/api/docks", body, format="json").status_code, 400)
+        self.assertEqual(Dock.objects.count(), 1)
+
+    def test_operator_cannot_create_docks(self):
+        op = make_user("op")
+        make_member(op, self.org, OrgRole.OPERATOR, {self.wh: OrgRole.OPERATOR})
+        self.client.force_login(op)
+        body = {"warehouse": str(self.wh.uuid), "code": "D1", "direction": "INBOUND"}
+        self.assertEqual(self.client.post("/api/docks", body, format="json").status_code, 403)
+        self.assertFalse(Dock.objects.exists())

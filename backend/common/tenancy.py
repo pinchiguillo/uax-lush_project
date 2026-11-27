@@ -15,7 +15,9 @@ from organizations.models import (
     ROLE_LEVEL, Invitation, LegalChangeRequest, Membership, Organization, OrganizationSettings, OrgRole,
     WarehouseAccess,
 )
-from warehouses.models import Location, Warehouse, Zone
+from receiving.models import Reception, ReceptionLine
+from transfers.models import Transfer
+from warehouses.models import Dock, Location, Warehouse, Zone
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,12 @@ class Scope:
     # Sustituye al filtro por almacén (p. ej. traspasos: almacén origen O destino).
     # La organización se filtra siempre.
     filter: Callable[[QuerySet, "Access"], QuerySet] | None = None
+
+
+def _either_warehouse(qs: QuerySet, access: "Access") -> QuerySet:
+    """Un traspaso lo ve quien puede ver su almacén de origen o el de destino."""
+    ids = access.visible_warehouse_ids()
+    return qs.filter(Q(source_warehouse__in=ids) | Q(target_warehouse__in=ids))
 
 
 # Todo modelo que sale por la API (o cuelga de uno que sale) debe estar aquí.
@@ -44,6 +52,10 @@ SCOPES: dict[type[Model], Scope] = {
     StockMovement: Scope("warehouse__organization", "warehouse"),
     Order: Scope("organization", "warehouse"),
     OrderLine: Scope("order__organization", "order__warehouse"),
+    Dock: Scope("warehouse__organization", "warehouse"),
+    Reception: Scope("warehouse__organization", "warehouse"),
+    ReceptionLine: Scope("reception__warehouse__organization", "reception__warehouse"),
+    Transfer: Scope("organization", "source_warehouse", filter=_either_warehouse),
     Alert: Scope("warehouse__organization", "warehouse"),
     ChannelConnection: Scope("organization"),
     AuditLog: Scope("organization", "warehouse"),

@@ -35,7 +35,7 @@ class StockSvc:
     @transaction.atomic
     def register_entry(
         self, *, warehouse: Warehouse, sku: str, quantity: Decimal, location: Location, actor,
-        lot_code: str = "", expires_at=None, reference: str = "",
+        lot_code: str = "", expires_at=None, reference: str = "", movement_type=MovementType.ENTRY,
     ) -> StockMovement:
         self._check_positive(quantity)
         location = self._lock_location(location, warehouse)
@@ -49,7 +49,7 @@ class StockSvc:
         item.increase(quantity)
         item.save(update_fields=["on_hand"])
         return self._record(
-            MovementType.ENTRY, warehouse, product, lot, quantity, actor,
+            movement_type, warehouse, product, lot, quantity, actor,
             to_location=location, reference=reference,
         )
 
@@ -139,7 +139,9 @@ class StockSvc:
         locked.save(update_fields=["reserved"])
 
     @transaction.atomic
-    def consume_reserved(self, *, item: StockItem, quantity: Decimal, actor, reference: str = "") -> StockMovement:
+    def consume_reserved(
+        self, *, item: StockItem, quantity: Decimal, actor, reference: str = "", movement_type=MovementType.EXIT
+    ) -> StockMovement:
         """Convierte una reserva en una salida."""
         self._lock_locations([item.location_id])
         locked = StockItem.objects.select_for_update(of=("self",)).select_related("location__zone").get(pk=item.pk)
@@ -152,7 +154,7 @@ class StockSvc:
         locked.decrease(quantity)
         locked.save(update_fields=["reserved", "on_hand"])
         return self._record(
-            MovementType.EXIT, locked.location.zone.warehouse, locked.product, locked.lot, quantity, actor,
+            movement_type, locked.location.zone.warehouse, locked.product, locked.lot, quantity, actor,
             from_location=locked.location, reference=reference,
         )
 

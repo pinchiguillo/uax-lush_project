@@ -17,8 +17,10 @@ from core.test_api import api_routes
 from integrations.models import ChannelConnection
 from inventory.models import MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
+from receiving.models import Reception
+from transfers.models import Transfer
 from organizations.models import Invitation, LegalChangeRequest, Membership, OrgRole, WarehouseAccess, WarehouseRole
-from warehouses.models import Zone
+from warehouses.models import Dock, Zone
 
 
 def as_org(client, org):
@@ -68,6 +70,11 @@ class IsolationTestCase(APITestCase):
             ),
             "orders": order,
             "order-lines": OrderLine.objects.create(order=order, product=product, quantity=Decimal("1")),
+            "docks": Dock.objects.create(warehouse=wa, code="D1", direction="INBOUND"),
+            "receptions": Reception.objects.create(warehouse=wa, code="RC-1", expected_at="2026-12-01T10:00:00Z"),
+            "transfers": Transfer.objects.create(
+                organization=self.a, code="TR-1", source_warehouse=wa, target_warehouse=make_warehouse("WA2", self.a)
+            ),
             "alerts": Alert.objects.create(
                 warehouse=wa, alert_type="OUT_OF_STOCK", severity="CRITICAL", target_ref="SKU-A"
             ),

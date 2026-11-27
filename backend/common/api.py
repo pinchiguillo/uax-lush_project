@@ -48,6 +48,8 @@ class UuidSerializer(serializers.ModelSerializer):
     """Serializer base: las relaciones van por uuid y el modelo comprueba sus restricciones antes de guardar."""
 
     serializer_related_field = UuidRelatedField
+    # Campos que acotan una restricción UNIQUE y no cuentan para decidir en qué campo se informa (p. ej. el almacén).
+    scope_fields: tuple[str, ...] = ()
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -71,8 +73,7 @@ class UuidSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(errors)
         return attrs
 
-    @staticmethod
-    def _move_unique_errors_to_field(candidate, errors):
+    def _move_unique_errors_to_field(self, candidate, errors):
         """Una restricción que, sin la organización, afecta a un solo campo se informa en ese campo.
 
         Django solo lo hace con los UNIQUE de un único campo; los de (organización, campo), los
@@ -89,7 +90,7 @@ class UuidSerializer(serializers.ModelSerializer):
                 names = _condition_fields(constraint.condition)
             else:
                 continue
-            names.discard("organization")
+            names -= {"organization", *self.scope_fields}
             if len(names) != 1:
                 continue
             try:
@@ -100,6 +101,55 @@ class UuidSerializer(serializers.ModelSerializer):
                 errors[NON_FIELD_ERRORS] = [m for m in errors[NON_FIELD_ERRORS] if m not in message]
                 if not errors[NON_FIELD_ERRORS]:
                     del errors[NON_FIELD_ERRORS]
+
+
+class DocumentSerializer(UuidSerializer):
+    """Documento con líneas anidadas: se escriben al crear y se reemplazan enteras mientras esté en `editable_status`."""
+
+    editable_status: str
+    line_model: type
+    # Campo de la línea con una ubicación, y campo del documento con el almacén al que debe pertenecer.
+    location_field: str
+    warehouse_field: str
+
+    def validate(self, attrs):
+        # Las líneas no son un campo del modelo: se apartan para que la validación de restricciones no las vea.
+        lines = attrs.pop("lines", None)
+        attrs = super().validate(attrs)
+        if lines is not None:
+            if self.instance is not None and self.instance.status != self.editable_status:
+                raise serializers.ValidationError({"lines": [f"Lines can only be edited while {self.editable_status}."]})
+            warehouse = attrs.get(self.warehouse_field) or getattr(self.instance, self.warehouse_field, None)
+            errors = [
+                {self.location_field: ["The location is not in the warehouse of the document."]}
+                if (loc := line.get(self.location_field)) and loc.zone.warehouse_id != warehouse.pk else {}
+                for line in lines
+            ]
+            if any(errors):
+                raise serializers.ValidationError({"lines": errors})
+            attrs["lines"] = lines
+        return attrs
+
+    @transaction.atomic
+    def create(self, validated_data):
+        lines = validated_data.pop("lines", [])
+        document = super().create(validated_data)
+        self._write_lines(document, lines)
+        return document
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        lines = validated_data.pop("lines", None)
+        document = super().update(instance, validated_data)
+        if lines is not None:
+            document.lines.all().delete()
+            self._write_lines(document, lines)
+        return document
+
+    def _write_lines(self, document, lines):
+        self.line_model.objects.bulk_create(
+            [self.line_model(**{document._meta.model_name: document}, **line) for line in lines]
+        )
 
 
 def _condition_fields(q):

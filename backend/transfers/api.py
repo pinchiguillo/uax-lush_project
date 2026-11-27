@@ -1,0 +1,104 @@
+"""Capa HTTP de los traspasos. Las líneas van anidadas y el estado solo lo cambian las acciones."""
+from decimal import Decimal
+
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.routers import SimpleRouter
+
+from common.api import DocumentSerializer, OrgViewSet, UuidSerializer
+from common.errors import DomainError
+from common.permissions import require_role
+from organizations.models import OrgRole
+from warehouses.api import check_inbound_dock
+
+from .models import Transfer, TransferLine, TransferStatus
+from .services import TransferSvc
+
+
+class TransferLineSerializer(UuidSerializer):
+    class Meta:
+        model = TransferLine
+        fields = ["uuid", "product", "quantity", "target_location", "reserved_item"]
+        read_only_fields = ["reserved_item"]
+        extra_kwargs = {"quantity": {"min_value": Decimal("0.001")}}
+
+
+class TransferSerializer(DocumentSerializer):
+    editable_status = TransferStatus.DRAFT
+    line_model = TransferLine
+    location_field = "target_location"
+    warehouse_field = "target_warehouse"
+    lines = TransferLineSerializer(many=True)
+
+    class Meta:
+        model = Transfer
+        fields = [
+            "uuid", "code", "source_warehouse", "target_warehouse", "status", "pickup_at", "expected_arrival_at",
+            "inbound_dock", "carrier", "vehicle_type", "lines",
+        ]
+        read_only_fields = ["status"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        target = attrs.get("target_warehouse") or self.instance.target_warehouse
+        check_inbound_dock(attrs.get("inbound_dock", getattr(self.instance, "inbound_dock", None)), target, "inbound_dock")
+        return attrs
+
+
+class IssueSerializer(serializers.Serializer):
+    line = serializers.UUIDField()
+    level = serializers.ChoiceField(choices=["error", "warning"])
+    code = serializers.ChoiceField(choices=["exceeds_available", "below_min"])
+
+
+class TransferViewSet(OrgViewSet):
+    # Crear y editar piden MANAGER en origen (lo comprueba el recurso); cada acción pide el suyo.
+    write_role = OrgRole.MANAGER
+    queryset = Transfer.objects.select_related("source_warehouse", "target_warehouse").prefetch_related(
+        "lines"
+    ).order_by("-id")
+    serializer_class = TransferSerializer
+
+    def perform_destroy(self, instance):
+        # Borrar un traspaso con reservas o stock en camino dejaría ese stock sin dueño.
+        if instance.status != TransferStatus.DRAFT:
+            raise DomainError("Only a draft transfer can be deleted")
+        super().perform_destroy(instance)
+
+    def _act(self, request, role, side, method):
+        transfer = self.get_object()
+        require_role(request, role, getattr(transfer, f"{side}_warehouse"))
+        return Response(self.get_serializer(getattr(TransferSvc(), method)(transfer, request.user)).data)
+
+    @extend_schema(responses={200: IssueSerializer(many=True)})
+    @action(detail=True, methods=["get"])
+    def validate(self, request, uuid=None):
+        transfer = self.get_object()
+        require_role(request, OrgRole.MANAGER, transfer.source_warehouse)
+        return Response(TransferSvc().validate_lines(transfer))
+
+    @extend_schema(request=None, responses={200: TransferSerializer})
+    @action(detail=True, methods=["post"])
+    def confirm(self, request, uuid=None):
+        return self._act(request, OrgRole.MANAGER, "source", "confirm")
+
+    @extend_schema(request=None, responses={200: TransferSerializer})
+    @action(detail=True, methods=["post"], url_path="pick-up")
+    def pick_up(self, request, uuid=None):
+        return self._act(request, OrgRole.OPERATOR, "source", "pick_up")
+
+    @extend_schema(request=None, responses={200: TransferSerializer})
+    @action(detail=True, methods=["post"])
+    def receive(self, request, uuid=None):
+        return self._act(request, OrgRole.OPERATOR, "target", "receive")
+
+    @extend_schema(request=None, responses={200: TransferSerializer})
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, uuid=None):
+        return self._act(request, OrgRole.MANAGER, "source", "cancel")
+
+
+router = SimpleRouter(trailing_slash=False)
+router.register("transfers", TransferViewSet)

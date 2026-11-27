@@ -12,11 +12,27 @@ class Warehouse(models.Model):
     name = models.CharField(max_length=120)
     city = models.CharField(max_length=80, blank=True)
     color_index = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    # Plano del almacén tal como lo dibuja el cliente: el servidor no mira su forma interna.
+    layout = models.JSONField(default=dict, blank=True)
+    occupancy_warning_pct = models.PositiveSmallIntegerField(default=85)
+    expiry_warning_days = models.PositiveSmallIntegerField(default=30)
+    expiry_critical_days = models.PositiveSmallIntegerField(default=7)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["organization", "code"], name="warehouse_code_unique_per_org",
                 violation_error_message="A warehouse with this code already exists in the organization."),
+            models.CheckConstraint(
+                condition=Q(occupancy_warning_pct__gte=0, occupancy_warning_pct__lte=100),
+                name="warehouse_occupancy_pct_range",
+                violation_error_message="The occupancy warning must be between 0 and 100.",
+            ),
+            models.CheckConstraint(
+                condition=Q(expiry_critical_days__lte=models.F("expiry_warning_days")),
+                name="warehouse_expiry_critical_within_warning",
+                violation_error_message="The critical expiry days cannot exceed the warning days.",
+            ),
         ]
 
     def __str__(self) -> str:
@@ -117,3 +133,24 @@ class Location(models.Model):
         self.block_reason = ""
         self.blocked_by = None
         self.save(update_fields=["status", "block_reason", "blocked_by"])
+
+
+class DockDirection(models.TextChoices):
+    INBOUND = "INBOUND"
+    OUTBOUND = "OUTBOUND"
+
+
+class Dock(models.Model):
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="docks")
+    code = models.CharField(max_length=20)
+    direction = models.CharField(max_length=10, choices=DockDirection)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["warehouse", "code"], name="dock_code_unique_per_warehouse",
+                violation_error_message="This warehouse already has a dock with this code."),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.warehouse.code}/{self.code}"
