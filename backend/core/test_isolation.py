@@ -228,7 +228,7 @@ class SingleWarehouseOperatorTests(IsolationTestCase):
 
     WAREHOUSE_SCOPED = {
         "warehouses", "zones", "locations", "stock-items", "stock-movements", "stock-adjustments", "orders",
-        "order-lines", "alerts", "audit-logs", "receptions", "docks", "cycle-counts", "transfers",
+        "order-lines", "alerts", "audit-logs", "receptions", "docks", "cycle-counts", "transfers", "lot-assignments",
     }
 
     def test_every_warehouse_route_hides_the_other_warehouse(self):
