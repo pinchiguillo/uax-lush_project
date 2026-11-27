@@ -29,6 +29,7 @@ import type {
   ApiSupportClient,
   ApiSupportSession,
 } from "./adapters";
+import { isUuid } from "./uuid";
 import { ApiError, api, apiAll, apiBlob, fieldErrors } from "./http";
 import { logout } from "./session";
 import {
@@ -294,7 +295,7 @@ async function fetchResource(key: string): Promise<Patch> {
       return (s) => ({
         // El aviso de una acción recién hecha se queda hasta la próxima recarga.
         people: s.people.map((x) =>
-          x.id !== id ? x : x.alert?.tone === "success" ? { ...row, alert: x.alert } : row,
+          x.id !== id ? x : x.alert?.text ? { ...row, alert: x.alert } : row,
         ),
       });
     }
@@ -318,6 +319,8 @@ async function fetchResource(key: string): Promise<Patch> {
       });
     }
     case "support": {
+      // El id viene de la URL: sin validar, ?session=../x pediría otras rutas de la API.
+      if (!isUuid(id)) throw new ApiError(404);
       const session = await api<ApiSupportSession>(`support-sessions/${id}`);
       const [client, detail] = await Promise.all([
         // La API solo sirve la vista del cliente mientras la sesión está abierta.
@@ -359,7 +362,7 @@ function load(key: string): Promise<void> {
         setStatus(key, {
           loading: false,
           stale: false,
-          error: error instanceof ApiError ? error : new ApiError(0),
+          error: error instanceof ApiError ? error : new ApiError(500),
         });
       },
     )

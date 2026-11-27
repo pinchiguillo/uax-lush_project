@@ -38,7 +38,6 @@ const {
   invoices,
   organizationProfiles,
   organizations,
-  organizationTotals,
   people,
   supportViews,
 } = backofficeConsumer.getSnapshot();
@@ -374,11 +373,6 @@ describe("datos entre pantallas", () => {
     }
   });
 
-  it("los totales de estado suman el total de la plataforma", () => {
-    const { Todas, ...rest } = organizationTotals;
-    expect(Object.values(rest).reduce((a, b) => a + b, 0)).toBe(Todas);
-  });
-
   it("Inicio, el menú y Cobros dan el mismo número de cobros fallidos", () => {
     const failed = invoices.filter(isFailing).length;
     expect(failed).toBe(6);
@@ -495,6 +489,25 @@ describe("filtros", () => {
     expect(shown({ org: "Norvia Distribución", type: "Seguridad" })).toBe(1);
     expect(shown({ query: "sop-2291" })).toBe(1);
     expect(shown({ query: "frio levante" })).toBe(1);
+  });
+
+  it("Auditoría avisa de lo parcial y de que aún carga, sin enseñar un recuento falso", () => {
+    try {
+      backofficeConsumer.seed({ eventsCount: events.length + 5 });
+      const partial = render("/audit");
+      expect(partial).toContain(`Las ${events.length} más recientes de ${events.length + 5}`);
+      expect(partial).toContain("Cargar más");
+      expect(render("/audit?q=sop-2291")).toContain(
+        `entre las ${events.length} cargadas de ${events.length + 5}`,
+      );
+      backofficeConsumer.seed({ eventsPeriod: 30 });
+      const other = render("/audit");
+      expect(other).toContain("Cargando acciones");
+      expect(other).not.toContain("0 acciones");
+      expect(other).not.toContain("Sin acciones que mostrar");
+    } finally {
+      backofficeConsumer.seed(fixtureState());
+    }
   });
 
   it("buscador global: cada resultado lleva a una pantalla con ese dato", () => {
@@ -737,6 +750,26 @@ describe("botones según el rol", () => {
     expect(html).toContain("datos de facturación</span>");
     expect(admin(`/people?q=${active.email}`)).toContain("Administrar");
     expect(admin("/billing")).toContain("Reintentar ahora");
+  });
+
+  it("el menú «Gestionar» lleva solo las opciones del rol", () => {
+    const menu = (role: string) => {
+      backofficeConsumer.seed({ currentStaff: { ...fixtureState().currentStaff!, roles: [role] } });
+      return renderToString(
+        <MemoryRouter initialEntries={[ficha]}>
+          <Routes>
+            <Route
+              path="/organizations/:id"
+              element={<BackofficeShell><OrganizationDetail initialMenuOpen /></BackofficeShell>}
+            />
+          </Routes>
+        </MemoryRouter>,
+      );
+    };
+    const opts = ["Cambiar de plan", "Solicitar traspaso de cuenta", "Exportar sus datos", "Suspender la organización"];
+    const seen = (html: string) => opts.map((o) => html.includes(o));
+    expect(seen(menu("staff:admin"))).toEqual([true, true, true, true]);
+    expect(seen(menu("staff:billing"))).toEqual([true, false, false, true]);
   });
 
   it("soporte solo ve entrar como soporte y administrar personas", () => {

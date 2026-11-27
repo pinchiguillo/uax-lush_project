@@ -35,7 +35,9 @@ export function Audit() {
   const [notice, setNotice] = useState("");
 
   const filtering = Boolean(query.trim() || who || org || type);
-  const inPeriod = events.filter((e) => e.age < period);
+  // Sin los datos de este periodo no se pinta ni lista, ni vacío, ni recuento (serían los de otro periodo).
+  const ready = eventsPeriod === period && Boolean(status[key]?.loaded);
+  const inPeriod = ready ? events.filter((e) => e.age < period) : [];
   const shown = filterAuditEvents(inPeriod, { who, org, type, query });
   const days = unique(shown.map((e) => e.day)).map((day) => ({
     day,
@@ -43,9 +45,11 @@ export function Audit() {
   }));
 
   const count = (n: number) => `${n} ${n === 1 ? "acción" : "acciones"}`;
-  const partial = eventsPeriod === period && events.length < eventsCount;
-  const footer = filtering
-    ? `${count(shown.length)} que ${shown.length === 1 ? "coincide" : "coinciden"} con los filtros.`
+  const partial = ready && events.length < eventsCount;
+  const footer = !ready
+    ? ""
+    : filtering
+    ? `${count(shown.length)} que ${shown.length === 1 ? "coincide" : "coinciden"} con los filtros${partial ? `, entre las ${events.length} cargadas de ${eventsCount}` : ""}.`
     : partial
       ? `Las ${inPeriod.length} más recientes de ${eventsCount} ${period === 1 ? "de hoy" : `en los últimos ${period} días`}.`
       : period === 1
@@ -218,7 +222,12 @@ export function Audit() {
             </ul>
           </div>
         ))}
-        {!shown.length && (
+        {!ready && !error && (
+          <p className="es-empty__text" role="status">
+            Cargando acciones…
+          </p>
+        )}
+        {ready && !shown.length && (
           <div className="es-empty">
             <span className="es-empty__icon">
               <EsIcon name="audit" />

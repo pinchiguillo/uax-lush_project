@@ -17,6 +17,8 @@ const KNOWN: [RegExp, string][] = [
   [/^Choose an account manager different/, "Elige un gestor distinto del actual."],
   [/^There is already a pending transfer\.$/, "Ya hay un traspaso pendiente."],
   [/^There is no pending transfer\.$/, "No hay ningún traspaso pendiente."],
+  [/^This person is Estiba staff/, "Esta persona es del equipo de Estiba: su acceso no se gestiona aquí."],
+  [/^The person has no two-step verification enabled\.$/, "No tiene la verificación en dos pasos activa."],
   [/^The person is blocked\.$/, "La persona ya está bloqueada."],
   [/^The person is not blocked\.$/, "La persona no está bloqueada."],
   [/^This person has no account in the user pool\.$/, "Esta persona no tiene cuenta en Cognito."],

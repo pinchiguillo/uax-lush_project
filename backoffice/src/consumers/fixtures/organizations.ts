@@ -85,16 +85,6 @@ export const organizations: OrganizationRecord[] = [
   org("ORG-0184", "Distribuciones Alcor", "B28671380", "Básico", "", "Baja", [1, 1, 2, 5], "11 ago 2024", "11 oct", "Óscar Pita", "Madrid", billing(["Distribuciones Alcor, S.L.", "B28671380"], ["Calle de Embajadores 90", "28045", "Madrid", "Madrid"], "facturacion.distribuciones-alcor@example.com", "Tarjeta acabada en 7777")),
 ];
 
-/* Totales de la plataforma: la lista de arriba es una muestra de 14. */
-export const organizationTotals: Record<"Todas" | OrganizationStatus, number> = {
-  Todas: 151,
-  Activa: 120,
-  "En prueba": 14,
-  "Cobro fallido": 4,
-  Suspendida: 2,
-  Baja: 11,
-};
-
 export const organizationProfiles: Record<string, OrganizationProfile> = {
   [organizationIds["ORG-0412"]]: {
     contact: {

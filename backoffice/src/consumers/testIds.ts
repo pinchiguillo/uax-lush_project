@@ -1,6 +1,5 @@
 /*
- * Los UUID de las semillas, copiados a mano: los tests no pueden importar las semillas
- * (lo prohíbe guards.test.ts) y así también cazan que cambien entre versiones.
+ * UUID de las semillas copiados a mano: si cambian las semillas, los tests fallan.
  */
 export const ORG = {
   "ORG-0412": "7973966a-63d8-435a-bcd3-7a2da852d556",
@@ -17,15 +16,6 @@ export const ORG = {
   "ORG-0219": "421dd57b-6bf8-4a45-8120-1db09e42680f",
   "ORG-0726": "19428333-b59e-4012-829f-51a52b75d205",
   "ORG-0184": "79336f1d-86aa-4ab6-bab3-a68163550ecd",
-} as const;
-
-export const PERSON = {
-  jr: "0d41f139-7c61-44ad-a327-9a93a308cc95",
-  jm: "e9c4db49-8f02-4ace-abba-042adaa96faf",
-  js: "91f52d21-02bc-4fad-8678-05eb55d76122",
-  jrp: "129ad410-e95e-4a4e-afc2-2b2ed36ba2c6",
-  jp: "27dd037a-0dca-4367-b0ea-2ac6e291ec64",
-  jv: "b207456f-6607-4275-a76d-ee3276f735c1",
 } as const;
 
 /* Un UUID v4 válido que no es de ninguna organización. */

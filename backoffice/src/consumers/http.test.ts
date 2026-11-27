@@ -82,6 +82,8 @@ describe("api", () => {
     const cases: [number, string, string][] = [
       [409, "There is already a pending transfer.", "Ya hay un traspaso pendiente."],
       [409, "There is no pending transfer.", "No hay ningún traspaso pendiente."],
+      [409, "This person is Estiba staff; their access is not managed here.", "Esta persona es del equipo de Estiba: su acceso no se gestiona aquí."],
+      [409, "The person has no two-step verification enabled.", "No tiene la verificación en dos pasos activa."],
       [409, "The person is blocked.", "La persona ya está bloqueada."],
       [409, "The person is not blocked.", "La persona no está bloqueada."],
       [409, "This person has no account in the user pool.", "Esta persona no tiene cuenta en Cognito."],

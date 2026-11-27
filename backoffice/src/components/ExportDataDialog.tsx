@@ -2,6 +2,7 @@ import { useState } from "react";
 import { backofficeConsumer } from "../consumers/backoffice";
 import type { OrganizationRecord } from "../types";
 import { EsDialog, EsOrgContext } from "./es";
+import { downloadBlob } from "./helpers";
 import { EsIcon } from "./icons";
 
 export function ExportDataDialog({
@@ -22,11 +23,7 @@ export function ExportDataDialog({
     setSaving(true);
     try {
       const { blob, filename } = await backofficeConsumer.requestOrganizationExport(org.id);
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      downloadBlob(filename, blob);
       onRequested(org, filename);
     } catch (error) {
       setSaving(false);

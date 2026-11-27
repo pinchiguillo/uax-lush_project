@@ -10,6 +10,8 @@ vi.mock("./session", () => ({
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const page = <T>(results: T[], count = results.length) => ({ count, next: null, results });
 
+const S = "7973966a-63d8-435a-bcd3-7a2da852d556";
+
 const ME = {
   uuid: "u1",
   name: "Irene Campos",
@@ -136,6 +138,8 @@ describe("store por recursos", () => {
     expect(log).toHaveBeenCalledTimes(1);
     log.mockRestore();
     expect(c.getSnapshot().status.organizations.loaded).toBe(false);
+    // Un aviso propio: «Sin conexión» (status 0) sería mentira.
+    expect(c.getSnapshot().status.organizations.error).toMatchObject({ status: 500 });
   });
 
   it("un fallo de red se queda como error del recurso", async () => {
@@ -216,6 +220,32 @@ describe("store por recursos", () => {
     c.invalidate("people");
     await c.ensure("people");
     expect(c.getSnapshot().people[0].mfa).toBe("Activa, por SMS");
+  });
+});
+
+describe("detalle de persona", () => {
+  it("al recargar conserva el aviso de una acción, también el de bloqueo", async () => {
+    const person = {
+      uuid: "p1",
+      name: "Ana",
+      email: "ana@example.com",
+      status: "BLOCKED",
+      date_joined: "2025-01-01T00:00:00Z",
+      last_access_at: null,
+      memberships: [],
+      cognito: null,
+    };
+    routes({ "GET people/p1": () => json(person) });
+    c.seed({
+      people: [
+        {
+          id: "p1",
+          alert: { tone: "danger", title: "Acceso bloqueado", text: "Lo bloqueó Ana el 27 nov: motivo" },
+        },
+      ] as never,
+    });
+    await c.ensure("person:p1");
+    expect(c.getSnapshot().people[0].alert?.text).toBe("Lo bloqueó Ana el 27 nov: motivo");
   });
 });
 
@@ -317,11 +347,17 @@ describe("ficha y soporte", () => {
     expect(c.getSnapshot().supportViews.s1).toMatchObject({ session: { active: false }, client: null });
   });
 
+  it("support:<id> no pide nada a la API si el id no es un uuid", async () => {
+    await c.ensure("support:../people/x");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(c.getSnapshot().status["support:../people/x"].error).toMatchObject({ status: 404 });
+  });
+
   it("support:<id> trae la sesión, la vista del cliente y el nombre de la persona", async () => {
     routes({
-      "GET support-sessions/s1": () =>
+      [`GET support-sessions/${S}`]: () =>
         json({
-          uuid: "s1",
+          uuid: S,
           organization: "o1",
           person: "p1",
           reason: "r",
@@ -330,7 +366,7 @@ describe("ficha y soporte", () => {
           ends_at: "2099-10-26T10:15:00Z",
           active: true,
         }),
-      "GET support-sessions/s1/client": () =>
+      [`GET support-sessions/${S}/client`]: () =>
         json({
           person: "p1",
           role: "ADMINISTRATOR",
@@ -343,8 +379,8 @@ describe("ficha y soporte", () => {
       "GET organizations/o1": () =>
         json({ uuid: "o1", members: [{ uuid: "p1", name: "Ana Soler", email: "a@b.es", role: "ADMINISTRATOR" }] }),
     });
-    await c.ensure("support:s1");
-    const view = c.getSnapshot().supportViews.s1;
+    await c.ensure(`support:${S}`);
+    const view = c.getSnapshot().supportViews[S];
     expect(view.session.person).toBe("Ana Soler");
     expect(view.client).toMatchObject({
       role: "Administración",

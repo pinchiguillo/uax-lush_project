@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { EsStatMore } from "../components/es";
+import { EsEmpty, EsStatMore } from "../components/es";
 import { EsIcon } from "../components/icons";
 import type { EsIconName } from "../components/icons";
 import { initials } from "../components/helpers";
@@ -252,6 +252,9 @@ export function Dashboard() {
                 <span className="es-sr-only"> demos activas</span>
               </Link>
             </div>
+            {dashboard.trials.length === 0 ? (
+              <EsEmpty icon="calendar-clock" title="No hay demos activas" />
+            ) : (
             <div style={{ overflowX: "auto" }}>
               <table
                 className="es-table es-table--compact"
@@ -297,6 +300,7 @@ export function Dashboard() {
                 </tbody>
               </table>
             </div>
+            )}
           </section>
 
           <section className="es-card" aria-labelledby="t-equipo">
@@ -305,6 +309,9 @@ export function Dashboard() {
                 Últimas acciones del equipo
               </h2>
             </div>
+            {teamActions.length === 0 ? (
+              <EsEmpty icon="audit" title="Sin acciones recientes del equipo" />
+            ) : (
             <ul
               style={{
                 display: "flex",
@@ -347,6 +354,7 @@ export function Dashboard() {
                 </li>
               ))}
             </ul>
+            )}
             <div className="es-card__foot">
               <Link className="es-link" to="/audit" style={{ fontSize: 13 }}>
                 Ver auditoría

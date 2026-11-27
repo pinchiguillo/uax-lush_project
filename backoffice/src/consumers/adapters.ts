@@ -329,7 +329,8 @@ export function adaptOrganization(o: ApiOrganization, now: Date): OrganizationRe
     owner: o.account_manager?.name ?? "Sin gestor",
     ownerId: o.account_manager?.uuid ?? "",
     province: billingDetails.province,
-    version: s?.version ?? 0,
+    // 1 es la versión con la que el servidor crea los settings que faltan.
+    version: s?.version ?? 1,
     trialEndsOn: o.trial_ends_on,
     billingDetails,
     transfer: o.transfer
@@ -695,7 +696,7 @@ export function attention(
       icon: "alert",
       tone: "danger",
       title: `Cobro fallido de ${i.org}`,
-      detail: `${i.reason || "Sin motivo indicado"}. Van ${i.attempts} ${i.attempts === 1 ? "intento" : "intentos"}.`,
+      detail: `${i.reason || "Sin motivo indicado"}. ${i.attempts === 1 ? "Va 1 intento" : `Van ${i.attempts} intentos`}.`,
       cta: "Ver cobro",
       to: "/billing",
     });
@@ -718,7 +719,7 @@ export function attention(
       icon: "calendar-clock",
       tone: "warning",
       title: `La prueba de ${o.name} termina el ${dayLabel(o.trialEndsOn)}`,
-      detail: `Quedan ${left} ${left === 1 ? "día" : "días"}. Lleva la cuenta ${o.owner}.`,
+      detail: `Quedan ${left} ${left === 1 ? "día" : "días"}. ${o.ownerId ? `Lleva la cuenta ${o.owner}.` : "Todavía no tiene gestor de cuenta."}`,
       cta: "Ver organización",
       to: `/organizations/${o.id}`,
     });

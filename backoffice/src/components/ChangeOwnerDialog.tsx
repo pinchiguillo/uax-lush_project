@@ -8,6 +8,7 @@ import {
 import type { ChangeErrors } from "../consumers/organizationForm";
 import type { OrganizationRecord } from "../types";
 import { EsDialog, EsOrgContext } from "./es";
+import { ownerLine } from "./helpers";
 import { EsIcon } from "./icons";
 
 export function ChangeOwnerDialog({
@@ -107,7 +108,7 @@ export function ChangeOwnerDialog({
             <span className="es-alert__title">El traspaso no se aplica solo</span>
             <span className="es-alert__text">
               Tiene un plazo de {accountPolicy.ownerTransferDays} días. Hasta que
-              se resuelva, {org.owner} sigue llevando la cuenta.
+              se resuelva, {ownerLine(org)}.
             </span>
           </div>
         </div>

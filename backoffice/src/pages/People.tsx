@@ -137,6 +137,8 @@ export function People() {
   // El MFA solo viene con el detalle de la persona (Cognito): se pide al abrirla o si caduca.
   const detailKey = cur && cur.mfa !== "" ? `person:${cur.id}` : "";
   const detailStale = detailKey !== "" && status[detailKey]?.stale;
+  // Sin esto, un fallo del detalle dejaría «Cargando…» para siempre.
+  const detailError = detailKey !== "" ? status[detailKey]?.error : null;
   useEffect(() => {
     if (detailKey) void backofficeConsumer.ensure(detailKey);
   }, [detailKey, detailStale]);
@@ -313,7 +315,7 @@ export function People() {
             <h1 className="es-page-title">Personas</h1>
             <p className="es-page-sub">
               <span>
-                {people.length} personas en {organizationTotals.Todas}{" "}
+                {people.filter((p) => p.status !== "Invitación pendiente").length} personas en {organizationTotals.Todas}{" "}
                 organizaciones
               </span>
             </p>
@@ -554,7 +556,22 @@ export function People() {
                 {cur.mfa && (
                   <>
                     <dt>Verificación en dos pasos</dt>
-                    <dd>{cur.mfa}</dd>
+                    <dd>
+                      {detailError ? (
+                        <>
+                          No disponible. {detailError.detail}{" "}
+                          <button
+                            className="es-btn es-btn--sm"
+                            type="button"
+                            onClick={() => void backofficeConsumer.retry(detailKey)}
+                          >
+                            Reintentar
+                          </button>
+                        </>
+                      ) : (
+                        cur.mfa
+                      )}
+                    </dd>
                   </>
                 )}
               </dl>

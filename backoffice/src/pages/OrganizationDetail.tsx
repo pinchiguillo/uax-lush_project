@@ -9,7 +9,7 @@ import { CancelTransferDialog } from "../components/CancelTransferDialog";
 import { ChangePlanDialog } from "../components/ChangePlanDialog";
 import { ExportDataDialog } from "../components/ExportDataDialog";
 import { SuspendDialog } from "../components/SuspendDialog";
-import { eur, initials, usePopover } from "../components/helpers";
+import { capital, eur, initials, ownerLine, usePopover } from "../components/helpers";
 import { EsIcon } from "../components/icons";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { useCan } from "../consumers/roles";
@@ -173,7 +173,7 @@ function NoteBlock({ note }: { note: OrganizationNote }) {
   );
 }
 
-export function OrganizationDetail() {
+export function OrganizationDetail({ initialMenuOpen = false }: { initialMenuOpen?: boolean } = {}) {
   const { id = "" } = useParams();
   const location = useLocation();
   const navigate = useNavigate();
@@ -222,7 +222,7 @@ export function OrganizationDetail() {
     open: menuOpen,
     setOpen: setMenuOpen,
     ref: menuRef,
-  } = usePopover({ triggerRef: menuButton });
+  } = usePopover({ triggerRef: menuButton, initialOpen: initialMenuOpen });
   const manageMenuId = useId();
   const restoreFocus = useRef(false);
 
@@ -302,7 +302,7 @@ export function OrganizationDetail() {
   const suspendBlocked = suspendBlockedMessage(org.status);
   const transfer = org.transfer;
 
-  const subtitle = `Plan ${org.plan}, cliente desde el ${org.joined}. Lleva la cuenta ${org.owner}.`;
+  const subtitle = `Plan ${org.plan}, cliente desde el ${org.joined}. ${org.ownerId ? `Lleva la cuenta ${org.owner}.` : "Todavía no tiene gestor de cuenta."}`;
 
   const openNote = () => {
     setNoteText("");
@@ -947,7 +947,7 @@ export function OrganizationDetail() {
             </span>
             <span className="es-alert__text">
               Fecha límite: {transfer.deadline}. Hasta que el traspaso se
-              resuelva, {org.owner} sigue llevando la cuenta. Solicitado por{" "}
+              resuelva, {ownerLine(org)}. Solicitado por{" "}
               {transfer.requestedBy} el{" "}
               {transfer.requestedOn}
               {transfer.reason ? `. Motivo: ${transfer.reason}` : ""}.
@@ -1066,7 +1066,7 @@ export function OrganizationDetail() {
           onRequested={(requested) => {
             setManage(null);
             setToast(
-              `Traspaso de ${requested.name} a ${requested.transfer?.to} registrado en Auditoría. ${requested.owner} sigue llevando la cuenta hasta que se resuelva.`,
+              `Traspaso de ${requested.name} a ${requested.transfer?.to} registrado en Auditoría. ${capital(ownerLine(requested))} hasta que se resuelva.`,
             );
           }}
         />
@@ -1079,7 +1079,7 @@ export function OrganizationDetail() {
           onCancelled={(cancelled) => {
             setManage(null);
             setToast(
-              `Traspaso cancelado y registrado en Auditoría. ${cancelled.owner} sigue llevando la cuenta de ${cancelled.name}.`,
+              `Traspaso cancelado y registrado en Auditoría. ${capital(ownerLine(cancelled))}.`,
             );
           }}
         />

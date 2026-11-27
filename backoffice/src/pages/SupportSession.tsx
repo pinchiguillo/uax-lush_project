@@ -388,13 +388,23 @@ function Parts({ parts, plain }: { parts: ActivityPart[]; plain?: boolean }) {
   );
 }
 
-const minutesLeft = (session: Session) =>
-  Math.max(0, Math.ceil((new Date(session.endsAt).getTime() - Date.now()) / 60_000));
+const minutesLeft = (session: Session, now: number) =>
+  Math.max(0, Math.ceil((new Date(session.endsAt).getTime() - now) / 60_000));
 
 function SupportPanel({ session, client }: { session: Session; client: SupportClientView }) {
   const navigate = useNavigate();
   const { organizations } = useBackoffice();
   const { person, orgId } = session;
+  // El contador avanza solo; al caducar se recarga la sesión, que ya vuelve inactiva.
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const expired = new Date(session.endsAt).getTime() <= now;
+  useEffect(() => {
+    if (expired) backofficeConsumer.invalidate(`support:${session.id}`);
+  }, [expired, session.id]);
   const org = organizations.find((o) => o.id === orgId);
   const orgName = org?.name ?? "";
   const { warehouses } = client;
@@ -447,7 +457,7 @@ function SupportPanel({ session, client }: { session: Session; client: SupportCl
             </span>
             <span className="es-staffbar__tag">Solo lectura</span>
           </span>
-          <span className="es-staffbar__timer">Quedan {minutesLeft(session)} min</span>
+          <span className="es-staffbar__timer">Quedan {minutesLeft(session, now)} min</span>
           <button className="es-btn es-btn--sm" type="button" disabled={ending} onClick={() => void end()}>
             Terminar sesión
           </button>

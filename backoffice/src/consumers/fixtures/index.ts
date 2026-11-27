@@ -31,7 +31,6 @@ export const fixtureState = (): Partial<BackofficeState> => {
     "people",
     "teamActions",
     "audit:7",
-    "audit:30",
     ...Object.keys(organizationProfiles).map((id) => `org:${id}`),
     ...Object.keys(supportViews).map((id) => `support:${id}`),
   ];
@@ -51,7 +50,7 @@ export const fixtureState = (): Partial<BackofficeState> => {
     teamActions,
     events,
     eventsCount: events.length,
-    eventsNext: null,
+    eventsPeriod: 7,
     supportViews,
   });
 };

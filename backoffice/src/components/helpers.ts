@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { PlanOption, ThemePreference } from "../types";
 
+/* Quién lleva la cuenta; sin gestor no se interpola «Sin gestor» como si fuera un nombre. */
+export const ownerLine = (o: { owner: string; ownerId: string }) =>
+  o.ownerId ? `${o.owner} sigue llevando la cuenta` : "la cuenta sigue sin gestor";
+export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export const initials = (name: string) =>
   name
     .normalize("NFD")
@@ -23,19 +28,25 @@ export const eur = (value: number) =>
     useGrouping: "always",
   })} €`;
 
-export function downloadCsv(name: string, rows: string[][]) {
-  const safe = (s: string) =>
-    '"' + (/^[=+@-]/.test(s) ? "'" + s : s).replaceAll('"', '""') + '"';
-  const url = URL.createObjectURL(
-    new Blob(["\uFEFF" + rows.map((r) => r.map(safe).join(";")).join("\n")], {
-      type: "text/csv;charset=utf-8",
-    }),
-  );
+// Se revoca con retraso: Safari y Firefox arrancan la descarga de forma asíncrona.
+export function downloadBlob(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadCsv(name: string, rows: string[][]) {
+  const safe = (s: string) =>
+    '"' + (/^[=+@-]/.test(s) ? "'" + s : s).replaceAll('"', '""') + '"';
+  downloadBlob(
+    name,
+    new Blob(["\uFEFF" + rows.map((r) => r.map(safe).join(";")).join("\n")], {
+      type: "text/csv;charset=utf-8",
+    }),
+  );
 }
 
 export const resolveTheme = (theme: ThemePreference, systemDark: boolean) =>
@@ -95,10 +106,12 @@ export function useCtrlK(onPress: () => void) {
 export function usePopover<T extends HTMLElement = HTMLDivElement>(
   options: {
     triggerRef?: RefObject<HTMLElement | null>;
+    /* Solo para los tests, que pintan en servidor y no pueden pulsar. */
+    initialOpen?: boolean;
   } = {},
 ) {
-  const { triggerRef } = options;
-  const [open, setOpen] = useState(false);
+  const { triggerRef, initialOpen = false } = options;
+  const [open, setOpen] = useState(initialOpen);
   const ref = useRef<T>(null);
   useEffect(() => {
     if (!open) return;

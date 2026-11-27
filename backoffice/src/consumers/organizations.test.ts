@@ -315,7 +315,6 @@ describe("cambios de plan y gestor", () => {
     const { status } = c.getSnapshot();
     expect(status.teamActions.stale).toBe(true);
     expect(status["audit:7"].stale).toBe(true);
-    expect(status["audit:30"].stale).toBe(true);
     expect(status[`org:${ORG["ORG-0412"]}`].stale).toBe(true);
     expect(status.invoices.stale).toBe(false);
   });

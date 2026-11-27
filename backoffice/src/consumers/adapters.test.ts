@@ -136,7 +136,7 @@ describe("adaptOrganization", () => {
       owner: "Sin gestor",
       ownerId: "",
       cif: "",
-      version: 0,
+      version: 1,
       transfer: {
         to: "Óscar Pita",
         requestedBy: "Sara Llorente",
@@ -488,7 +488,7 @@ describe("attention", () => {
       "Frío Levante está suspendida",
       "La prueba de Prueba corta termina el 30 oct",
     ]);
-    expect(items[0]).toMatchObject({ detail: "Sin motivo indicado. Van 1 intento.", to: "/billing" });
+    expect(items[0]).toMatchObject({ detail: "Sin motivo indicado. Va 1 intento.", to: "/billing" });
     expect(items[2]).toMatchObject({ detail: "Quedan 4 días. Lleva la cuenta Óscar Pita.", to: "/organizations/c" });
   });
 });

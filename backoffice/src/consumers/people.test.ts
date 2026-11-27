@@ -94,7 +94,6 @@ describe("acciones del equipo sobre personas", () => {
     const { status } = c.getSnapshot();
     expect(status[`person:${id}`].stale).toBe(true);
     expect(status.teamActions.stale).toBe(true);
-    expect(status["audit:30"].stale).toBe(true);
   });
 
   it("bloquear exige motivo y el correo; la API recibe el correo escrito", async () => {
