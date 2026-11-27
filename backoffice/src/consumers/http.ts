@@ -1,9 +1,6 @@
 import { getAccessToken, onUnauthorized } from "./session";
 
-// Cast local: vite-env.d.ts no declara VITE_API_URL hasta #84, que quitará el cast.
-const API_URL =
-  (import.meta.env as { VITE_API_URL?: string }).VITE_API_URL ||
-  "http://localhost:8100";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:8100";
 const BASE = `${API_URL}/api/backoffice`;
 
 const PAGE = 200;

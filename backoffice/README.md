@@ -17,9 +17,9 @@ npm test        # vitest
 - `src/consumers/http.ts`: único cliente HTTP. Lleva el Bearer, reintenta una vez el 409
   de interbloqueo, recorre las páginas (`apiAll`) y traduce los errores a `ApiError` con
   mensaje en castellano (`fieldErrors` los lleva a los campos de los formularios).
-- `src/consumers/session.ts`: **provisional hasta #84**, que lo sustituye con las mismas
-  firmas (`getAccessToken`, `onUnauthorized`, `logout`). Solo en desarrollo inicia sesión
-  contra cognito-local; fuera de él no hay token.
+- `src/consumers/session.ts` (de #84): `getAccessToken()` da el id token que entrega auth/
+  (si falta, redirige al login), `onUnauthorized()` ante un 401 y `logout()`. Es lo único que
+  sabe del token: `http.ts` solo lo pide.
 - `src/consumers/adapters.ts`: funciones puras de la API a los tipos de las vistas
   (etiquetas, fechas, importes, frases de auditoría, MFA, invitaciones).
 - `src/consumers/roles.ts`: `can(roles, acción)` y `useCan()`, con la matriz de permisos del
@@ -61,17 +61,15 @@ compilar: en local reinicia el servidor y en producción la pasa `make build` de
 
 ## Probar en local
 
-1. Añade a tu `backoffice/.env` (no se sube) `VITE_DEV_COGNITO_USERNAME` y
-   `VITE_DEV_COGNITO_PASSWORD` con un usuario de cognito-local. No los pongas en
-   `example.env` ni en ningún fichero versionado.
-2. `make up` y abre `http://localhost:5191`. La primera vez sale «sin acceso»: ese primer
-   403 de `/me` crea el usuario a partir del token.
-3. Dale rol de staff: `grant_staff <email> admin` (con `--revoke` y los roles `support` o
+1. `make up` y abre `http://localhost:5191`: te lleva al login de auth (cognito-local, por
+   ejemplo `claude@lush.test`) y vuelve con el token. La primera vez sale «sin acceso»: ese
+   primer 403 de `/me` crea el usuario a partir del token.
+2. Dale rol de staff: `grant_staff <email> admin` (con `--revoke` y los roles `support` o
    `billing` se ve qué botones desaparecen) y recarga.
 
 Contra cognito-local, `reset-mfa`, `close-sessions` y `password-reset` responden 503.
-El login de desarrollo solo existe con `import.meta.env.DEV`: `guards.test.ts` exige que
-`dist/` no lo contenga.
+`guards.test.ts` exige además que `dist/` no contenga restos de un login directo contra
+Cognito (`InitiateAuth`, el id del cliente local).
 
 ## Lo que la API no da y se ha ocultado
 
