@@ -2,9 +2,8 @@ import { useSyncExternalStore } from "react";
 
 import type { SessionState } from "../types";
 import { initialSessionState } from "./fixtures/session";
+import { logout } from "./session";
 const SESSION_STORAGE_KEY = "estiba-session-v1";
-// El login vive en auth/: al cerrar sesión se vuelve allí.
-const AUTH_URL = import.meta.env.VITE_AUTH_URL || "http://localhost:5192/login";
 
 let sessionSnapshot: SessionState = initialSessionState();
 try {
@@ -63,7 +62,7 @@ export const sessionConsumer = {
     } catch {
       /* Sin almacenamiento no hay sesión que borrar. */
     }
-    window.location.assign(AUTH_URL);
+    logout();
   },
 };
 

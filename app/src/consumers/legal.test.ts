@@ -109,14 +109,14 @@ describe("mutaciones de General", () => {
 });
 
 describe("cierre de sesión", () => {
-  it("borra la sesión guardada y vuelve a auth", () => {
+  it("borra la sesión guardada y va al logout de auth", () => {
     const assign = vi.fn();
     const removeItem = vi.fn();
-    vi.stubGlobal("window", { location: { assign } });
+    vi.stubGlobal("location", { assign, origin: "http://localhost:5190" });
     vi.stubGlobal("localStorage", { removeItem });
     sessionConsumer.logout();
     expect(removeItem).toHaveBeenCalledWith("estiba-session-v1");
-    expect(assign).toHaveBeenCalledWith(expect.stringContaining("/login"));
+    expect(assign).toHaveBeenCalledWith(expect.stringContaining("/logout"));
     vi.unstubAllGlobals();
   });
 });

@@ -27,6 +27,7 @@ import {
 } from "./personActions";
 import { LEGACY_STORAGE_KEY, migrateStorageV2 } from "./storageMigration";
 import { isUuid, newUuid } from "./uuid";
+import { logout } from "./session";
 import type { ChangeErrors } from "./organizationForm";
 import type {
   AccountManager,
@@ -796,9 +797,7 @@ export const backofficeConsumer = {
   },
 
   async signOut() {
-    throw Error(
-      "No se ha cerrado la sesión. El acceso al backoffice todavía no está conectado al backend.",
-    );
+    logout();
   },
 };
 
