@@ -93,6 +93,7 @@ class RoleMatrixTests(APITestCase):
         ("post", "/api/backoffice/invoices/{id}/retry", {"billing", "admin"}),
         ("post", "/api/backoffice/support-sessions", {"support", "admin"}),
         ("post", "/api/backoffice/support-sessions/{id}/end", {"support", "admin"}),
+        ("put", "/api/backoffice/channel-connections/{id}/secret-ref", {"admin"}),
     ]
 
     def test_each_write_is_open_only_to_its_roles(self):

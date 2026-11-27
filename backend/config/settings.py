@@ -318,6 +318,7 @@ SPECTACULAR_SETTINGS = {
         'StockStatusEnum': 'inventory.models.StockStatus',
         'CountStatusEnum': 'inventory.models.CountStatus',
         'ConnectionKindEnum': 'integrations.models.ConnectionKind',
+        'ConnectionStatusEnum': 'integrations.models.ConnectionStatus',
         'LegalChangeKindEnum': 'organizations.models.LegalChangeKind',
         'InvitationStatusEnum': 'organizations.models.InvitationStatus',
         'LegalChangeStatusEnum': 'organizations.models.LegalChangeStatus',
