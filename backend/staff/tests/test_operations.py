@@ -43,6 +43,12 @@ class InvoiceTests(APITestCase):
         self.assertEqual(self.client.post(f"/api/backoffice/invoices/{spent.uuid}/retry").status_code, 409)
         self.assertEqual(AuditLog.objects.count(), 0)
 
+    def test_a_malformed_organization_filter_is_a_400(self):
+        self.assertEqual(self.client.get("/api/backoffice/invoices?organization=x").status_code, 400)
+        for name in ("organization", "actor"):
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(f"/api/backoffice/audit-events?{name}=x").status_code, 400)
+
     def test_support_cannot_retry(self):
         self.client.force_login(make_staff("support"))
         target = invoice(self.org, "F-1")
@@ -106,6 +112,12 @@ class SupportSessionTests(APITestCase):
         self.assertEqual(self.client.get(f"/api/backoffice/support-sessions/{session['uuid']}/client").status_code, 403)
         self.assertEqual(list(AuditLog.objects.order_by("seq").values_list("action", "reason")),
                          [("support.session_started", "SOP-0001 no ve stock"), ("support.session_ended", "")])
+
+    def test_a_person_removed_from_the_organization_ends_the_view(self):
+        session = self.start().json()
+        self.person.memberships.all().delete()
+        response = self.client.get(f"/api/backoffice/support-sessions/{session['uuid']}/client")
+        self.assertEqual(response.status_code, 409)
 
     def test_a_session_expires(self):
         session = self.start(minutes=15).json()

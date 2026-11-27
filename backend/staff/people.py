@@ -15,13 +15,13 @@ from rest_framework.response import Response
 from accounts import cognito_admin
 from accounts.models import User
 from common.errors import Conflict
-from common.permissions import HasStaffRole
+from common.permissions import HasStaffRole, staff_roles
 from organizations.models import (
     Invitation, InvitationStatus, LegalChangeRequest, LegalChangeStatus, Membership, WarehouseAccess,
 )
 from organizations.services import AccessSvc
 
-from .api import BackofficeViewSet, ReasonSerializer, record
+from .api import BackofficeViewSet, BackofficeReasonSerializer, record
 
 SUPPORT = HasStaffRole("staff:support")
 
@@ -31,7 +31,7 @@ class PersonStatus(models.TextChoices):
     BLOCKED = "BLOCKED"
 
 
-class WarehouseGrantSerializer(serializers.ModelSerializer):
+class BackofficeWarehouseGrantSerializer(serializers.ModelSerializer):
     uuid = serializers.UUIDField(source="warehouse.uuid")
     code = serializers.CharField(source="warehouse.code")
 
@@ -40,21 +40,21 @@ class WarehouseGrantSerializer(serializers.ModelSerializer):
         fields = ["uuid", "code", "role"]
 
 
-class PersonMembershipSerializer(serializers.ModelSerializer):
+class BackofficePersonMembershipSerializer(serializers.ModelSerializer):
     organization = serializers.UUIDField(source="organization.uuid")
     organization_name = serializers.CharField(source="organization.name")
-    warehouses = WarehouseGrantSerializer(source="warehouse_access", many=True)
+    warehouses = BackofficeWarehouseGrantSerializer(source="warehouse_access", many=True)
 
     class Meta:
         model = Membership
         fields = ["organization", "organization_name", "role", "job_title", "last_access_at", "warehouses"]
 
 
-class PersonSerializer(serializers.ModelSerializer):
+class BackofficePersonSerializer(serializers.ModelSerializer):
     name = serializers.SerializerMethodField()
     status = serializers.SerializerMethodField()
     last_access_at = serializers.DateTimeField(allow_null=True)
-    memberships = PersonMembershipSerializer(many=True)
+    memberships = BackofficePersonMembershipSerializer(many=True)
 
     class Meta:
         model = User
@@ -68,19 +68,19 @@ class PersonSerializer(serializers.ModelSerializer):
         return PersonStatus.ACTIVE if user.is_active else PersonStatus.BLOCKED
 
 
-class CognitoStateSerializer(serializers.Serializer):
+class BackofficeCognitoStateSerializer(serializers.Serializer):
     enabled = serializers.BooleanField()
     status = serializers.CharField(help_text="UserStatus de Cognito (CONFIRMED, FORCE_CHANGE_PASSWORD...)")
     mfa = serializers.ListField(child=serializers.CharField(), help_text="UserMFASettingList de Cognito")
 
 
-class PersonDetailSerializer(PersonSerializer):
+class BackofficePersonDetailSerializer(BackofficePersonSerializer):
     cognito = serializers.SerializerMethodField()
 
-    class Meta(PersonSerializer.Meta):
-        fields = [*PersonSerializer.Meta.fields, "cognito"]
+    class Meta(BackofficePersonSerializer.Meta):
+        fields = [*BackofficePersonSerializer.Meta.fields, "cognito"]
 
-    @extend_schema_field(CognitoStateSerializer(allow_null=True))
+    @extend_schema_field(BackofficeCognitoStateSerializer(allow_null=True))
     def get_cognito(self, user):
         try:
             found = cognito_admin.call("admin_get_user", user)
@@ -89,7 +89,7 @@ class PersonDetailSerializer(PersonSerializer):
         return {"enabled": found["Enabled"], "status": found["UserStatus"], "mfa": found.get("UserMFASettingList", [])}
 
 
-class BlockSerializer(ReasonSerializer):
+class BackofficeBlockSerializer(BackofficeReasonSerializer):
     email = serializers.CharField(help_text="El correo de la persona, escrito para confirmar")
 
 
@@ -114,52 +114,59 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
         return qs
 
     def get_serializer_class(self):
-        return PersonDetailSerializer if self.action == "retrieve" else PersonSerializer
+        return BackofficePersonDetailSerializer if self.action == "retrieve" else BackofficePersonSerializer
 
     @extend_schema(parameters=[OpenApiParameter("q", description="nombre, usuario o correo")])
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
-    def act(self, request, action_name, operations, *, blocked=None, serializer_class=ReasonSerializer, change=None):
-        """Una acción de acceso: valida, cambia, audita por cada organización y llama a Cognito al final."""
+    def act(self, request, action_name, operations, *, blocked=None, serializer_class=BackofficeReasonSerializer, change=None):
+        """Una acción de acceso: valida, cambia, llama a Cognito y audita por cada organización.
+
+        Cognito va antes de la auditoría: AuditLog.append bloquea la cabeza de la cadena hasta el
+        commit y no debe quedar bloqueada mientras se espera a Cognito.
+        """
         with transaction.atomic():
             person = User.objects.select_for_update().get(pk=self.get_object().pk)
+            if staff_roles(person):
+                # Las cuentas del staff se gestionan con grant_staff, no desde el soporte a clientes.
+                raise Conflict("This person is Estiba staff; their access is not managed here.")
             if blocked is not None and (not person.is_active) != blocked:
                 raise Conflict("The person is blocked." if not person.is_active else "The person is not blocked.")
             serializer = serializer_class(data=request.data, context={"person": person})
             serializer.is_valid(raise_exception=True)
             if change:
                 change(person, serializer.validated_data)
-            organizations = list(person.memberships.values_list("organization_id", flat=True)) or [None]
-            for organization in organizations:
-                record(request, action_name, str(person.uuid), organization, serializer.validated_data["reason"])
             for operation, params in operations:
                 cognito_admin.call(operation, person, **params)
-        return Response(PersonSerializer(people().get(pk=person.pk)).data)
+            for organization in person.memberships.values_list("organization_id", flat=True):
+                record(request, action_name, str(person.uuid), organization, serializer.validated_data["reason"])
+        return Response(BackofficePersonSerializer(people().get(pk=person.pk)).data)
 
-    @extend_schema(request=ReasonSerializer, responses=PersonSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficePersonSerializer)
     @action(detail=True, methods=["post"], url_path="reset-mfa", permission_classes=[SUPPORT])
     def reset_mfa(self, request, uuid=None):
         off = {"Enabled": False, "PreferredMfa": False}
         return self.act(request, "security.mfa_reset", [
-            ("admin_set_user_mfa_preference", {"SoftwareTokenMfaSettings": off, "SMSMfaSettings": off}),
-            # Sin cerrar las sesiones, quien tuviera el dispositivo seguiría dentro.
+            # Primero cerrar las sesiones (idempotente e inocuo): si después falla quitar el MFA,
+            # no queda la cuenta sin MFA y sin auditoría, solo sin sesiones.
             ("admin_user_global_sign_out", {}),
+            ("admin_set_user_mfa_preference", {"SoftwareTokenMfaSettings": off, "SMSMfaSettings": off}),
         ], blocked=False)
 
-    @extend_schema(request=ReasonSerializer, responses=PersonSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficePersonSerializer)
     @action(detail=True, methods=["post"], url_path="close-sessions", permission_classes=[SUPPORT])
     def close_sessions(self, request, uuid=None):
         # Invalida los refresh tokens; los access tokens valen hasta su exp (la API no consulta Cognito).
         return self.act(request, "security.sessions_closed", [("admin_user_global_sign_out", {})])
 
-    @extend_schema(request=ReasonSerializer, responses=PersonSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficePersonSerializer)
     @action(detail=True, methods=["post"], url_path="password-reset", permission_classes=[SUPPORT])
     def password_reset(self, request, uuid=None):
         # Cognito envía el código para elegir contraseña nueva.
         return self.act(request, "security.password_reset", [("admin_reset_user_password", {})], blocked=False)
 
-    @extend_schema(request=BlockSerializer, responses=PersonSerializer)
+    @extend_schema(request=BackofficeBlockSerializer, responses=BackofficePersonSerializer)
     @action(detail=True, methods=["post"], permission_classes=[SUPPORT])
     def block(self, request, uuid=None):
         def check_and_block(person, data):
@@ -169,9 +176,9 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
             person.save(update_fields=["is_active"])
 
         return self.act(request, "security.blocked", [("admin_disable_user", {})], blocked=False,
-                        serializer_class=BlockSerializer, change=check_and_block)
+                        serializer_class=BackofficeBlockSerializer, change=check_and_block)
 
-    @extend_schema(request=ReasonSerializer, responses=PersonSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficePersonSerializer)
     @action(detail=True, methods=["post"], permission_classes=[SUPPORT])
     def unblock(self, request, uuid=None):
         def unblock(person, data):
@@ -198,16 +205,16 @@ class InvitationViewSet(mixins.ListModelMixin, BackofficeViewSet):
     def get_queryset(self):
         qs = Invitation.objects.filter(status=InvitationStatus.PENDING).select_related("organization")
         q = self.request.query_params.get("q", "").strip()
-        return (qs.filter(email__icontains=q) if q else qs).order_by("email", "organization__name")
+        return (qs.filter(email__icontains=q) if q else qs).order_by("email", "organization__name", "pk")
 
     @extend_schema(parameters=[OpenApiParameter("q", description="correo")])
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
-    @extend_schema(request=ReasonSerializer, responses=BackofficeInvitationSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficeInvitationSerializer)
     @action(detail=True, methods=["post"], permission_classes=[SUPPORT])
     def resend(self, request, uuid=None):
-        data = ReasonSerializer(data=request.data)
+        data = BackofficeReasonSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         # El servicio de #59 alarga la caducidad, reenvía el correo y lo audita (con el motivo).
         invitation = AccessSvc().resend_invitation(self.get_object(), request.user, reason=data.validated_data["reason"])
@@ -234,15 +241,15 @@ class LegalChangeRequestViewSet(mixins.ListModelMixin, BackofficeViewSet):
 
     def get_queryset(self):
         qs = LegalChangeRequest.objects.select_related("organization", "requested_by", "decided_by")
-        status = self.request.query_params.get("status")
-        return (qs.filter(status=status) if status else qs).order_by("-created_at")
+        status = self.request.query_params.get("status") if self.action == "list" else None
+        return (qs.filter(status=status) if status else qs).order_by("-created_at", "-pk")
 
     @extend_schema(parameters=[OpenApiParameter("status", enum=LegalChangeStatus.values)])
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
     def decide(self, request, status):
-        data = ReasonSerializer(data=request.data)
+        data = BackofficeReasonSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         with transaction.atomic():
             change = LegalChangeRequest.objects.select_for_update().get(pk=self.get_object().pk)
@@ -253,14 +260,14 @@ class LegalChangeRequestViewSet(mixins.ListModelMixin, BackofficeViewSet):
             change.save()
             record(request, f"account.legal_change_{status.lower()}", str(change.uuid), change.organization_id,
                    change.decision_reason)
-        return Response(BackofficeLegalChangeRequestSerializer(self.get_queryset().get(pk=change.pk)).data)
+        return Response(BackofficeLegalChangeRequestSerializer(change).data)
 
-    @extend_schema(request=ReasonSerializer, responses=BackofficeLegalChangeRequestSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficeLegalChangeRequestSerializer)
     @action(detail=True, methods=["post"], permission_classes=[HasStaffRole("staff:billing")])
     def approve(self, request, uuid=None):
         return self.decide(request, LegalChangeStatus.APPROVED)
 
-    @extend_schema(request=ReasonSerializer, responses=BackofficeLegalChangeRequestSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficeLegalChangeRequestSerializer)
     @action(detail=True, methods=["post"], permission_classes=[HasStaffRole("staff:billing")])
     def reject(self, request, uuid=None):
         return self.decide(request, LegalChangeStatus.REJECTED)

@@ -17,6 +17,9 @@ class ReasonHashTests(TestCase):
 
     def test_the_reason_is_part_of_the_chain(self):
         entry = AuditLog.append(action="x.y", target_ref="item:1", reason="SOP-0001 la clienta lo pide")
-        self.assertNotEqual(entry.hash, self.entry().compute_hash())
+        # La misma entrada sin motivo tendría otro hash: cambiar el motivo rompe la cadena.
+        entry.reason = ""
+        self.assertNotEqual(entry.compute_hash(), entry.hash)
+        entry.reason = "SOP-0001 la clienta lo pide"
         self.assertEqual(AuditLog.objects.get().reason, "SOP-0001 la clienta lo pide")
         self.assertIsNone(AuditLog.first_broken())

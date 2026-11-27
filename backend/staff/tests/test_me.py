@@ -29,6 +29,9 @@ class MeTests(APITestCase):
         prefs = self.client.get("/api/backoffice/me").json()["preferences"]
         self.assertEqual((prefs["theme"], prefs["search_people"], prefs["search_invoices"]), ("dark", False, True))
 
+    def test_a_body_that_is_not_an_object_is_a_400(self):
+        self.assertEqual(self.client.patch("/api/backoffice/me", [1], format="json").status_code, 400)
+
     def test_an_unknown_theme_is_a_400_on_its_field(self):
         response = self.client.patch("/api/backoffice/me", {"preferences": {"theme": "pink"}}, format="json")
         self.assertEqual(response.status_code, 400)

@@ -285,8 +285,10 @@ Las acciones del staff sobre personas usan la API Admin de Cognito (`backend/acc
 - En desarrollo, la API habla con cognito-local (`COGNITO_ENDPOINT_URL`) con unas credenciales
   ficticias que no son secretos.
 
-Si Cognito falla, la respuesta es 503 y no se cambia nada. Una persona sin cuenta en el pool
-da 409.
+Si Cognito falla, la respuesta es 503 y no se guarda nada en la API (ni el cambio ni su
+auditoría). En `reset-mfa`, que hace dos llamadas, puede quedar aplicada la primera, que es
+cerrar las sesiones. Una persona sin cuenta en el pool da 409, y las cuentas del staff no se
+gestionan desde aquí (también 409).
 
 Limitaciones:
 - cognito-local no implementa `AdminUserGlobalSignOut`, `AdminSetUserMFAPreference` ni
@@ -313,7 +315,8 @@ auditoría, con el motivo que da el staff (`AuditLog.reason`).
 
 Los valores van en inglés y sin formato (`TRIAL`, `PAYMENT_FAILED`, fechas ISO); las etiquetas
 en castellano las pone el frontend. Suspender solo cambia el estado de la cuenta: todavía no
-bloquea la API de la app. La exportación es síncrona y devuelve una URL firmada durante una hora.
+bloquea la API de la app. La exportación es síncrona y se descarga en la propia respuesta
+(JSON): no se guarda en el bucket de ficheros, que es de lectura pública.
 
 ## Publicación: `make build`, `audit`, `push`, `publish`
 

@@ -6,7 +6,8 @@ def open_accounts(apps, schema_editor):
     Organization = apps.get_model("organizations", "Organization")
     OrganizationAccount = apps.get_model("staff", "OrganizationAccount")
     pending = Organization.objects.filter(account__isnull=True).order_by("created_at", "pk")
-    start = OrganizationAccount.objects.count()
+    codes = OrganizationAccount.objects.values_list("code", flat=True)
+    start = max((int(code.removeprefix("ORG-")) for code in codes), default=0)
     OrganizationAccount.objects.bulk_create([
         OrganizationAccount(organization=org, code=f"ORG-{start + n:04}", status="ACTIVE")
         for n, org in enumerate(pending, start=1)

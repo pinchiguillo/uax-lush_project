@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from common.errors import Conflict
 from common.permissions import HasStaffRole
 
-from .api import BackofficeView, BackofficeViewSet
+from .api import BackofficeView, BackofficeViewSet, uuid_param
 from .models import Invoice, InvoiceStatus, OrganizationAccount, OrganizationStatus
 from .organizations import _near, accounts
 
@@ -21,7 +21,7 @@ class NotImplementedYet(APIException):
     default_code = "not_implemented"
 
 
-class InvoiceSerializer(serializers.ModelSerializer):
+class BackofficeInvoiceSerializer(serializers.ModelSerializer):
     organization = serializers.UUIDField(source="organization.uuid")
     organization_name = serializers.CharField(source="organization.name")
     organization_code = serializers.CharField(source="organization.account.code")
@@ -33,15 +33,15 @@ class InvoiceSerializer(serializers.ModelSerializer):
 
 
 class InvoiceViewSet(mixins.ListModelMixin, BackofficeViewSet):
-    serializer_class = InvoiceSerializer
+    serializer_class = BackofficeInvoiceSerializer
 
     def get_queryset(self):
         qs = Invoice.objects.select_related("organization", "organization__account").order_by("-issued_on", "code")
         params = self.request.query_params
         if params.get("status"):
             qs = qs.filter(status=params["status"])
-        if params.get("organization"):
-            qs = qs.filter(organization__uuid=params["organization"])
+        if organization := uuid_param(self.request, "organization"):
+            qs = qs.filter(organization__uuid=organization)
         return qs
 
     @extend_schema(parameters=[OpenApiParameter("status", enum=InvoiceStatus.values),

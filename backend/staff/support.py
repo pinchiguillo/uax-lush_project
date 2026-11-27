@@ -24,17 +24,17 @@ from organizations.models import Membership, Organization
 from warehouses.models import Warehouse
 
 from . import plans
-from .api import BackofficeViewSet, StaffUserSerializer, record
+from .api import BackofficeViewSet, BackofficeStaffUserSerializer, record
 from .models import SupportSession
 
 SUPPORT = HasStaffRole("staff:support")
 
 
-class SupportSessionSerializer(serializers.ModelSerializer):
+class BackofficeSupportSessionSerializer(serializers.ModelSerializer):
     organization = serializers.SlugRelatedField(slug_field="uuid", queryset=Organization.objects.all())
     # La persona del cliente, por su uuid de usuario; validate() comprueba que sea miembro.
     person = serializers.SlugRelatedField(slug_field="uuid", queryset=User.objects.all())
-    staff = StaffUserSerializer(read_only=True)
+    staff = BackofficeStaffUserSerializer(read_only=True)
     minutes = serializers.ChoiceField(plans.SUPPORT_MINUTES)
     active = serializers.BooleanField(source="is_active", read_only=True)
 
@@ -52,7 +52,7 @@ class SupportSessionSerializer(serializers.ModelSerializer):
 
 
 class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, BackofficeViewSet):
-    serializer_class = SupportSessionSerializer
+    serializer_class = BackofficeSupportSessionSerializer
 
     def get_permissions(self):
         return [SUPPORT()] if self.action == "create" else super().get_permissions()
@@ -71,7 +71,7 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
             record(self.request, "support.session_started", str(session.uuid), session.organization,
                    session.reason)
 
-    @extend_schema(request=None, responses=SupportSessionSerializer)
+    @extend_schema(request=None, responses=BackofficeSupportSessionSerializer)
     @action(detail=True, methods=["post"], permission_classes=[SUPPORT])
     def end(self, request, uuid=None):
         with transaction.atomic():
@@ -81,7 +81,7 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
             session.ended_at = timezone.now()
             session.save(update_fields=["ended_at"])
             record(request, "support.session_ended", str(session.uuid), session.organization)
-        return Response(SupportSessionSerializer(session).data)
+        return Response(BackofficeSupportSessionSerializer(session).data)
 
     @extend_schema(responses=inline_serializer("SupportClientView", {
         "person": serializers.UUIDField(),
@@ -104,7 +104,9 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
         if not session.is_active:
             raise PermissionDenied("The support session is over.")
         membership = (Membership.objects.prefetch_related("warehouse_access")
-                      .get(user=session.person, organization=session.organization))
+                      .filter(user=session.person, organization=session.organization).first())
+        if membership is None:
+            raise Conflict("The person is no longer a member of the organization.")
         access = Access(organization=session.organization, membership=membership, role=membership.role,
                         warehouse_roles={a.warehouse_id: a.role for a in membership.warehouse_access.all()})
         warehouses = scoped(Warehouse.objects.all(), access).order_by("code")

@@ -7,13 +7,13 @@ import re
 from datetime import timedelta
 
 from django.core import serializers as django_serializers
-from django.core.files.base import ContentFile
-from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import Case, Count, F, IntegerField, Max, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
+from django.http import HttpResponse
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field, inline_serializer
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_field
 from rest_framework import mixins, serializers, status
 from rest_framework.decorators import action
 from rest_framework.generics import get_object_or_404
@@ -22,14 +22,13 @@ from rest_framework.response import Response
 from accounts.models import User
 from common.errors import Conflict
 from common.permissions import STAFF_ROLES, HasStaffRole
-from common.storage import signed_url
 from common.tenancy import SCOPES
 from organizations.models import Membership, Organization, OrganizationSettings, OrgRole
 from organizations.services import AccessSvc
 from warehouses.models import Location, Warehouse
 
 from . import plans
-from .api import ANY_STAFF, BackofficeViewSet, ReasonSerializer, StaffUserSerializer, record
+from .api import ANY_STAFF, BackofficeReasonSerializer, BackofficeStaffUserSerializer, BackofficeViewSet, record, uuid_param
 from .models import OrganizationAccount, OrganizationNote, OrganizationStatus
 
 CIF = re.compile(r"^[A-Z]\d{7}[A-Z0-9]$")
@@ -72,12 +71,12 @@ class BackofficeSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrganizationSettings
         fields = ["legal_name", "tax_id", "fiscal_address", "postal_code", "city", "province", "billing_email",
-                  "version"]
+                  "privacy_email", "version"]
 
 
-class TransferSerializer(serializers.Serializer):
-    to = StaffUserSerializer(source="transfer_to")
-    requested_by = StaffUserSerializer(source="transfer_requested_by")
+class BackofficeTransferSerializer(serializers.Serializer):
+    to = BackofficeStaffUserSerializer(source="transfer_to")
+    requested_by = BackofficeStaffUserSerializer(source="transfer_requested_by")
     reason = serializers.CharField(source="transfer_reason")
     requested_at = serializers.DateTimeField(source="transfer_requested_at")
     deadline = serializers.SerializerMethodField()
@@ -86,7 +85,7 @@ class TransferSerializer(serializers.Serializer):
         return (account.transfer_requested_at + timedelta(days=plans.OWNER_TRANSFER_DAYS)).isoformat()
 
 
-class UsageSerializer(serializers.Serializer):
+class BackofficeUsageSerializer(serializers.Serializer):
     warehouses = serializers.IntegerField(source="used_warehouses")
     max_warehouses = serializers.IntegerField()
     people = serializers.IntegerField(source="used_people")
@@ -98,8 +97,8 @@ class BackofficeOrganizationSerializer(serializers.ModelSerializer):
     name = serializers.CharField(source="organization.name")
     created_at = serializers.DateTimeField(source="organization.created_at")
     last_access_at = serializers.DateTimeField(allow_null=True)
-    account_manager = StaffUserSerializer(allow_null=True)
-    usage = UsageSerializer(source="*")
+    account_manager = BackofficeStaffUserSerializer(allow_null=True)
+    usage = BackofficeUsageSerializer(source="*")
     settings = serializers.SerializerMethodField()
     transfer = serializers.SerializerMethodField()
 
@@ -113,9 +112,9 @@ class BackofficeOrganizationSerializer(serializers.ModelSerializer):
         found = getattr(account.organization, "settings", None)
         return BackofficeSettingsSerializer(found).data if found else None
 
-    @extend_schema_field(TransferSerializer(allow_null=True))
+    @extend_schema_field(BackofficeTransferSerializer(allow_null=True))
     def get_transfer(self, account):
-        return TransferSerializer(account).data if account.transfer_to_id else None
+        return BackofficeTransferSerializer(account).data if account.transfer_to_id else None
 
 
 class BackofficeMemberSerializer(serializers.ModelSerializer):
@@ -131,7 +130,7 @@ class BackofficeMemberSerializer(serializers.ModelSerializer):
         return membership.user.get_full_name() or membership.user.username
 
 
-class WarehouseSummarySerializer(serializers.ModelSerializer):
+class BackofficeWarehouseSummarySerializer(serializers.ModelSerializer):
     locations = serializers.IntegerField()
 
     class Meta:
@@ -151,13 +150,13 @@ class BackofficeOrganizationDetailSerializer(BackofficeOrganizationSerializer):
         members = account.organization.memberships.select_related("user").order_by("user__username")
         return BackofficeMemberSerializer(members, many=True).data
 
-    @extend_schema_field(WarehouseSummarySerializer(many=True))
+    @extend_schema_field(BackofficeWarehouseSummarySerializer(many=True))
     def get_warehouses(self, account):
         locations = (Location.objects.filter(zone__warehouse=OuterRef("pk")).values("zone__warehouse")
                      .annotate(n=Count("pk")).values("n"))
         warehouses = (Warehouse.objects.filter(organization=account.organization)
                       .annotate(locations=Coalesce(Subquery(locations), 0)).order_by("code"))
-        return WarehouseSummarySerializer(warehouses, many=True).data
+        return BackofficeWarehouseSummarySerializer(warehouses, many=True).data
 
 
 def _clean(value: str) -> str:
@@ -181,7 +180,7 @@ class StaffUserField(serializers.SlugRelatedField):
         return staff_users()
 
 
-class OrganizationCreateSerializer(serializers.Serializer):
+class BackofficeOrganizationCreateSerializer(serializers.Serializer):
     name = serializers.CharField(max_length=120)
     cif = serializers.CharField(max_length=30)
     province = serializers.ChoiceField(plans.PROVINCES)
@@ -204,7 +203,7 @@ class OrganizationCreateSerializer(serializers.Serializer):
         return value.strip().lower()
 
 
-class PlanChangeSerializer(ReasonSerializer):
+class BackofficePlanChangeSerializer(BackofficeReasonSerializer):
     plan = serializers.ChoiceField(plans.Plan.choices)
 
     def validate_plan(self, value):
@@ -220,7 +219,10 @@ class PlanChangeSerializer(ReasonSerializer):
         return value
 
 
-class BillingDetailsSerializer(serializers.Serializer):
+class BackofficeBillingDetailsSerializer(serializers.Serializer):
+    """Datos legales y de cobro. Los legales solo los cambia el staff: la app los pide con un
+    LegalChangeRequest (#59)."""
+
     legal_name = serializers.CharField(max_length=160)
     tax_id = serializers.CharField(max_length=30)
     fiscal_address = serializers.CharField(max_length=200)
@@ -228,21 +230,28 @@ class BillingDetailsSerializer(serializers.Serializer):
     city = serializers.CharField(max_length=80)
     province = serializers.ChoiceField(plans.PROVINCES)
     billing_email = serializers.EmailField()
+    privacy_email = serializers.EmailField(required=False, allow_blank=True, default="")
     payment_method = serializers.CharField(max_length=80)
     # Control de concurrencia de OrganizationSettings: la app también edita estos datos.
     version = serializers.IntegerField()
 
+    def validate_tax_id(self, value):
+        cif = _cif(value)
+        # Como en el alta: el CIF no se repite entre organizaciones (la base de datos no lo impone).
+        others = OrganizationSettings.objects.filter(tax_id=cif).exclude(organization_id=self.context["account"].pk)
+        if others.exists():
+            raise serializers.ValidationError("An organization with this CIF already exists.")
+        return cif
+
     def validate(self, attrs):
         for name in ("legal_name", "fiscal_address", "city", "payment_method"):
             attrs[name] = _clean(attrs[name])
-        attrs["tax_id"] = _cif(attrs["tax_id"]) if attrs["tax_id"].strip() else ""
-        if not attrs["tax_id"]:
-            raise serializers.ValidationError({"tax_id": "This field may not be blank."})
-        attrs["billing_email"] = attrs["billing_email"].strip().lower()
+        for name in ("billing_email", "privacy_email"):
+            attrs[name] = attrs[name].strip().lower()
         return attrs
 
 
-class OwnerTransferSerializer(ReasonSerializer):
+class BackofficeOwnerTransferSerializer(BackofficeReasonSerializer):
     account_manager = StaffUserField()
 
     def validate_account_manager(self, value):
@@ -251,8 +260,8 @@ class OwnerTransferSerializer(ReasonSerializer):
         return value
 
 
-class NoteSerializer(serializers.ModelSerializer):
-    author = StaffUserSerializer(read_only=True)
+class BackofficeNoteSerializer(serializers.ModelSerializer):
+    author = BackofficeStaffUserSerializer(read_only=True)
 
     class Meta:
         model = OrganizationNote
@@ -289,8 +298,8 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         for name in ("status", "plan"):
             if params.get(name):
                 qs = qs.filter(**{name: params[name]})
-        if params.get("account_manager"):
-            qs = qs.filter(account_manager__uuid=params["account_manager"])
+        if manager := uuid_param(self.request, "account_manager"):
+            qs = qs.filter(account_manager__uuid=manager)
         if params.get("province"):
             qs = qs.filter(organization__settings__province=params["province"])
         if params.get("near_limit") in ("1", "true"):
@@ -318,16 +327,17 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
 
         Se bloquea antes de leer el uso: Postgres no admite FOR UPDATE con agregados.
         """
-        locked = get_object_or_404(OrganizationAccount.objects.select_for_update(), organization__uuid=self.kwargs["uuid"])
+        locked = get_object_or_404(OrganizationAccount.objects.select_for_update(of=("self",)),
+                                   organization__uuid=self.kwargs["uuid"])
         return accounts().get(pk=locked.pk)
 
     @extend_schema(parameters=_organization_filters())
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
-    @extend_schema(request=OrganizationCreateSerializer, responses={201: BackofficeOrganizationDetailSerializer})
+    @extend_schema(request=BackofficeOrganizationCreateSerializer, responses={201: BackofficeOrganizationDetailSerializer})
     def create(self, request):
-        data = self.validated(OrganizationCreateSerializer, request.data)
+        data = self.validated(BackofficeOrganizationCreateSerializer, request.data)
         with transaction.atomic():
             organization = Organization.objects.create(name=data["name"])  # la señal abre la cuenta
             OrganizationSettings.objects.create(
@@ -350,24 +360,24 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         serializer.is_valid(raise_exception=True)
         return serializer.validated_data
 
-    @extend_schema(request=PlanChangeSerializer, responses=BackofficeOrganizationDetailSerializer)
+    @extend_schema(request=BackofficePlanChangeSerializer, responses=BackofficeOrganizationDetailSerializer)
     @action(detail=True, methods=["post"], permission_classes=[HasStaffRole("staff:billing")])
     @transaction.atomic
     def plan(self, request, uuid=None):
         account = self.locked_account()
-        data = self.validated(PlanChangeSerializer, request.data, account=account)
+        data = self.validated(BackofficePlanChangeSerializer, request.data, account=account)
         previous, account.plan = account.plan, data["plan"]
         account.save(update_fields=["plan"])
         record(request, "plan.changed", f"{previous}>{account.plan}", account.organization, data["reason"])
         return self.detail_response(account.pk)
 
-    @extend_schema(request=BillingDetailsSerializer, responses=BackofficeOrganizationDetailSerializer)
+    @extend_schema(request=BackofficeBillingDetailsSerializer, responses=BackofficeOrganizationDetailSerializer)
     @action(detail=True, methods=["put"], url_path="billing-details",
             permission_classes=[HasStaffRole("staff:billing")])
     @transaction.atomic
     def billing_details(self, request, uuid=None):
         account = self.locked_account()
-        data = self.validated(BillingDetailsSerializer, request.data)
+        data = self.validated(BackofficeBillingDetailsSerializer, request.data, account=account)
         current = OrganizationSettings.objects.select_for_update().get_or_create(organization=account.organization)[0]
         if data.pop("version") != current.version:
             raise Conflict("The billing details changed meanwhile; reload them and try again.")
@@ -386,7 +396,7 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
             record(request, "account.billing_details_updated", account.code, account.organization)
         return self.detail_response(account.pk)
 
-    @extend_schema(methods=["post"], request=OwnerTransferSerializer, responses=BackofficeOrganizationDetailSerializer)
+    @extend_schema(methods=["post"], request=BackofficeOwnerTransferSerializer, responses=BackofficeOrganizationDetailSerializer)
     @extend_schema(methods=["delete"], request=None, responses=BackofficeOrganizationDetailSerializer)
     @action(detail=True, methods=["post", "delete"], url_path="owner-transfer",
             permission_classes=[HasStaffRole()])
@@ -396,60 +406,63 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         if request.method == "DELETE":
             if not account.transfer_to_id:
                 raise Conflict("There is no pending transfer.")
-            record(request, "account.owner_transfer_cancelled", account.transfer_to.email or account.transfer_to.username,
-                   account.organization)
+            # target_ref es el código y no el correo del staff: la auditoría de la organización la ven sus miembros.
+            record(request, "account.owner_transfer_cancelled", account.code, account.organization)
             account.transfer_to = account.transfer_requested_by = account.transfer_requested_at = None
             account.transfer_reason = ""
         else:
             if account.transfer_to_id:
                 raise Conflict("There is already a pending transfer.")
-            data = self.validated(OwnerTransferSerializer, request.data, account=account)
+            data = self.validated(BackofficeOwnerTransferSerializer, request.data, account=account)
             account.transfer_to, account.transfer_reason = data["account_manager"], data["reason"]
             account.transfer_requested_by, account.transfer_requested_at = request.user, timezone.now()
-            record(request, "account.owner_transfer_requested", account.transfer_to.email or account.transfer_to.username,
-                   account.organization, data["reason"])
+            record(request, "account.owner_transfer_requested", account.code, account.organization, data["reason"])
         account.save()
         return self.detail_response(account.pk)
 
-    @extend_schema(request=ReasonSerializer, responses=BackofficeOrganizationDetailSerializer)
+    @extend_schema(request=BackofficeReasonSerializer, responses=BackofficeOrganizationDetailSerializer)
     @action(detail=True, methods=["post"], permission_classes=[HasStaffRole("staff:billing")])
     @transaction.atomic
     def suspend(self, request, uuid=None):
         account = self.locked_account()
         if account.status in (OrganizationStatus.SUSPENDED, OrganizationStatus.CLOSED):
             raise Conflict(f"The organization is already {account.status.lower()}.")
-        data = self.validated(ReasonSerializer, request.data)
+        data = self.validated(BackofficeReasonSerializer, request.data)
         account.status = OrganizationStatus.SUSPENDED
         account.save(update_fields=["status"])
         record(request, "account.suspended", account.code, account.organization, data["reason"])
         return self.detail_response(account.pk)
 
-    @extend_schema(request=None, responses={201: inline_serializer("Export", {
-        "url": serializers.URLField(), "expires_at": serializers.DateTimeField()})})
+    @extend_schema(request=None, responses={(200, "application/json"): OpenApiTypes.OBJECT})
     @action(detail=True, methods=["post"], permission_classes=[HasStaffRole()])
     def export(self, request, uuid=None):
+        """Descarga los datos de la organización en JSON (formato de serialización de Django).
+
+        Va en la respuesta y no a un bucket: el de ficheros es de lectura pública y una URL
+        firmada no protegería nada.
+        """
         account = self.get_object()
         organization = account.organization
         # shortcut: síncrono; pasar a una tarea en segundo plano cuando una exportación tarde más de ~10 s.
-        rows = [organization, *OrganizationSettings.objects.filter(organization=organization)]
+        rows = [organization]
         for model, scope in SCOPES.items():
             rows.extend(model.objects.filter(**{scope.org: organization}).order_by("pk"))
-        name = f"exports/{organization.uuid}/{timezone.now():%Y%m%dT%H%M%S}.json"
+        body = django_serializers.serialize("json", rows)
         with transaction.atomic():
-            name = default_storage.save(name, ContentFile(django_serializers.serialize("json", rows).encode()))
-            record(request, "account.export_requested", name.rsplit("/", 1)[-1], organization)
-        expires = timezone.now() + timedelta(hours=1)
-        return Response({"url": signed_url(name, expire=3600), "expires_at": expires}, status=status.HTTP_201_CREATED)
+            record(request, "account.export_requested", account.code, organization)
+        response = HttpResponse(body, content_type="application/json")
+        response["Content-Disposition"] = f'attachment; filename="{account.code}-{timezone.now():%Y%m%d}.json"'
+        return response
 
-    @extend_schema(methods=["get"], responses=NoteSerializer(many=True))
-    @extend_schema(methods=["post"], request=NoteSerializer, responses={201: NoteSerializer})
+    @extend_schema(methods=["get"], responses=BackofficeNoteSerializer(many=True))
+    @extend_schema(methods=["post"], request=BackofficeNoteSerializer, responses={201: BackofficeNoteSerializer})
     @action(detail=True, methods=["get", "post"], permission_classes=[ANY_STAFF], pagination_class=None)
     def notes(self, request, uuid=None):
         account = self.get_object()
         if request.method == "GET":
             notes = account.organization.notes.select_related("author").order_by("created_at")
-            return Response(NoteSerializer(notes, many=True).data)
-        serializer = NoteSerializer(data=request.data)
+            return Response(BackofficeNoteSerializer(notes, many=True).data)
+        serializer = BackofficeNoteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         # Las notas son internas y no se auditan (el prototipo tampoco lo hace).
         serializer.save(organization=account.organization, author=request.user)

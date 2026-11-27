@@ -3,6 +3,7 @@ from unittest import mock
 
 from botocore.exceptions import EndpointConnectionError
 from django.conf import settings
+from django.core import mail
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -96,6 +97,19 @@ class AccessActionTests(PeopleTestCase):
         self.assertEqual(self.post("close-sessions", reason="").status_code, 400)
         self.assertEqual([e[0] for e in self.entries()], ["security.sessions_closed"] * 2 + ["security.password_reset"] * 2)
 
+    def test_reset_mfa_closes_the_sessions_first_and_a_later_failure_changes_nothing(self):
+        calls = []
+        self.cognito.admin_user_global_sign_out.side_effect = lambda **kw: calls.append("sign_out")
+        self.cognito.admin_set_user_mfa_preference.side_effect = EndpointConnectionError(endpoint_url="http://x")
+        self.assertEqual(self.post("reset-mfa").status_code, 503)
+        self.assertEqual(calls, ["sign_out"])
+        self.assertEqual(AuditLog.objects.count(), 0)
+
+    def test_staff_accounts_are_not_managed_from_the_directory(self):
+        make_staff("admin", username="lucia-staff").groups.first().user_set.add(self.person)
+        self.assertEqual(self.post("close-sessions").status_code, 409)
+        self.cognito.admin_user_global_sign_out.assert_not_called()
+
     def test_a_person_without_a_cognito_account_is_a_409(self):
         CognitoIdentity.objects.all().delete()
         self.assertEqual(self.post("close-sessions").status_code, 409)
@@ -113,13 +127,14 @@ class InvitationTests(PeopleTestCase):
                                                invited_by=self.person, expires_at=timezone.now() + timedelta(days=1))
         rows = self.client.get("/api/backoffice/invitations").json()["results"]
         self.assertEqual([r["email"] for r in rows], ["nuevo@acme.es"])
-        # shortcut: el servicio de #59 aún no acepta `reason`; al rebasar sobre su commit, probar el real.
-        with mock.patch("staff.people.AccessSvc") as svc:
-            svc.return_value.resend_invitation.return_value = invitation
+        with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(f"/api/backoffice/invitations/{invitation.uuid}/resend",
                                         {"reason": "no le llegó"}, format="json")
         self.assertEqual(response.status_code, 200)
-        svc.return_value.resend_invitation.assert_called_once_with(invitation, mock.ANY, reason="no le llegó")
+        self.assertEqual(mail.outbox[0].to, ["nuevo@acme.es"])
+        self.assertEqual(self.entries(), [("invitation.resend", "Acme", "no le llegó")])
+        self.assertEqual(self.client.post(f"/api/backoffice/invitations/{invitation.uuid}/resend",
+                                          {"reason": ""}, format="json").status_code, 400)
 
 
 class LegalChangeTests(PeopleTestCase):
@@ -132,7 +147,7 @@ class LegalChangeTests(PeopleTestCase):
         self.assertEqual(self.client.get("/api/backoffice/legal-change-requests?status=PENDING").json()["count"], 1)
         body = self.client.post(f"{url}/approve", {"reason": "documentación ok"}, format="json").json()
         self.assertEqual((body["status"], body["decision_reason"]), ("APPROVED", "documentación ok"))
-        self.assertEqual(self.client.post(f"{url}/reject", {"reason": "x"}, format="json").status_code, 409)
+        self.assertEqual(self.client.post(f"{url}/reject?status=PENDING", {"reason": "x"}, format="json").status_code, 409)
         self.assertEqual(self.entries(), [("account.legal_change_approved", "Acme", "documentación ok")])
 
     def test_support_cannot_decide(self):

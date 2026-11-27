@@ -9,7 +9,7 @@ from rest_framework import mixins, serializers
 from audit.models import AuditLog
 from common.permissions import STAFF_ROLES
 
-from .api import BackofficeViewSet
+from .api import BackofficeViewSet, uuid_param
 from .models import SupportSession
 
 # Tipo de cada entrada según el prefijo de su acción (el frontend agrupa por tipo).
@@ -20,7 +20,7 @@ TYPES = {
 TICKET = re.compile(r"^(SOP-\d{4})(?!\d)", re.IGNORECASE)
 
 
-class AuditEventSerializer(serializers.ModelSerializer):
+class BackofficeAuditEventSerializer(serializers.ModelSerializer):
     actor = serializers.SerializerMethodField()
     organization = serializers.UUIDField(source="organization.uuid", allow_null=True, default=None)
     organization_name = serializers.CharField(source="organization.name", allow_null=True, default=None)
@@ -54,15 +54,15 @@ class AuditEventSerializer(serializers.ModelSerializer):
 
 
 class AuditEventViewSet(mixins.ListModelMixin, BackofficeViewSet):
-    serializer_class = AuditEventSerializer
+    serializer_class = BackofficeAuditEventSerializer
 
     def get_queryset(self):
         qs = AuditLog.objects.select_related("actor", "organization").order_by("-seq")
         params = self.request.query_params
-        if params.get("organization"):
-            qs = qs.filter(organization__uuid=params["organization"])
-        if params.get("actor"):
-            qs = qs.filter(actor__uuid=params["actor"])
+        if organization := uuid_param(self.request, "organization"):
+            qs = qs.filter(organization__uuid=organization)
+        if actor := uuid_param(self.request, "actor"):
+            qs = qs.filter(actor__uuid=actor)
         if params.get("type"):
             prefixes = [prefix for prefix, kind in TYPES.items() if kind == params["type"]]
             qs = qs.filter(Q(action__regex=rf"^({'|'.join(prefixes)})\.") if prefixes else Q(pk__in=[]))

@@ -2,6 +2,8 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.db import models
+from django.db.models import Max
+from django.db.models.functions import Cast, Substr
 from django.utils import timezone
 
 from .plans import Plan
@@ -61,11 +63,9 @@ class OrganizationAccount(models.Model):
 
     @classmethod
     def next_code(cls) -> str:
-        # shortcut: dos altas a la vez pueden calcular el mismo código (la segunda choca con el
-        # UNIQUE: 409) y el orden de texto vale hasta ORG-9999. Pasar a una secuencia de Postgres
-        # si las altas crecen.
-        last = cls.objects.order_by("-code").values_list("code", flat=True).first()
-        return f"ORG-{int(last.removeprefix('ORG-')) + 1 if last else 1:04}"
+        # Dos altas a la vez pueden calcular el mismo código: la señal reintenta (signals.py).
+        last = cls.objects.aggregate(n=Max(Cast(Substr("code", 5), models.IntegerField())))["n"]
+        return f"ORG-{(last or 0) + 1:04}"
 
 
 class OrganizationNote(models.Model):

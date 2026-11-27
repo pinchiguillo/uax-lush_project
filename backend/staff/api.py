@@ -3,6 +3,8 @@
 Todo pide un rol de staff (common.permissions). Las vistas leen con IsStaff y cada escritura
 declara su rol con HasStaffRole, así una acción nueva sin rol queda cerrada.
 """
+from uuid import UUID
+
 from drf_spectacular.utils import extend_schema, extend_schema_field, inline_serializer
 from rest_framework import serializers
 from rest_framework.response import Response
@@ -33,9 +35,20 @@ class BackofficeViewSet(GenericViewSet):
     pagination_class = Pagination
 
 
-class ReasonSerializer(serializers.Serializer):
+class BackofficeReasonSerializer(serializers.Serializer):
     # Queda en la auditoría; el frontend lo pide en cada acción con consecuencias.
     reason = serializers.CharField(max_length=2000)
+
+
+def uuid_param(request, name: str) -> UUID | None:
+    """Un filtro ?name=<uuid>; uno mal formado es un 400 y no un 500 al filtrar."""
+    value = request.query_params.get(name)
+    if not value:
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        raise serializers.ValidationError({name: ["Must be a valid UUID."]}) from None
 
 
 def record(request, action: str, target_ref: str, organization=None, reason: str = "", **fields):
@@ -44,13 +57,13 @@ def record(request, action: str, target_ref: str, organization=None, reason: str
                            organization_id=getattr(organization, "pk", organization), reason=reason, **fields)
 
 
-class PreferencesSerializer(serializers.ModelSerializer):
+class BackofficePreferencesSerializer(serializers.ModelSerializer):
     class Meta:
         model = StaffPreferences
         fields = ["theme", "search_organizations", "search_people", "search_invoices"]
 
 
-class StaffUserSerializer(serializers.ModelSerializer):
+class BackofficeStaffUserSerializer(serializers.ModelSerializer):
     name = serializers.SerializerMethodField()
 
     class Meta:
@@ -61,21 +74,21 @@ class StaffUserSerializer(serializers.ModelSerializer):
         return user.get_full_name() or user.username
 
 
-class BackofficeMeSerializer(StaffUserSerializer):
+class BackofficeMeSerializer(BackofficeStaffUserSerializer):
     roles = serializers.SerializerMethodField()
     preferences = serializers.SerializerMethodField()
 
-    class Meta(StaffUserSerializer.Meta):
-        fields = [*StaffUserSerializer.Meta.fields, "roles", "preferences"]
+    class Meta(BackofficeStaffUserSerializer.Meta):
+        fields = [*BackofficeStaffUserSerializer.Meta.fields, "roles", "preferences"]
 
     def get_roles(self, user) -> list[str]:
         return sorted(staff_roles(user))
 
-    @extend_schema_field(PreferencesSerializer)
+    @extend_schema_field(BackofficePreferencesSerializer)
     def get_preferences(self, user):
         # Sin fila guardada, las preferencias por defecto (no se crea nada al leer).
         prefs = StaffPreferences.objects.filter(user=user).first() or StaffPreferences(user=user)
-        return PreferencesSerializer(prefs).data
+        return BackofficePreferencesSerializer(prefs).data
 
 
 class MeView(BackofficeView):
@@ -87,11 +100,14 @@ class MeView(BackofficeView):
     def get(self, request):
         return Response(BackofficeMeSerializer(request.user).data)
 
-    @extend_schema(request=inline_serializer("MeUpdate", {"preferences": PreferencesSerializer(partial=True)}),
+    @extend_schema(request=inline_serializer("MeUpdate", {"preferences": BackofficePreferencesSerializer(partial=True)}),
                    responses=BackofficeMeSerializer)
     def patch(self, request):
         prefs = StaffPreferences.objects.filter(user=request.user).first() or StaffPreferences(user=request.user)
-        serializer = PreferencesSerializer(prefs, data=request.data.get("preferences", {}), partial=True)
+        body = request.data if isinstance(request.data, dict) else None
+        if body is None:
+            raise serializers.ValidationError({"preferences": ["Send an object."]})
+        serializer = BackofficePreferencesSerializer(prefs, data=body.get("preferences", {}), partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(BackofficeMeSerializer(request.user).data)
@@ -107,7 +123,7 @@ class CatalogView(BackofficeView):
         "trial_days": serializers.IntegerField(),
         "owner_transfer_days": serializers.IntegerField(),
         "support_minutes": serializers.ListField(child=serializers.IntegerField()),
-        "account_managers": StaffUserSerializer(many=True),
+        "account_managers": BackofficeStaffUserSerializer(many=True),
     }))
     def get(self, request):
         managers = User.objects.filter(groups__name__in=STAFF_ROLES, is_active=True).distinct().order_by("username")
@@ -117,5 +133,5 @@ class CatalogView(BackofficeView):
             "trial_days": plans.TRIAL_DAYS,
             "owner_transfer_days": plans.OWNER_TRANSFER_DAYS,
             "support_minutes": plans.SUPPORT_MINUTES,
-            "account_managers": StaffUserSerializer(managers, many=True).data,
+            "account_managers": BackofficeStaffUserSerializer(managers, many=True).data,
         })

@@ -42,6 +42,11 @@ class OrganizationTestCase(APITestCase):
 
 
 class AccountTests(OrganizationTestCase):
+    def test_codes_keep_counting_past_four_digits(self):
+        OrganizationAccount.objects.filter(pk=make_organization("A").pk).update(code="ORG-9999")
+        self.assertEqual(make_organization("B").account.code, "ORG-10000")
+        self.assertEqual(make_organization("C").account.code, "ORG-10001")
+
     def test_every_new_organization_opens_a_trial_account_with_the_next_code(self):
         first, second = make_organization("A"), make_organization("B")
         self.assertEqual([first.account.code, second.account.code], ["ORG-0001", "ORG-0002"])
@@ -69,6 +74,10 @@ class ListTests(OrganizationTestCase):
         self.assertEqual(names("plan=PROFESSIONAL"), ["Bravo"])
         self.assertEqual(names("q=b1234"), [bravo_settings.organization.name])
         self.assertEqual(names("q=org-0002"), ["Bravo"])
+
+    def test_a_malformed_uuid_in_a_filter_is_a_400(self):
+        response = self.client.get(f"{BASE}?account_manager=not-a-uuid")
+        self.assertEqual((response.status_code, list(response.json())), (400, ["account_manager"]))
 
     def test_an_unknown_or_malformed_organization_is_a_404(self):
         for value in ("not-a-uuid", "6f1c1c7e-2b7b-4c55-9a43-6a8ff9b0a3c1"):
@@ -184,6 +193,16 @@ class BillingDetailsTests(OrganizationTestCase):
         self.assertEqual(self.actions(), [("account.billing_details_updated", "ORG-0001", "")])
         self.assertEqual(OrganizationSettings.objects.get().version, 2)
 
+    def test_the_cif_is_checked_on_its_field_and_cannot_repeat_another_organization(self):
+        org = org_with("Acme")
+        OrganizationSettings.objects.create(organization=org)
+        OrganizationSettings.objects.create(organization=make_organization("Other"), tax_id="B12345678")
+        url = f"{BASE}/{org.uuid}/billing-details"
+        for tax_id in ("123", "B12345678"):
+            with self.subTest(tax_id=tax_id):
+                response = self.client.put(url, self.body(1, tax_id=tax_id), format="json")
+                self.assertEqual((response.status_code, list(response.json())), (400, ["tax_id"]))
+
     def test_a_stale_version_is_a_409_and_bad_fields_a_400(self):
         org = org_with("Acme")
         OrganizationSettings.objects.create(organization=org, version=3)
@@ -229,18 +248,21 @@ class SuspendTests(OrganizationTestCase):
 
 
 class ExportTests(OrganizationTestCase):
-    def test_admin_exports_the_organization_data_to_a_signed_url(self):
+    def test_admin_downloads_the_organization_data_and_nothing_is_stored(self):
         org = org_with("Acme", warehouses=1, people=1)
         other = org_with("Other", warehouses=1)
         with tempfile.TemporaryDirectory() as media, override_settings(MEDIA_ROOT=media):
             response = self.client.post(f"{BASE}/{org.uuid}/export")
-            self.assertEqual(response.status_code, 201, response.content)
-            name = default_storage.listdir(f"exports/{org.uuid}")[1][0]
-            rows = json.loads(default_storage.open(f"exports/{org.uuid}/{name}").read())
-        models = {row["model"] for row in rows}
-        self.assertTrue({"organizations.organization", "warehouses.warehouse", "organizations.membership"} <= models)
+            self.assertEqual(response.status_code, 200, response.content)
+            # Nada queda en el almacenamiento de ficheros, que es de lectura pública.
+            self.assertEqual(default_storage.listdir(""), ([], []))
+        self.assertIn('attachment; filename="ORG-0001-', response["Content-Disposition"])
+        rows = json.loads(response.content)
+        models = [row["model"] for row in rows]
+        self.assertTrue({"organizations.organization", "warehouses.warehouse", "organizations.membership"} <= set(models))
+        self.assertEqual(models.count("organizations.organizationsettings"), 0)
         self.assertNotIn(other.pk, [row["fields"].get("organization") for row in rows])
-        self.assertEqual(self.actions(), [("account.export_requested", name, "")])
+        self.assertEqual(self.actions(), [("account.export_requested", "ORG-0001", "")])
 
     def test_only_admin_exports(self):
         org = org_with("Acme")

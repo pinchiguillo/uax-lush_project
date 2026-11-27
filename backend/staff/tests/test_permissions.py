@@ -104,7 +104,8 @@ class RoleMatrixTests(APITestCase):
                 with self.subTest(role=role, method=method, path=path):
                     status = getattr(self.client, method)(path.format(id=uuid4()), {}, format="json").status_code
                     if role in allowed:
-                        self.assertNotIn(status, (401, 403))
+                        # Pasa el permiso y se queda en el objeto inventado o en la validación (nunca un 500).
+                        self.assertIn(status, (200, 400, 404))
                     else:
                         self.assertEqual(status, 403)
 
