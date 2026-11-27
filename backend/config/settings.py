@@ -302,7 +302,8 @@ REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
-# Contrato OpenAPI en GET /api/schema. Pide token como el resto de /api/: describe todo el backoffice.
+# Contrato OpenAPI en GET /api/schema (con token). El staff lo recibe entero; los demás, sin
+# /api/backoffice/ (common.schema.SchemaView).
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Lush API',
     'VERSION': APP_VERSION,

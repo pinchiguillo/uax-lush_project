@@ -13,13 +13,16 @@ class Command(BaseCommand):
     help = "Da (o con --revoke quita) un rol de staff del backoffice a un usuario."
 
     def add_arguments(self, parser):
-        parser.add_argument("user", help="username o email del usuario (ya enlazado con Cognito)")
+        parser.add_argument("user", help="email verificado o username del usuario (ya enlazado con Cognito)")
         parser.add_argument("role", choices=[role.removeprefix("staff:") for role in STAFF_ROLES])
         parser.add_argument("--revoke", action="store_true", help="quita el rol en vez de darlo")
 
     @transaction.atomic
     def handle(self, *args, user, role, revoke, **options):
-        matches = list(User.objects.filter(Q(username=user) | Q(email__iexact=user))[:2])
+        # Con '@' solo por email (verificado al sincronizar): el username de Cognito lo puede
+        # elegir quien se registra y podría ser el correo de otra persona.
+        lookup = Q(email__iexact=user) if "@" in user else Q(username=user)
+        matches = list(User.objects.filter(lookup)[:2])
         if len(matches) != 1:
             raise CommandError(f"Expected one user for {user!r}, found {len(matches) or 'none'}.")
         target = matches[0]

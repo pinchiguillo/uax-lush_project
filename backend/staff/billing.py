@@ -13,6 +13,7 @@ from common.permissions import HasStaffRole
 from .api import BackofficeView, BackofficeViewSet, text_param, uuid_param
 from .models import Invoice, InvoiceStatus, OrganizationAccount, OrganizationStatus
 from .organizations import _near, accounts
+from .signals import open_missing_accounts
 
 
 class NotImplementedYet(APIException):
@@ -95,6 +96,7 @@ class DashboardView(BackofficeView):
         }, many=True),
     }))
     def get(self, request):
+        open_missing_accounts()
         by_status = dict(OrganizationAccount.objects.values_list("status").annotate(n=Count("pk")).order_by())
         trials = (OrganizationAccount.objects.filter(status=OrganizationStatus.TRIAL,
                                                      trial_ends_on__gte=timezone.localdate())

@@ -155,9 +155,7 @@ class AccessSvc:
         locked = self._pending(invitation)
         locked.expires_at = timezone.now() + timedelta(days=INVITATION_DAYS)
         locked.save(update_fields=["expires_at"])
-        # shortcut: AuditLog.reason llega con #58; hasta entonces un motivo no vacío fallaría.
-        extra = {"reason": reason} if reason else {}
-        audit("invitation.resend", locked, actor, locked.organization, **extra)
+        audit("invitation.resend", locked, actor, locked.organization, reason=reason)
         self._send_email(locked)
         return locked
 

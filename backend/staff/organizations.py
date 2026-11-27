@@ -31,6 +31,7 @@ from .api import (
     ANY_STAFF, BackofficeReasonSerializer, BackofficeStaffUserSerializer, BackofficeViewSet, record, text_param, uuid_param,
 )
 from .models import OrganizationAccount, OrganizationNote, OrganizationStatus
+from .signals import open_missing_accounts
 
 # ASCII: sin él, \d admite dígitos de otros alfabetos («B١٢٣...») y se colaría un CIF repetido.
 CIF = re.compile(r"^[A-Z][0-9]{7}[A-Z0-9]$", re.ASCII)
@@ -367,6 +368,7 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
 
     @extend_schema(parameters=_organization_filters())
     def list(self, request, *args, **kwargs):
+        open_missing_accounts()
         return super().list(request, *args, **kwargs)
 
     @extend_schema(request=BackofficeOrganizationCreateSerializer, responses={201: BackofficeOrganizationDetailSerializer})
@@ -440,18 +442,19 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         if request.method == "DELETE":
             if not account.transfer_to_id:
                 raise Conflict("There is no pending transfer.")
-            # target_ref es el código y no el correo del staff: la auditoría de la organización la ven sus miembros.
-            record(request, "account.owner_transfer_cancelled", account.code, account.organization)
             account.transfer_to = account.transfer_requested_by = account.transfer_requested_at = None
             account.transfer_reason = ""
+            action, reason = "account.owner_transfer_cancelled", ""
         else:
             if account.transfer_to_id:
                 raise Conflict("There is already a pending transfer.")
             data = self.validated(BackofficeOwnerTransferSerializer, request.data, account=account)
             account.transfer_to, account.transfer_reason = data["account_manager"], data["reason"]
             account.transfer_requested_by, account.transfer_requested_at = request.user, timezone.now()
-            record(request, "account.owner_transfer_requested", account.code, account.organization, data["reason"])
+            action, reason = "account.owner_transfer_requested", data["reason"]
         account.save()
+        # target_ref es el código y no el correo del staff: la auditoría de la organización la ven sus miembros.
+        record(request, action, account.code, account.organization, reason)
         return self.detail_response(account.pk)
 
     @extend_schema(request=BackofficeReasonSerializer, responses=BackofficeOrganizationDetailSerializer)
@@ -492,6 +495,9 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
             for model, scope in SCOPES.items():
                 rows.extend(model.objects.filter(**{scope.org: organization}).order_by("pk"))
             body = django_serializers.serialize("json", rows)
+        # Fuera de la instantánea: en REPEATABLE READ, bloquear la cabeza de la auditoría tras
+        # otra escritura auditada daría 40001 (409). Si la auditoría falla, no hay descarga.
+        with transaction.atomic():
             record(request, "account.export_requested", account.code, organization)
         response = HttpResponse(body, content_type="application/json")
         response["Content-Disposition"] = f'attachment; filename="{account.code}-{timezone.now():%Y%m%d}.json"'

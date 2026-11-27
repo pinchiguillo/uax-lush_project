@@ -122,3 +122,13 @@ class RoleMatrixTests(APITestCase):
                 m: m for m in ("post", "put", "patch", "delete") if hasattr(view.view_class, m)}
             writes |= {(method, route) for method in methods if method not in ("get", "head", "options")}
         self.assertEqual(writes, {(method, path) for method, path, _ in self.MATRIX})
+
+    def test_the_client_view_of_a_support_session_is_only_for_support(self):
+        # Es una lectura, así que la matriz de escrituras no la cubre.
+        from uuid import uuid4
+
+        for role, expected in (("billing", 403), ("support", 404), ("admin", 404)):
+            with self.subTest(role=role):
+                self.client.force_login(make_staff(role))
+                self.assertEqual(self.client.get(f"/api/backoffice/support-sessions/{uuid4()}/client").status_code,
+                                 expected)

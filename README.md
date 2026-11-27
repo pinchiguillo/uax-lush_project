@@ -274,7 +274,8 @@ La tabla exacta (cada escritura con sus roles) es `RoleMatrixTests` en
 
 No hay admin de Django: los roles se dan y se quitan con un comando, y cada cambio queda en la
 auditoría. El usuario existe en Django desde su primera petición con token; su `username` es
-el del token de Cognito. En desarrollo:
+el del token de Cognito. Un argumento con `@` se busca solo por email (el verificado en Cognito),
+nunca por `username`, que lo elige quien se registra. En desarrollo:
 
 ```sh
 docker compose -f infrastructure/compose.yml exec api python manage.py grant_staff <username|email> admin

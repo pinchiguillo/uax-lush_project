@@ -88,3 +88,24 @@ class AuditFailureRollsBackTests(APITestCase):
                     getattr(self.client, method)(path, body, format="json")
         self.assertEqual(self.state(), before)
         self.assertEqual(AuditLog.objects.count(), 0)
+
+    def test_the_writes_that_need_a_previous_state_also_roll_back(self):
+        # unblock, cancelar un traspaso y reenviar una invitación: cada uno con su estado de partida.
+        User.objects.filter(pk=self.person.pk).update(is_active=False)
+        OrganizationAccount.objects.filter(pk=self.org.pk).update(
+            transfer_to=self.other_manager, transfer_reason="x", transfer_requested_by=self.staff,
+            transfer_requested_at=timezone.now())
+        invitation = Invitation.objects.create(organization=self.org, email="nuevo@acme.es", role=OrgRole.VIEWER,
+                                               invited_by=self.person, expires_at=timezone.now() + timedelta(days=1))
+        expires = lambda: Invitation.objects.get(pk=invitation.pk).expires_at  # noqa: E731
+        before = (self.state(), expires())
+        writes = [
+            ("post", f"{BASE}/people/{self.person.uuid}/unblock", {"reason": "motivo"}),
+            ("delete", f"{BASE}/organizations/{self.org.uuid}/owner-transfer", {}),
+            ("post", f"{BASE}/invitations/{invitation.uuid}/resend", {"reason": "motivo"}),
+        ]
+        with mock.patch.object(AuditLog, "append", side_effect=RuntimeError("audit down")):
+            for method, path, body in writes:
+                with self.subTest(method=method, path=path), self.assertRaises(RuntimeError):
+                    getattr(self.client, method)(path, body, format="json")
+        self.assertEqual((self.state(), expires()), before)

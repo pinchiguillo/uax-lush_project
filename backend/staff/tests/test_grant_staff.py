@@ -46,3 +46,13 @@ class GrantStaffTests(TestCase):
         with self.assertRaises(CommandError):
             grant("ana", "root")
         self.assertEqual(self.roles(), set())
+
+    def test_an_email_only_matches_the_email_never_a_username(self):
+        # Alguien se registró con el correo de Ana como username: con '@' solo cuenta el email.
+        impostor = make_user("ana@example.com")
+        grant("ana@example.com", "admin")
+        self.assertEqual(self.roles(), {"staff:admin"})
+        self.assertEqual(staff_roles(User.objects.get(pk=impostor.pk)), set())
+        make_user("otro@example.com")  # sin email: no se le encuentra por su username con '@'
+        with self.assertRaises(CommandError):
+            grant("otro@example.com", "admin")
