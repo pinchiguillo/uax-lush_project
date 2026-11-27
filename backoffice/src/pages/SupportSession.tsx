@@ -396,7 +396,8 @@ function SupportPanel({ session, client }: { session: Session; client: SupportCl
   const { organizations } = useBackoffice();
   const { person, orgId } = session;
   // El contador avanza solo; al caducar se recarga la sesión, que ya vuelve inactiva.
-  const [now, setNow] = useState(Date.now());
+  // Inicializador perezoso: Date.now() solo en el primer render, no en cada uno.
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(t);
