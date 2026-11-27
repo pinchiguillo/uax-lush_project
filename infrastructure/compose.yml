@@ -64,6 +64,10 @@ services:
       COGNITO_APP_CLIENT_ID: lushlocalclient00001
       COGNITO_ISSUER: http://localhost:${COGNITO_LOCAL_PORT:-9102}/local_lush
       COGNITO_JWKS_URL: http://cognito-local:9229/local_lush/.well-known/jwks.json
+      # boto3 (API Admin* del backoffice) exige credenciales aunque cognito-local no las mire.
+      # No son secretos; en producción las da el rol IAM de la tarea.
+      AWS_ACCESS_KEY_ID: local
+      AWS_SECRET_ACCESS_KEY: local
     command: sh -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"
     # Código montado: runserver recarga al guardar.
     volumes:

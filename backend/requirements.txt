@@ -12,6 +12,7 @@ boto3==1.44.12
 # cryptography < 50.0.0 tiene PYSEC-2026-3552/3553/3554 (lo marca pip-audit).
 PyJWT[crypto]==2.15.1
 cryptography==50.0.0
+# Contrato OpenAPI de la API (GET /api/schema).
 drf-spectacular==0.30.0
 # CORS para que los front (otro origen) llamen a la API; se pina para el build reproducible.
 django-cors-headers==4.9.0

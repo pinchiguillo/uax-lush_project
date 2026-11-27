@@ -33,13 +33,15 @@ class AuditLog(AppendOnlyModel):
     )
     action = models.CharField(max_length=60)
     target_ref = models.CharField(max_length=120)
+    # Motivo que da el staff al actuar (backoffice). Vacío en lo demás.
+    reason = models.TextField(blank=True, default="")
     occurred_at = models.DateTimeField(default=timezone.now)
     prev_hash = models.CharField(max_length=64)
     hash = models.CharField(max_length=64, unique=True)
 
     # Campos opcionales que entran en el hash solo si tienen valor, así las entradas anteriores
-    # conservan el suyo. Otro equipo (#58) añadirá aquí "reason".
-    HASHED_IF_SET = ("organization_id",)
+    # conservan el suyo.
+    HASHED_IF_SET = ("organization_id", "reason")
 
     def compute_hash(self) -> str:
         body = {

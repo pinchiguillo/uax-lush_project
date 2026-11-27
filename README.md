@@ -248,6 +248,104 @@ SELECT tax_id, count(*) FROM organizations_organizationsettings
 WHERE tax_id <> '' GROUP BY tax_id HAVING count(*) > 1;
 ```
 
+## API del backoffice (`/api/backoffice/`)
+
+La API que usa `backoffice/` vive bajo `/api/backoffice/` y su contrato es el esquema OpenAPI
+de `GET /api/schema`, generado por drf-spectacular. El esquema se pide con token como el resto
+de `/api/` (`?format=json` para JSON) y un test comprueba que sea válido y no genere avisos.
+Solo el staff recibe la parte de `/api/backoffice/`: a una persona de un cliente se le sirve
+el esquema sin ella (`common/schema.py`).
+
+### Roles de staff
+
+Cada endpoint exige un rol de staff (`backend/common/permissions.py`), así que queda cerrado
+por defecto. Sin token la respuesta es 401, y con un usuario sin rol (cualquier cuenta de
+Cognito que no sea staff), 403. Los roles son grupos de Django:
+
+| Rol | Puede |
+| --- | --- |
+| Cualquiera de los tres | Leer el backoffice (salvo la vista `client` de una sesión de soporte), escribir notas y cambiar sus preferencias (`/me`). |
+| `staff:support` | Acciones sobre el acceso de las personas, reenvío de invitaciones y sesiones de soporte (también su vista `client`). |
+| `staff:billing` | Plan, datos de facturación, suspensión, reintento de facturas y aprobar o rechazar cambios legales. |
+| `staff:admin` | Todo: también el alta de organizaciones, el traspaso de gestor, la exportación y `secret-ref` de las integraciones. |
+
+La tabla exacta (cada escritura con sus roles) es `RoleMatrixTests` en
+`backend/staff/tests/test_permissions.py`, que falla si aparece una escritura sin fila.
+
+No hay admin de Django: los roles se dan y se quitan con un comando, y cada cambio queda en la
+auditoría. El usuario existe en Django desde su primera petición con token; su `username` es
+el del token de Cognito. Un argumento con `@` se busca solo por email (el verificado en Cognito),
+nunca por `username`, que lo elige quien se registra. En desarrollo:
+
+```sh
+docker compose -f infrastructure/compose.yml exec api python manage.py grant_staff <username|email> admin
+docker compose -f infrastructure/compose.yml exec api python manage.py grant_staff <username|email> admin --revoke
+```
+
+En producción, con una tarea puntual de ECS sobre la misma definición de la API (no hace falta
+abrir ECS Exec). La persona tiene que haber entrado antes una vez con su token:
+
+```sh
+aws ecs run-task --cluster <cluster> --launch-type FARGATE --task-definition <proyecto>-backend \
+  --network-configuration 'awsvpcConfiguration={subnets=[<subred privada>],securityGroups=[<sg de la API>]}' \
+  --overrides '{"containerOverrides":[{"name":"backend","command":["python","manage.py","grant_staff","<usuario>","admin"]}]}'
+```
+
+### Acciones sobre las cuentas de Cognito
+
+Las acciones del staff sobre personas usan la API Admin de Cognito (`backend/accounts/cognito_admin.py`):
+
+- En producción, la API usa el rol IAM de la tarea (`aws_iam_role.task` en `ecs.tf`), con
+  permisos solo sobre el pool de la app. El pool y la región salen de `COGNITO_ISSUER`.
+- En desarrollo, la API habla con cognito-local (`COGNITO_ENDPOINT_URL`) con unas credenciales
+  ficticias que no son secretos.
+
+Si Cognito falla, la respuesta es 503 y no se guarda nada en la API (ni el cambio ni su
+auditoría). En `reset-mfa`, que hace dos llamadas, puede quedar aplicada la primera, que es
+cerrar las sesiones. Una persona sin cuenta en el pool da 409, y las cuentas del staff no se
+gestionan desde aquí (también 409).
+
+Limitaciones:
+- cognito-local no implementa `AdminUserGlobalSignOut`, `AdminSetUserMFAPreference` ni
+  `AdminResetUserPassword`. En desarrollo, `close-sessions`, `reset-mfa` y `password-reset`
+  dan 503, y solo se prueban con Cognito simulado.
+- `close-sessions` invalida los refresh tokens. Los access tokens siguen valiendo hasta su
+  `exp`, porque la API los valida en local; ver «Revocación».
+
+### Recursos
+
+El staff ve todas las organizaciones: el backoffice no usa `X-Organization` ni el aislamiento
+de la API de la app. Cada cambio se guarda en la misma transacción que su entrada de
+auditoría, con el motivo que da el staff (`AuditLog.reason`).
+
+| Ruta | Qué hace |
+| --- | --- |
+| `me`, `catalog`, `dashboard` | Perfil, roles y preferencias del staff; planes y provincias; totales de la cartera. |
+| `organizations` | Lista con uso del plan y filtros, detalle, alta (con la invitación del administrador), `plan`, `billing-details` (sobre `OrganizationSettings`, con `version`), `owner-transfer`, `suspend`, `export` y `notes`. |
+| `people` | Personas de los clientes y acciones sobre su acceso (`reset-mfa`, `close-sessions`, `password-reset`, `block`, `unblock`). |
+| `invitations`, `legal-change-requests` | Invitaciones pendientes y su reenvío; cambios de datos legales que pide la app. |
+| `invoices` | Facturas. `retry` responde 501 mientras no haya pasarela de pagos: no cobra nada. |
+| `support-sessions` | Sesión de solo lectura con motivo y caducidad; `client` muestra lo que ve esa persona. |
+| `audit-events` | Toda la auditoría, con tipo, ticket (`SOP-####` al inicio del motivo) y filtros. |
+| `channel-connections` | Integraciones de los clientes. `secret-ref` (admin) fija la variable de entorno con su secreto, que tiene que empezar por `CHANNEL_SECRET_`. La app no la escribe ni la ve: solo recibe `secret_configured`. |
+
+Los valores van en inglés y sin formato (`TRIAL`, `PAYMENT_FAILED`, fechas ISO); las etiquetas
+en castellano las pone el frontend. La exportación es síncrona, sale de una sola instantánea
+de la base de datos y se descarga en la propia respuesta (JSON): no se guarda en el bucket de
+ficheros, que es de lectura pública.
+
+Lo que el prototipo del backoffice muestra y la API todavía no da (#25 lo oculta o lo deja
+vacío):
+- Suspender solo cambia el estado de la cuenta: todavía no bloquea la API de la app.
+- El traspaso de gestor se pide y se cancela, pero nada lo completa al vencer el plazo.
+- Facturas: no hay pasarela de pagos, así que nadie las crea ni hay fecha de cobro (el
+  «recuperado» del mes).
+- Notas fijadas, progreso de la puesta en marcha de las pruebas (`steps`) y nombre del
+  administrador en el alta (la invitación es solo por correo).
+- Número de sesiones abiertas de una persona: Cognito no lo da, así que `close-sessions` se
+  ofrece siempre.
+- Las búsquedas `q` distinguen tildes (el frontend las quita): haría falta `unaccent` en Postgres.
+
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.

@@ -38,6 +38,12 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
       type        = "Service"
       identifiers = ["ecs-tasks.amazonaws.com"]
     }
+    # Solo tareas de esta cuenta (confused deputy): el rol de la tarea puede deshabilitar cuentas.
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
   }
 }
 
@@ -68,6 +74,41 @@ resource "aws_iam_role_policy" "task_execution_secrets" {
   policy = data.aws_iam_policy_document.task_execution_secrets.json
 }
 
+# Rol de la propia API (no el de arranque): las acciones del backoffice sobre las cuentas de
+# Cognito (bloquear, cerrar sesiones, MFA, contraseña), solo sobre el pool de la app.
+data "aws_caller_identity" "current" {}
+
+locals {
+  # cognito_issuer = https://cognito-idp.<región>.amazonaws.com/<pool> (validado en variables.tf).
+  cognito_pool     = regex("^https://cognito-idp\\.([a-z0-9-]+)\\.amazonaws\\.com/([a-z0-9-]+_[A-Za-z0-9]+)$", var.cognito_issuer)
+  cognito_pool_arn = "arn:aws:cognito-idp:${local.cognito_pool[0]}:${data.aws_caller_identity.current.account_id}:userpool/${local.cognito_pool[1]}"
+}
+
+resource "aws_iam_role" "task" {
+  name               = "${local.name}-backend-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+data "aws_iam_policy_document" "task_cognito_admin" {
+  statement {
+    actions = [
+      "cognito-idp:AdminGetUser",
+      "cognito-idp:AdminDisableUser",
+      "cognito-idp:AdminEnableUser",
+      "cognito-idp:AdminUserGlobalSignOut",
+      "cognito-idp:AdminSetUserMFAPreference",
+      "cognito-idp:AdminResetUserPassword",
+    ]
+    resources = [local.cognito_pool_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "task_cognito_admin" {
+  name   = "cognito-admin-backoffice"
+  role   = aws_iam_role.task.id
+  policy = data.aws_iam_policy_document.task_cognito_admin.json
+}
+
 resource "aws_ecs_task_definition" "backend" {
   family                   = "${local.name}-backend"
   requires_compatibilities = ["FARGATE"]
@@ -75,6 +116,7 @@ resource "aws_ecs_task_definition" "backend" {
   cpu                      = var.task_cpu
   memory                   = var.task_memory
   execution_role_arn       = aws_iam_role.task_execution.arn
+  task_role_arn            = aws_iam_role.task.arn
 
   runtime_platform {
     cpu_architecture        = var.cpu_architecture
@@ -169,12 +211,14 @@ resource "aws_ecs_service" "backend" {
   }
 
   # Sin estas dependencias, el servicio puede crearse antes de que exista el listener
-  # HTTPS (con certificado) o de que el rol pueda leer los secretos.
+  # HTTPS (con certificado), de que el rol pueda leer los secretos o de que la API tenga
+  # permiso sobre Cognito (sin él, las acciones del backoffice darían 503 al estrenar el rol).
   depends_on = [
     aws_lb_listener.http,
     aws_lb_listener.https,
     aws_iam_role_policy_attachment.task_execution_base,
     aws_iam_role_policy.task_execution_secrets,
+    aws_iam_role_policy.task_cognito_admin,
   ]
 }
 

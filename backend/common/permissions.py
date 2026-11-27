@@ -3,7 +3,7 @@ from uuid import UUID
 
 from django.db.models import Prefetch
 from rest_framework.exceptions import NotFound, PermissionDenied
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from organizations.models import ROLE_LEVEL, Membership, WarehouseAccess
 
@@ -55,3 +55,37 @@ def require_role(request, role: str, warehouse=None) -> None:
     warehouse_id = getattr(warehouse, "pk", warehouse)
     if request.access.level(warehouse_id) < ROLE_LEVEL[role]:
         raise PermissionDenied()
+
+
+# Roles del staff de Estiba: grupos de Django, que da `manage.py grant_staff`.
+STAFF_ROLES = ("staff:support", "staff:billing", "staff:admin")
+
+
+def staff_roles(user) -> set[str]:
+    """Roles de staff del usuario; una consulta por petición."""
+    if not user or not user.is_authenticated:
+        return set()
+    if not hasattr(user, "_staff_roles"):
+        user._staff_roles = set(user.groups.filter(name__in=STAFF_ROLES).values_list("name", flat=True))
+    return user._staff_roles
+
+
+class IsStaff(BasePermission):
+    """Cualquier staff, solo lectura. Cada escritura declara su rol con HasStaffRole: cerrado por defecto."""
+
+    def has_permission(self, request, view):
+        return request.method in SAFE_METHODS and bool(staff_roles(request.user))
+
+
+def HasStaffRole(*roles: str) -> type[BasePermission]:  # noqa: N802 (se usa como una clase)
+    """Permiso que exige alguno de `roles`; staff:admin pasa siempre."""
+    allowed = {*roles, "staff:admin"}
+    unknown = allowed - set(STAFF_ROLES)
+    assert not unknown, f"Unknown staff roles: {unknown}"
+
+    class _HasStaffRole(BasePermission):
+        def has_permission(self, request, view):
+            return bool(staff_roles(request.user) & allowed)
+
+    _HasStaffRole.__name__ = f"HasStaffRole({', '.join(sorted(allowed))})"
+    return _HasStaffRole

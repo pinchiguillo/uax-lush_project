@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     'alerts',
     'audit',
     'reports',
+    'staff',
 ]
 
 # Enlace a la app en los correos (invitaciones).
@@ -301,7 +302,8 @@ REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
-# Esquema OpenAPI, acordado con el equipo de #58.
+# Contrato OpenAPI en GET /api/schema (con token). El staff lo recibe entero; los demás, sin
+# /api/backoffice/ (common.schema.SchemaView).
 SPECTACULAR_SETTINGS = {
     'TITLE': 'Lush API',
     'VERSION': APP_VERSION,
@@ -317,7 +319,14 @@ SPECTACULAR_SETTINGS = {
         'StockStatusEnum': 'inventory.models.StockStatus',
         'CountStatusEnum': 'inventory.models.CountStatus',
         'ConnectionKindEnum': 'integrations.models.ConnectionKind',
+        'ConnectionStatusEnum': 'integrations.models.ConnectionStatus',
         'LegalChangeKindEnum': 'organizations.models.LegalChangeKind',
+        'InvitationStatusEnum': 'organizations.models.InvitationStatus',
+        'LegalChangeStatusEnum': 'organizations.models.LegalChangeStatus',
+        'PersonStatusEnum': 'staff.people.PersonStatus',
+        'PlanEnum': 'staff.plans.Plan',
+        'OrganizationStatusEnum': 'staff.models.OrganizationStatus',
+        'InvoiceStatusEnum': 'staff.models.InvoiceStatus',
     },
 }
 
@@ -332,7 +341,15 @@ COGNITO = {
     'ISSUER': os.environ.get('COGNITO_ISSUER', ''),
     # Cliente de la app: `client_id` en el access token, `aud` en el id token.
     'APP_CLIENT_ID': os.environ.get('COGNITO_APP_CLIENT_ID', ''),
+    # API Admin* (acciones del backoffice sobre personas). En dev, cognito-local; en producción,
+    # vacío: el endpoint público de AWS con las credenciales del rol de la tarea.
+    'ENDPOINT_URL': os.environ.get('COGNITO_ENDPOINT_URL') or None,
 }
+# El pool y la región salen del issuer (https://cognito-idp.<región>.amazonaws.com/<pool>), así
+# producción no necesita más variables; compose los fija porque cognito-local no sigue ese formato.
+_pool = COGNITO['ISSUER'].rstrip('/').rsplit('/', 1)[-1]
+COGNITO['USER_POOL_ID'] = os.environ.get('COGNITO_USER_POOL_ID', _pool)
+COGNITO['REGION'] = os.environ.get('COGNITO_REGION', _pool.split('_')[0])
 
 # Falla pronto, como con DJANGO_SECRET_KEY: sin estas tres variables todo Bearer daría 401
 # en silencio. En DEBUG se dejan vacías para poder arrancar sin Cognito.
