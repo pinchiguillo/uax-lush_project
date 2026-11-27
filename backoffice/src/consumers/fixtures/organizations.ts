@@ -1,4 +1,4 @@
-import { organizationIds } from "./ids";
+import { managerIds, organizationIds, personIds } from "./ids";
 import type { OrganizationCode } from "./ids";
 import type {
   BillingDetails,
@@ -22,6 +22,16 @@ const billing = (
   email,
   paymentMethod,
 });
+
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+/* «Prueba hasta el 30 oct» -> «2026-10-30». */
+const trialEnd = (planNote: string) => {
+  const m = /(\d+) (\w+)$/.exec(planNote);
+  return m
+    ? `2026-${String(MONTHS.indexOf(m[2]) + 1).padStart(2, "0")}-${m[1].padStart(2, "0")}`
+    : null;
+};
 
 const org = (
   code: OrganizationCode,
@@ -51,7 +61,10 @@ const org = (
   joined,
   last,
   owner,
+  ownerId: managerIds[owner as keyof typeof managerIds],
   province,
+  version: 1,
+  trialEndsOn: trialEnd(planNote),
   billingDetails,
 });
 
@@ -72,43 +85,26 @@ export const organizations: OrganizationRecord[] = [
   org("ORG-0184", "Distribuciones Alcor", "B28671380", "Básico", "", "Baja", [1, 1, 2, 5], "11 ago 2024", "11 oct", "Óscar Pita", "Madrid", billing(["Distribuciones Alcor, S.L.", "B28671380"], ["Calle de Embajadores 90", "28045", "Madrid", "Madrid"], "facturacion.distribuciones-alcor@example.com", "Tarjeta acabada en 7777")),
 ];
 
-/* Totales de la plataforma: la lista de arriba es una muestra de 14. */
-export const organizationTotals: Record<"Todas" | OrganizationStatus, number> = {
-  Todas: 151,
-  Activa: 120,
-  "En prueba": 14,
-  "Cobro fallido": 4,
-  Suspendida: 2,
-  Baja: 11,
-};
-
 export const organizationProfiles: Record<string, OrganizationProfile> = {
   [organizationIds["ORG-0412"]]: {
-    sector: "Distribución de material de embalaje",
     contact: {
       name: "Lucía Martín",
       role: "Administradora",
       email: "lucia.martin@example.com",
     },
     supportPeople: [
-      "Lucía Martín, Administradora",
-      "Jorge Ruiz, Responsable",
-      "Marta Castro, Responsable",
-      "Ana Soler, Operaria",
-      "Pablo Gil, Operario",
-      "Diego Vidal, Solo consulta",
+      { id: `00000000-0000-4000-8000-000000000000`, label: "Lucía Martín, Administradora" },
+      { id: personIds.jr, label: "Jorge Ruiz, Responsable" },
+      { id: `00000000-0000-4000-8000-000000000002`, label: "Marta Castro, Responsable" },
+      { id: `00000000-0000-4000-8000-000000000003`, label: "Ana Soler, Operaria" },
+      { id: `00000000-0000-4000-8000-000000000004`, label: "Pablo Gil, Operario" },
+      { id: `00000000-0000-4000-8000-000000000005`, label: "Diego Vidal, Solo consulta" },
     ],
-    articles: 3140,
-    maxArticles: 20000,
-    billing: {
-      status: "Al día",
-      nextInvoice: "12 nov",
-    },
     warehouses: [
-      { code: "MAD-01", tone: 1, name: "Coslada", city: "Madrid", locations: 4200, occupancy: 86, people: 12, last: "Hace 1 h" },
-      { code: "BCN-02", tone: 2, name: "Zona Franca", city: "Barcelona", locations: 3600, occupancy: 71, people: 8, last: "Hace 15 min" },
-      { code: "VLC-03", tone: 3, name: "Riba-roja", city: "Valencia", locations: 2400, occupancy: 64, people: 6, last: "Hace 2 h" },
-      { code: "SVQ-04", tone: 4, name: "Dos Hermanas", city: "Sevilla", locations: 1800, occupancy: 96, people: 5, last: "Hace 3 h" },
+      { code: "MAD-01", tone: 1, name: "Coslada", city: "Madrid", locations: 4200, occupancy: 86 },
+      { code: "BCN-02", tone: 2, name: "Zona Franca", city: "Barcelona", locations: 3600, occupancy: 71 },
+      { code: "VLC-03", tone: 3, name: "Riba-roja", city: "Valencia", locations: 2400, occupancy: 64 },
+      { code: "SVQ-04", tone: 4, name: "Dos Hermanas", city: "Sevilla", locations: 1800, occupancy: 96 },
     ],
     activity: [
       {

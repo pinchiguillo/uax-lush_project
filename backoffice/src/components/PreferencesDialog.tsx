@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { searchSummary } from "../consumers/filters";
-import type { SearchPreferences, ThemePreference } from "../types";
+import type { Preferences, SearchPreferences, ThemePreference } from "../types";
 import { EsDialog, EsSegmented } from "./es";
 
 const themes: { key: ThemePreference; label: string }[] = [
@@ -19,6 +19,13 @@ const searchScopes: { key: keyof SearchPreferences; label: string }[] = [
 export function PreferencesDialog({ onClose }: { onClose: () => void }) {
   const { preferences } = useBackoffice();
   const [editing, setEditing] = useState(false);
+  const [error, setError] = useState("");
+  // Si el servidor lo rechaza, el consumer ya devuelve la preferencia anterior: aquí solo se avisa.
+  const save = (change: Partial<Preferences>) =>
+    backofficeConsumer.updatePreferences(change).then(
+      () => setError(""),
+      (e) => setError(e instanceof Error ? e.message : "No se ha podido guardar la preferencia."),
+    );
   return (
     <EsDialog
       title="Preferencias"
@@ -43,9 +50,14 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
           style={{ alignSelf: "flex-start" }}
           options={themes.map((theme) => ({ value: theme.key, label: theme.label }))}
           value={preferences.theme}
-          onChange={(theme) => backofficeConsumer.updatePreferences({ theme })}
+          onChange={(theme) => void save({ theme })}
         />
       </div>
+      {error && (
+        <span className="es-hint es-hint--error" role="alert">
+          {error}
+        </span>
+      )}
       <div className="bo-pref-group">
         <div className="bo-pref-head">
           <span className="es-label" id="pref-search">
@@ -81,7 +93,7 @@ export function PreferencesDialog({ onClose }: { onClose: () => void }) {
                   type="checkbox"
                   checked={preferences.search[scope.key]}
                   onChange={(e) =>
-                    backofficeConsumer.updatePreferences({
+                    void save({
                       search: {
                         ...preferences.search,
                         [scope.key]: e.target.checked,

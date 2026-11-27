@@ -2,12 +2,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { posix } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { STORAGE_KEY } from "./consumers/backoffice";
-import { LEGACY_STORAGE_KEY } from "./consumers/storageMigration";
-import { ORG } from "./consumers/testIds";
+import { THEME_KEY } from "./consumers/backoffice";
 
 const src = new URL("./", import.meta.url);
-const CONSUMER = "consumers/backoffice.ts";
 
 const sourcesIn = (dir: string) =>
   readdirSync(new URL(`${dir}/`, src), { recursive: true, encoding: "utf8" })
@@ -53,17 +50,17 @@ describe("frontera de los datos", () => {
 
   it("el guardián ve los ficheros y los imports", () => {
     expect(views.length).toBeGreaterThan(0);
-    expect(importsOf(CONSUMER)).toContain("consumers/fixtures");
+    expect(importsOf("App.test.tsx")).toContain("consumers/fixtures");
   });
 
   it.each(views)("%s no importa fixtures ni data", (file) => {
     expect(importsOf(file).filter((p) => isFixture(p) || isData(p))).toEqual([]);
   });
 
-  it("solo backoffice.ts importa consumers/fixtures", () => {
+  it("solo los tests y los propios fixtures importan consumers/fixtures", () => {
     const offenders = everyFile.filter(
       (file) =>
-        file !== CONSUMER &&
+        !/\.test\.tsx?$/.test(file) &&
         !isFixture(file) &&
         importsOf(file).some(isFixture),
     );
@@ -79,126 +76,43 @@ describe("frontera de los datos", () => {
   });
 });
 
-describe("persistencia del consumer", () => {
+describe("almacenamiento del consumer", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.resetModules();
   });
 
-  it("tras una mutación localStorage solo guarda notas, preferencias, lo creado y los cambios de organizaciones y personas", async () => {
-    const stored = new Map<string, string>();
+  it("al arrancar borra las claves con datos simulados y lee el tema guardado", async () => {
+    const removed: string[] = [];
     vi.stubGlobal("localStorage", {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
+      getItem: (key: string) => (key === THEME_KEY ? "dark" : null),
+      removeItem: (key: string) => removed.push(key),
     });
     vi.resetModules();
     const { backofficeConsumer } = await import("./consumers/backoffice");
-
-    await backofficeConsumer.addOrganizationNote(ORG["ORG-0412"], "Nota de prueba");
-
-    expect(stored.size).toBe(1);
-    const saved = JSON.parse([...stored.values()][0]);
-    expect(Object.keys(saved)).toEqual([
-      "orgNotesById",
-      "preferences",
-      "createdOrganizations",
-      "organizationChanges",
-      "changeLog",
-      "personChanges",
-      "personLog",
-    ]);
-    expect(saved.orgNotesById[ORG["ORG-0412"]].at(-1).text).toBe("Nota de prueba");
+    expect(removed).toEqual(["estiba-backoffice-v3", "estiba-backoffice-v2"]);
+    expect(backofficeConsumer.getSnapshot().preferences.theme).toBe("dark");
   });
 
-  it("recupera las preferencias guardadas al arrancar", async () => {
-    const stored = new Map<string, string>();
+  it("sin almacenamiento arranca en claro", async () => {
     vi.stubGlobal("localStorage", {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => stored.set(key, value),
-    });
-    vi.resetModules();
-    const first = await import("./consumers/backoffice");
-    await first.backofficeConsumer.updatePreferences({
-      theme: "dark",
-      search: { organizations: true, people: false, invoices: false },
-    });
-
-    vi.resetModules();
-    const second = await import("./consumers/backoffice");
-    const { preferences } = second.backofficeConsumer.getSnapshot();
-    expect(preferences.theme).toBe("dark");
-    expect(preferences.search.people).toBe(false);
-  });
-
-  const bootWith = async (saved: string) => {
-    vi.stubGlobal("localStorage", {
-      getItem: () => saved,
-      setItem: () => undefined,
-    });
-    vi.resetModules();
-    return (await import("./consumers/backoffice")).backofficeConsumer;
-  };
-
-  const defaults = {
-    theme: "light",
-    search: { organizations: true, people: true, invoices: true },
-  };
-
-  it.each([
-    ["JSON roto", "{no es json"],
-    ["tema desconocido", '{"preferences":{"theme":"azul","search":null}}'],
-    ["tema nulo", '{"preferences":{"theme":null,"search":[]}}'],
-    ["preferencias sin forma", '{"preferences":["dark"]}'],
-    ["búsqueda de texto", '{"preferences":{"search":"x"}}'],
-    [
-      "interruptores sin booleano",
-      '{"preferences":{"search":{"people":0,"invoices":"no","otra":false}}}',
-    ],
-  ])("%s: arranca con los valores por defecto", async (_, saved) => {
-    const consumer = await bootWith(saved);
-    expect(consumer.getSnapshot().preferences).toEqual(defaults);
-  });
-
-  it("conserva lo válido de unas preferencias a medias", async () => {
-    const consumer = await bootWith(
-      '{"preferences":{"theme":"azul","search":{"people":false,"invoices":1}}}',
-    );
-    expect(consumer.getSnapshot().preferences).toEqual({
-      theme: "light",
-      search: { organizations: true, people: false, invoices: true },
-    });
-  });
-
-  it("descarta las notas sin forma y deja las demás", async () => {
-    const good = { author: "A", date: "1 oct", text: "Vale" };
-    const consumer = await bootWith(
-      JSON.stringify({
-        orgNotesById: {
-          [ORG["ORG-0412"]]: "x",
-          [ORG["ORG-0466"]]: [good, null, 7],
-        },
-      }),
-    );
-    const { orgNotesById } = consumer.getSnapshot();
-    expect(Array.isArray(orgNotesById[ORG["ORG-0412"]])).toBe(true);
-    expect(orgNotesById[ORG["ORG-0466"]]).toEqual([good]);
-  });
-
-  it("sin poder guardar, la preferencia se aplica y la nota avisa", async () => {
-    vi.stubGlobal("localStorage", {
-      getItem: () => null,
-      setItem: () => {
-        throw Error("cuota");
+      getItem: () => {
+        throw Error("bloqueado");
+      },
+      removeItem: () => {
+        throw Error("bloqueado");
       },
     });
     vi.resetModules();
     const { backofficeConsumer } = await import("./consumers/backoffice");
+    expect(backofficeConsumer.getSnapshot().preferences.theme).toBe("light");
+  });
 
-    await backofficeConsumer.updatePreferences({ theme: "dark" });
-    expect(backofficeConsumer.getSnapshot().preferences.theme).toBe("dark");
-    await expect(
-      backofficeConsumer.addOrganizationNote(ORG["ORG-0412"], "Nota"),
-    ).rejects.toThrow("cuota");
+  it.each([["azul"], [""], [null]])("tema guardado %j: arranca en claro", async (saved) => {
+    vi.stubGlobal("localStorage", { getItem: () => saved, removeItem: () => undefined });
+    vi.resetModules();
+    const { backofficeConsumer } = await import("./consumers/backoffice");
+    expect(backofficeConsumer.getSnapshot().preferences.theme).toBe("light");
   });
 });
 
@@ -206,19 +120,15 @@ describe("tema antes del primer pintado", () => {
   const html = readFileSync(new URL("../index.html", src), "utf8");
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
 
-  const boot = (saved: string | null, systemDark = false, legacy: string | null = null) => {
+  const boot = (saved: string | null, systemDark = false) => {
     const root = { dataset: {} as Record<string, string> };
     new Function("localStorage", "matchMedia", "document", script)(
-      {
-        getItem: (key: string) =>
-          key === STORAGE_KEY ? saved : key === LEGACY_STORAGE_KEY ? legacy : null,
-      },
+      { getItem: (key: string) => (key === THEME_KEY ? saved : null) },
       () => ({ matches: systemDark }),
       { documentElement: root },
     );
     return root.dataset.theme;
   };
-  const saved = (theme: unknown) => JSON.stringify({ preferences: { theme } });
 
   it("va antes que los scripts de módulo", () => {
     expect(html.indexOf("<script>")).toBeLessThan(
@@ -227,38 +137,41 @@ describe("tema antes del primer pintado", () => {
   });
 
   it("aplica el oscuro guardado", () => {
-    expect(boot(saved("dark"))).toBe("dark");
+    expect(boot("dark")).toBe("dark");
   });
 
-  it("la primera carga tras actualizar lee el tema de la v2", () => {
-    expect(boot(null, false, saved("dark"))).toBe("dark");
-    expect(boot(null, true, saved("system"))).toBe("dark");
-    expect(boot(null, true, saved("light"))).toBeUndefined();
-  });
-
-  it("con v3, la v2 ya no cuenta", () => {
-    expect(boot(saved("light"), true, saved("dark"))).toBeUndefined();
-    expect(boot(saved("dark"), false, saved("light"))).toBe("dark");
-  });
-
-  it("las claves del script son las del consumer", () => {
-    expect(script).toContain(`"${STORAGE_KEY}"`);
-    expect(script).toContain(`"${LEGACY_STORAGE_KEY}"`);
-    expect(STORAGE_KEY).toBe("estiba-backoffice-v3");
-    expect(LEGACY_STORAGE_KEY).toBe("estiba-backoffice-v2");
+  it("la clave del script es la del consumer", () => {
+    expect(script).toContain(`"${THEME_KEY}"`);
+    expect(THEME_KEY).toBe("estiba-backoffice-theme");
   });
 
   it("Sistema sigue al sistema operativo", () => {
-    expect(boot(saved("system"), true)).toBe("dark");
-    expect(boot(saved("system"), false)).toBeUndefined();
+    expect(boot("system", true)).toBe("dark");
+    expect(boot("system", false)).toBeUndefined();
   });
 
   it.each([
-    ["claro", saved("light"), true],
-    ["tema desconocido", saved("azul"), true],
+    ["claro", "light", true],
+    ["tema desconocido", "azul", true],
     ["sin nada guardado", null, true],
-    ["JSON roto", "{no es json", true],
   ])("%s: no toca el modo claro", (_, value, systemDark) => {
     expect(boot(value, systemDark)).toBeUndefined();
+  });
+});
+
+/* El login de desarrollo (session.ts) tiene que desaparecer del bundle: solo corre con import.meta.env.DEV. */
+describe("bundle de producción", () => {
+  const dist = new URL("../dist/", src);
+
+  it.skipIf(!existsSync(dist))("no contiene el login de desarrollo", () => {
+    const files = readdirSync(dist, { recursive: true, encoding: "utf8" }).filter((file) =>
+      /\.(js|css|html)$/.test(file),
+    );
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const text = readFileSync(new URL(file, dist), "utf8");
+      for (const secret of ["InitiateAuth", "lushlocalclient", "VITE_DEV_COGNITO"])
+        expect(text, `${file} contiene ${secret}`).not.toContain(secret);
+    }
   });
 });

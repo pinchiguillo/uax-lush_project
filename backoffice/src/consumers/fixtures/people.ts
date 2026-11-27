@@ -16,8 +16,6 @@ export const people: DirectoryPerson[] = [
     last: "Hace 3 h",
     joined: "4 abr 2025",
     mfa: mfaApp,
-    sessions: "2, en Chrome y en la app de Android",
-    openSessions: 2,
     orgs: [
       {
         name: "Norvia Distribución",
@@ -52,8 +50,6 @@ export const people: DirectoryPerson[] = [
     last: "22 oct",
     joined: "19 ene 2025",
     mfa: mfaApp,
-    sessions: "Ninguna",
-    openSessions: 0,
     orgs: [
       {
         name: "Papelera del Turia",
@@ -73,8 +69,6 @@ export const people: DirectoryPerson[] = [
     last: "Hace 50 min",
     joined: "3 feb 2025",
     mfa: "Activa, con SMS",
-    sessions: "1, en Safari",
-    openSessions: 1,
     orgs: [
       {
         name: "Agroval Cooperativa",
@@ -101,8 +95,6 @@ export const people: DirectoryPerson[] = [
     last: "22 oct",
     joined: "30 may 2024",
     mfa: "Sin activar",
-    sessions: "Ninguna",
-    openSessions: 0,
     orgs: [
       {
         name: "Frío Levante",
@@ -127,8 +119,6 @@ export const people: DirectoryPerson[] = [
     last: "Nunca",
     joined: "Invitado el 15 oct",
     mfa: "Sin activar",
-    sessions: "Ninguna",
-    openSessions: 0,
     orgs: [
       {
         name: "Mercado Hostelero del Sur",
@@ -157,8 +147,6 @@ export const people: DirectoryPerson[] = [
     last: "16 oct",
     joined: "22 jul 2025",
     mfa: mfaApp,
-    sessions: "Ninguna",
-    openSessions: 0,
     orgs: [
       {
         name: "Química Nervión",
@@ -176,6 +164,3 @@ export const people: DirectoryPerson[] = [
     action: { label: "Desbloquear", kind: "unblock" },
   },
 ];
-
-/* Totales de la plataforma: la lista de arriba es una muestra. */
-export const peopleTotals = { people: "2.140" };

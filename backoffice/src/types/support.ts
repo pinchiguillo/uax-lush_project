@@ -1,16 +1,17 @@
-import type { EsIconName } from "../components/icons";
-import type { ActivityPart, OrganizationActivity } from "./index";
+import type { OrganizationActivity } from "./index";
 
 export interface SupportSession {
+  id: string;
   orgId: string;
+  /* uuid de la persona del cliente y su nombre, para mostrarlo. */
+  personId: string;
   person: string;
+  /* Minutos que dura la sesión (los que quedan los calcula la vista con endsAt). */
   minutes: number;
   startedAt: string;
-}
-
-export interface SupportClientOrg {
-  orgId: string;
-  role: string;
+  endsAt: string;
+  active: boolean;
+  reason: string;
 }
 
 export interface SupportWarehouse {
@@ -20,69 +21,25 @@ export interface SupportWarehouse {
   city: string;
   role: string;
   occupancy: number;
+  /* Umbral de aviso de ocupación, en %. */
+  warningPct: number;
 }
 
-export interface SupportCounts {
-  lotes: number;
-  recepciones: number;
-  retraso: number;
-  traspasos: number;
-  recuentos: number;
-}
-
-export interface SupportKpi {
-  key?: "occupancy" | "late";
-  label: string;
-  value: string;
-  unit?: string;
-  meta: string;
-  icon: EsIconName;
-  tone?: "warning" | "danger";
-}
-
-export interface SupportAttention {
-  late?: boolean;
-  tone: "danger" | "warning" | "transit";
-  title: ActivityPart[];
-  route?: [ActivityPart, ActivityPart];
-  text: string;
-  action: string;
-  readOnly?: boolean;
-}
-
-export interface SupportActivity extends OrganizationActivity {
-  asSession?: boolean;
-}
-
+/* Lo que la API da de la vista del cliente: sin contadores, valor del inventario ni retrasos. */
 export interface SupportClientView {
-  orgs: SupportClientOrg[];
-  warehouseRoles: Record<string, string>;
-  counts: SupportCounts;
-  panel: {
-    date: string;
-    updated: string;
-    unread: number;
-    occupancyAlert: number;
-  };
-  kpis: SupportKpi[];
-  attention: SupportAttention[];
-  activity: SupportActivity[];
+  role: string;
+  warehouses: SupportWarehouse[];
+  alerts: { open: number; critical: number };
+  activity: OrganizationActivity[];
+}
+
+export interface SupportView {
+  session: SupportSession;
+  /* Null si la sesión ya terminó: la API no la sirve. */
+  client: SupportClientView | null;
 }
 
 export interface SupportDuration {
   minutes: number;
   label: string;
-}
-
-export interface SupportSetup {
-  reason: string;
-  minutes: number;
-  durations: SupportDuration[];
-}
-
-export interface SupportFixture {
-  session: SupportSession;
-  client: SupportClientView;
-  setup: Record<string, SupportSetup>;
-  setupDefault: SupportSetup;
 }

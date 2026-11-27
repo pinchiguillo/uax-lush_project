@@ -1,4 +1,5 @@
 import type { AccountManager, OrganizationCatalog } from "../../types";
+import { managerIds } from "./ids";
 
 /* Planes de ejemplo del prototipo; los límites coinciden con los de las organizaciones. */
 export const organizationCatalog: OrganizationCatalog = {
@@ -21,9 +22,15 @@ export const organizationCatalog: OrganizationCatalog = {
 };
 
 export const accountManagers: AccountManager[] = [
-  { name: "Óscar Pita", email: "oscar.pita@example.com" },
-  { name: "Sara Llorente", email: "sara.llorente@example.com" },
+  { id: managerIds["Óscar Pita"], name: "Óscar Pita", email: "oscar.pita@example.com" },
+  { id: managerIds["Sara Llorente"], name: "Sara Llorente", email: "sara.llorente@example.com" },
 ];
 
-/* Plazos de la plataforma para los cambios de gestor y las bajas. */
-export const accountPolicy = { ownerTransferDays: 7, closeRecoveryDays: 30 };
+/* Plazo de la plataforma para el cambio de gestor. */
+export const accountPolicy = { ownerTransferDays: 7 };
+
+export const supportDurations = [
+  { minutes: 15, label: "15 min" },
+  { minutes: 30, label: "30 min" },
+  { minutes: 60, label: "1 h" },
+];

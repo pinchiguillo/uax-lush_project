@@ -92,8 +92,8 @@ export function SuspendDialog({
     >
       <form id="su-form" className="ao-form" noValidate onSubmit={submit}>
         <p id="su-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
-          Nadie de la organización podrá entrar en Estiba mientras siga
-          suspendida.
+          La organización pasa a Suspendida y queda en Auditoría. Todavía no
+          bloquea la app: sus personas pueden seguir entrando.
         </p>
         <EsOrgContext name={org.name} code={org.code} />
 

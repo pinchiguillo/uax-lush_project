@@ -4,7 +4,6 @@ import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import {
   PersonFieldError,
   personLabel,
-  unsentNotice,
   validatePersonAction,
 } from "../consumers/personActions";
 import type { PersonErrors } from "../consumers/personActions";
@@ -23,41 +22,30 @@ interface Copy {
   body: (person: DirectoryPerson) => string;
 }
 
-const sessionsLine = (n: number) =>
-  n === 0
-    ? ""
-    : n === 1
-      ? " Su sesión abierta se cerrará."
-      : ` Sus ${n} sesiones abiertas se cerrarán.`;
-
-const unsent = `Queda registrado en Auditoría. ${unsentNotice}`;
-
 const PERSON_ACTION_COPY: Record<PersonActionKind, Copy> = {
   "reset-mfa": {
     title: "Restablecer la verificación en dos pasos",
     confirm: "Restablecer la verificación",
     failure: "No se ha restablecido",
-    body: (p) =>
-      `Tendrá que configurarla de nuevo la próxima vez que entre.${sessionsLine(p.openSessions)}`,
+    body: () => "Tendrá que configurarla de nuevo la próxima vez que entre. Se cerrarán sus sesiones.",
   },
   "close-sessions": {
     title: "Cerrar sesiones abiertas",
     confirm: "Cerrar sesiones",
     failure: "No se han cerrado",
-    body: (p) =>
-      `Tendrá que volver a entrar en Estiba.${sessionsLine(p.openSessions)}`,
+    body: () => "Tendrá que volver a entrar en Estiba.",
   },
   "password-link": {
     title: "Enviar enlace de contraseña",
-    confirm: "Registrar el enlace",
-    failure: "No se ha registrado",
-    body: () => `Para que elija una contraseña nueva. ${unsent}`,
+    confirm: "Enviar el enlace",
+    failure: "No se ha enviado",
+    body: () => "Cognito le envía un código para que elija una contraseña nueva. Queda en Auditoría.",
   },
   "resend-invite": {
     title: "Reenviar invitación",
-    confirm: "Registrar el reenvío",
-    failure: "No se ha registrado",
-    body: () => `Para que pueda aceptar la invitación. ${unsent}`,
+    confirm: "Reenviar la invitación",
+    failure: "No se ha reenviado",
+    body: () => "Para que pueda aceptar la invitación. Queda en Auditoría.",
   },
   block: {
     title: "Bloquear acceso",
@@ -65,8 +53,8 @@ const PERSON_ACTION_COPY: Record<PersonActionKind, Copy> = {
     icon: "ban",
     danger: true,
     failure: "No se ha bloqueado",
-    body: (p) =>
-      `No podrá entrar en Estiba en ninguna de sus organizaciones hasta que se desbloquee.${sessionsLine(p.openSessions)}`,
+    body: () =>
+      "No podrá entrar en Estiba en ninguna de sus organizaciones hasta que se desbloquee.",
   },
   unblock: {
     title: "Desbloquear acceso",

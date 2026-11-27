@@ -61,8 +61,15 @@ export function CancelTransferDialog({
     >
       <div className="ao-form">
         <p id="ct-desc" style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
-          La cuenta no pasará a {org.transfer?.to}; seguirá llevándola{" "}
-          <strong>{org.owner}</strong>. La cancelación queda registrada en
+          La cuenta no pasará a {org.transfer?.to}
+          {org.ownerId ? (
+            <>
+              ; seguirá llevándola <strong>{org.owner}</strong>
+            </>
+          ) : (
+            "; la cuenta seguirá sin gestor"
+          )}
+          . La cancelación queda registrada en
           Auditoría.
         </p>
         <EsOrgContext name={org.name} code={org.code} />
