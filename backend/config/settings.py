@@ -312,6 +312,7 @@ SPECTACULAR_SETTINGS = {
         'WarehouseRoleEnum': 'organizations.models.WarehouseRole',
         'AdjustmentStatusEnum': 'inventory.models.AdjustmentStatus',
         'StockStatusEnum': 'inventory.models.StockStatus',
+        'CountStatusEnum': 'inventory.models.CountStatus',
     },
 }
 

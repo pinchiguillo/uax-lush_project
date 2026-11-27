@@ -20,7 +20,8 @@ from organizations.services import audit
 from warehouses.models import Location, Warehouse
 
 from .adjustments import AdjustmentSvc
-from .models import StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
+from .counts import CountSvc
+from .models import CountLine, CycleCount, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
 from .services import StockSvc
 
 QUANTITY = {"max_digits": 14, "decimal_places": 3, "min_value": Decimal("0.001")}
@@ -212,8 +213,80 @@ class StockAdjustmentViewSet(mixins.CreateModelMixin, OrgReadOnlyViewSet):
         return Response(self.get_serializer(decided).data)
 
 
+class CountLineSerializer(UuidSerializer):
+    class Meta:
+        model = CountLine
+        fields = ["uuid", "location", "product", "lot", "expected_qty", "counted_qty"]
+        read_only_fields = fields
+
+
+class CycleCountSerializer(UuidSerializer):
+    scope_fields = ("warehouse",)
+    lines = CountLineSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = CycleCount
+        fields = ["uuid", "warehouse", "code", "zone", "aisle", "status", "rejection_reason", "lines"]
+        read_only_fields = ["status", "rejection_reason"]
+        # El UNIQUE (almacén, código) lo prueba UuidSerializer y lo informa en `code`; el validador de DRF lo daría como non_field.
+        validators = []
+
+    def create(self, validated_data):
+        # La foto de las líneas la toma el servicio: el cliente no las escribe.
+        return CountSvc().start(actor=self.context["request"].user, **validated_data)
+
+
+class RejectedCountSerializer(CycleCountSerializer):
+    recount = serializers.UUIDField(read_only=True)
+
+    class Meta(CycleCountSerializer.Meta):
+        fields = [*CycleCountSerializer.Meta.fields, "recount"]
+
+
+class SubmitCountSerializer(serializers.Serializer):
+    quantities = serializers.DictField(child=serializers.DecimalField(max_digits=14, decimal_places=3, min_value=0))
+
+
+class CycleCountViewSet(OrgViewSet):
+    # Las líneas salen de la foto y el estado lo cambian las acciones: no se edita ni se borra.
+    http_method_names = ["get", "post", "head", "options"]
+    write_role = OrgRole.OPERATOR
+    queryset = CycleCount.objects.select_related("warehouse", "zone").prefetch_related("lines").order_by("-id")
+    serializer_class = CycleCountSerializer
+
+    @extend_schema(request=SubmitCountSerializer, responses={200: CycleCountSerializer})
+    @action(detail=True, methods=["post"])
+    def submit(self, request, uuid=None):
+        count = self.get_object()
+        require_role(request, OrgRole.OPERATOR, count.warehouse)
+        body = SubmitCountSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        return Response(self.get_serializer(
+            CountSvc().submit(count, body.validated_data["quantities"], request.user)
+        ).data)
+
+    @extend_schema(request=None, responses={200: CycleCountSerializer})
+    @action(detail=True, methods=["post"])
+    def approve(self, request, uuid=None):
+        count = self.get_object()
+        require_role(request, OrgRole.MANAGER, count.warehouse)
+        return Response(self.get_serializer(CountSvc().approve(count, request.user)).data)
+
+    @extend_schema(request=RejectionSerializer, responses={200: RejectedCountSerializer})
+    @action(detail=True, methods=["post"])
+    def reject(self, request, uuid=None):
+        count = self.get_object()
+        require_role(request, OrgRole.MANAGER, count.warehouse)
+        body = RejectionSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        rejected, recount = CountSvc().reject(count, request.user, body.validated_data["reason"])
+        rejected.recount = recount.uuid
+        return Response(RejectedCountSerializer(rejected, context=self.get_serializer_context()).data)
+
+
 router = SimpleRouter(trailing_slash=False)
 router.register("stock-items", StockItemViewSet)
 router.register("stock-policies", StockPolicyViewSet)
 router.register("stock-movements", StockMovementViewSet)
 router.register("stock-adjustments", StockAdjustmentViewSet)
+router.register("cycle-counts", CycleCountViewSet)

@@ -181,7 +181,9 @@ class StockSvc:
 
     # ----------------------------------------------------------------- ajustes
     @transaction.atomic
-    def adjust(self, item: StockItem, delta: Decimal, actor, justification: str) -> StockMovement:
+    def adjust(
+        self, item: StockItem, delta: Decimal, actor, justification: str, movement_type=MovementType.ADJUSTMENT
+    ) -> StockMovement:
         """Corrige la cantidad de una fila: sube con delta > 0 y baja, sin tocar lo reservado, con delta < 0."""
         if delta == 0:
             raise DomainError("The adjustment cannot be zero")
@@ -194,7 +196,7 @@ class StockSvc:
         (locked.increase if delta > 0 else locked.decrease)(abs(delta))
         locked.save(update_fields=["on_hand"])
         return self._record(
-            MovementType.ADJUSTMENT, locked.location.zone.warehouse, locked.product, locked.lot, abs(delta),
+            movement_type, locked.location.zone.warehouse, locked.product, locked.lot, abs(delta),
             actor, justification=justification, **place,
         )
 

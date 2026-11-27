@@ -1,0 +1,160 @@
+"""Recuentos cíclicos: foto, envío, aprobación con corrección de stock y rechazo con nuevo recuento."""
+from decimal import Decimal
+
+from rest_framework.test import APITestCase
+
+from alerts.models import Alert, AlertType
+from audit.models import AuditLog
+from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from inventory.models import CountStatus, CycleCount, MovementType, StockItem, StockMovement
+from organizations.models import OrgRole
+
+D = Decimal
+
+
+class CountCase(APITestCase):
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.wh = make_warehouse("WH", self.org)
+        self.zone = self.wh.zones.get()
+        self.loc = make_location(self.wh, "WH-A-01")
+        self.product = make_product("SKU-1", self.org)
+        self.item = StockItem.objects.create(location=self.loc, product=self.product, on_hand=D("10"))
+        self.operator = make_user("op")
+        make_member(self.operator, self.org, OrgRole.OPERATOR, {self.wh: OrgRole.OPERATOR})
+        self.manager = make_user("mgr")
+        make_member(self.manager, self.org, OrgRole.MANAGER, {self.wh: OrgRole.MANAGER})
+        self.login(self.operator)
+
+    def login(self, user):
+        self.client.force_login(user)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+
+    def start(self, code="CC-1", **scope):
+        body = {"warehouse": str(self.wh.uuid), "code": code, **(scope or {"zone": str(self.zone.uuid)})}
+        return self.client.post("/api/cycle-counts", body, format="json")
+
+    def count(self, code="CC-1"):
+        response = self.start(code)
+        self.assertEqual(response.status_code, 201, response.content)
+        return CycleCount.objects.get(uuid=response.json()["uuid"])
+
+    def submit(self, count, qty):
+        line = count.lines.get()
+        return self.client.post(
+            f"/api/cycle-counts/{count.uuid}/submit", {"quantities": {str(line.uuid): qty}}, format="json"
+        )
+
+    def act(self, count, name, user=None, body=None):
+        if user:
+            self.login(user)
+        return self.client.post(f"/api/cycle-counts/{count.uuid}/{name}", body, format="json")
+
+
+class CountTests(CountCase):
+    def test_start_snapshots_expected_stock_and_audits(self):
+        count = self.count()
+        line = count.lines.get()
+        self.assertEqual((line.location, line.product, line.expected_qty, line.counted_qty), (self.loc, self.product, D("10"), None))
+        self.assertEqual(AuditLog.objects.get(action="count.start").warehouse, self.wh)
+
+    def test_scope_needs_exactly_one_of_zone_or_aisle_and_some_stock(self):
+        self.assertEqual(self.start(zone=str(self.zone.uuid), aisle="A").status_code, 400)
+        self.assertEqual(self.client.post(
+            "/api/cycle-counts", {"warehouse": str(self.wh.uuid), "code": "X"}, format="json").status_code, 400)
+        self.assertEqual(self.start(aisle="Z").status_code, 400)  # sin stock en ese pasillo
+        self.loc.aisle = "A"
+        self.loc.save()
+        self.assertEqual(self.start(aisle="A").status_code, 201)
+        self.assertFalse(CycleCount.objects.filter(code="X").exists())
+
+    def test_code_is_unique_per_warehouse(self):
+        self.count()
+        response = self.start()
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("code", response.json())
+
+    def test_count_without_differences_auto_approves(self):
+        count = self.count()
+        self.assertEqual(self.submit(count, "10").status_code, 200)
+        count.refresh_from_db()
+        self.assertEqual((count.status, count.counted_by, count.approved_by), (CountStatus.APPROVED, self.operator, None))
+        self.assertFalse(Alert.objects.exists())
+        self.assertEqual(self.submit(count, "10").status_code, 400)  # ya no está OPEN
+
+    def test_submit_needs_every_line_and_only_known_ones(self):
+        count = self.count()
+        response = self.client.post(f"/api/cycle-counts/{count.uuid}/submit", {"quantities": {}}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(str(count.lines.get().uuid), response.json()["detail"])
+        self.assertEqual(self.submit(count, "-1").status_code, 400)
+        count.refresh_from_db()
+        self.assertEqual(count.status, CountStatus.OPEN)
+
+    def test_count_differences_wait_and_approve_corrects_stock(self):
+        count = self.count()
+        self.assertEqual(self.submit(count, "7").status_code, 200)
+        count.refresh_from_db()
+        self.assertEqual(count.status, CountStatus.PENDING_APPROVAL)
+        alert = Alert.objects.get(alert_type=AlertType.COUNT_PENDING_APPROVAL)
+        self.assertEqual((alert.target_ref, alert.severity, alert.resolved_at), (str(count.uuid), "WARNING", None))
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand, D("10"))
+        self.assertEqual(self.act(count, "approve").status_code, 403)  # un operario no aprueba
+        self.assertEqual(self.act(count, "approve", self.manager).status_code, 200)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand, D("7"))
+        movement = StockMovement.objects.get()
+        self.assertEqual((movement.movement_type, movement.quantity), (MovementType.COUNT_CORRECTION, D("3")))
+        count.refresh_from_db()
+        self.assertEqual((count.status, count.approved_by), (CountStatus.APPROVED, self.manager))
+        alert.refresh_from_db()
+        self.assertIsNotNone(alert.resolved_at)
+        self.assertEqual(self.act(count, "approve").status_code, 400)
+        for action in ("count.submit", "count.approve"):
+            self.assertEqual(AuditLog.objects.filter(action=action).count(), 1, action)
+
+    def test_approve_increase_adds_stock(self):
+        count = self.count()
+        self.submit(count, "12")
+        self.assertEqual(self.act(count, "approve", self.manager).status_code, 200)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand, D("12"))
+
+    def test_approve_rolls_back_when_a_decrease_is_no_longer_possible(self):
+        other = make_location(self.wh, "WH-A-02")
+        StockItem.objects.create(location=other, product=self.product, on_hand=D("5"))
+        count = self.count()
+        for line in count.lines.all():
+            line.counted_qty = line.expected_qty - 1
+            line.save()
+        count.status = CountStatus.PENDING_APPROVAL
+        count.save()
+        # La reserva llega después de contar: bajar 1 de las 10 reservadas ya no es posible.
+        StockItem.objects.filter(pk=self.item.pk).update(reserved=D("10"))
+        response = self.act(count, "approve", self.manager)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(sorted(StockItem.objects.values_list("on_hand", flat=True)), [D("5"), D("10")])
+        self.assertFalse(StockMovement.objects.exists())
+        count.refresh_from_db()
+        self.assertEqual(count.status, CountStatus.PENDING_APPROVAL)
+
+    def test_reject_opens_recount(self):
+        self.count("CC-1-R1")  # el número de la repetición es el siguiente libre
+        count = self.count()
+        self.submit(count, "7")
+        self.assertEqual(self.act(count, "reject", self.manager, {"reason": " "}).status_code, 400)
+        response = self.act(count, "reject", self.manager, {"reason": "Contado mal"})
+        self.assertEqual(response.status_code, 200, response.content)
+        count.refresh_from_db()
+        self.assertEqual((count.status, count.rejection_reason), (CountStatus.REJECTED, "Contado mal"))
+        again = CycleCount.objects.get(uuid=response.json()["recount"])
+        self.assertEqual((again.code, again.status, again.zone), ("CC-1-R2", CountStatus.OPEN, self.zone))
+        self.assertEqual(again.lines.get().expected_qty, D("10"))
+        self.assertIsNotNone(Alert.objects.get().resolved_at)
+        self.assertEqual(AuditLog.objects.filter(action="count.reject").count(), 1)
+
+    def test_counts_cannot_be_edited_or_deleted(self):
+        count = self.count()
+        self.assertEqual(self.client.patch(f"/api/cycle-counts/{count.uuid}", {"code": "Y"}, format="json").status_code, 405)
+        self.assertEqual(self.client.delete(f"/api/cycle-counts/{count.uuid}").status_code, 405)
