@@ -8,17 +8,15 @@ from audit.models import AuditLog
 
 from ...models import Membership, Organization, OrganizationSettings, OrgRole
 
-DEFAULT_NAME = "Organización por defecto"
-
 
 class Command(BaseCommand):
-    help = "Hace administrador de una organización a un usuario (por defecto, la Organización por defecto)."
+    help = "Hace administrador de una organización a un usuario."
 
     def add_arguments(self, parser):
         parser.add_argument("username")
-        parser.add_argument("--organization", help="uuid de la organización")
+        parser.add_argument("--organization", required=True, help="uuid de la organización")
 
-    def handle(self, *args, username, organization=None, **options):
+    def handle(self, *args, username, organization, **options):
         user = User.objects.filter(username=username).first()
         if user is None:
             raise CommandError(f"No existe el usuario «{username}».")
@@ -39,17 +37,10 @@ class Command(BaseCommand):
         self.stdout.write(f"«{username}» es administrador de «{org.name}».")
 
     def _organization(self, uuid):
-        if uuid:
-            try:
-                org = Organization.objects.filter(uuid=uuid).first()
-            except (ValidationError, ValueError):
-                org = None
-            if org is None:
-                raise CommandError(f"No existe la organización {uuid}.")
-            return org
-        orgs = list(Organization.objects.filter(name=DEFAULT_NAME)[:2])
-        if not orgs:
-            raise CommandError(f"No existe la organización «{DEFAULT_NAME}»; indica una con --organization.")
-        if len(orgs) > 1:
-            raise CommandError(f"Hay varias organizaciones llamadas «{DEFAULT_NAME}»; indica una con --organization.")
-        return orgs[0]
+        try:
+            org = Organization.objects.filter(uuid=uuid).first()
+        except (ValidationError, ValueError):
+            org = None
+        if org is None:
+            raise CommandError(f"No existe la organización {uuid}.")
+        return org

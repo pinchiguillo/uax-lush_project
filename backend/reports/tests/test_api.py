@@ -13,7 +13,7 @@ from common.testing import (
 )
 from inventory.models import StockItem, StockPolicy
 from orders.models import Order, OrderStatus
-from organizations.models import OrgRole, Organization, OrganizationSettings
+from organizations.models import OrgRole, Organization, OrganizationSettings, WarehouseAccess
 from reports.models import ScheduledExport
 
 D = Decimal
@@ -99,6 +99,20 @@ class DashboardTests(APITestCase):
         StockItem.objects.update(on_hand=D("5"))
         self.assertEqual(self.get(self.viewer).json()["inventory_value"], "1.00")
         self.assertEqual(self.get(self.admin).json()["inventory_value"], "5.00")
+
+    def test_dashboard_cache_follows_the_warehouse_access(self):
+        self.assertEqual([w["code"] for w in self.get(self.viewer).json()["warehouses"]], ["W1"])
+        # Sin limpiar la caché: se le quita el acceso a W1 y se le da el de W2.
+        WarehouseAccess.objects.filter(membership__user=self.viewer).update(warehouse=self.w2)
+        self.assertEqual([w["code"] for w in self.get(self.viewer).json()["warehouses"]], ["W2"])
+
+    def test_dashboard_warehouse_param_is_normalized_in_the_key(self):
+        p = make_product("P", self.org, unit_cost=D("1"))
+        self.stock(self.l1, p, "1")
+        self.get(self.admin, f"?warehouse={str(self.w1.uuid).upper()}")
+        StockItem.objects.update(on_hand=D("5"))
+        # Misma clave aunque el uuid llegue en mayúsculas: sirve el panel cacheado.
+        self.assertEqual(self.get(self.admin, f"?warehouse={self.w1.uuid}").json()["inventory_value"], "1.00")
 
     def test_dashboard_needs_login_and_header(self):
         self.assertEqual(self.client.get("/api/dashboard").status_code, 401)

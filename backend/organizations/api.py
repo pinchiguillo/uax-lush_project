@@ -5,7 +5,7 @@ from uuid import UUID
 from django.db import transaction
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import MethodNotAllowed, PermissionDenied
@@ -209,6 +209,8 @@ class OrganizationSerializer(serializers.ModelSerializer):
         return logo_url(org)
 
 
+# update y destroy contestan siempre 405: no se publican en el esquema (el PATCH sí).
+@extend_schema_view(update=extend_schema(exclude=True), destroy=extend_schema(exclude=True))
 class OrganizationViewSet(UuidViewSet):
     http_method_names = ["get", "post", "patch", "put", "delete", "head", "options"]
     permission_classes = [IsAuthenticated]
@@ -306,6 +308,7 @@ class WarehouseRoleSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=WarehouseRole.choices)
 
 
+@extend_schema_view(update=extend_schema(exclude=True))
 class MemberViewSet(RequireAdmin, OrgViewSet):
     write_role = ADMIN
     http_method_names = ["get", "patch", "delete", "put", "head", "options"]

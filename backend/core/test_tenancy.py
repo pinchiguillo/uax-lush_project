@@ -216,6 +216,12 @@ class SchemaTests(APITestCase):
         ref = doc["paths"]["/api/me"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
         self.assertTrue(ref.endswith("/MeResponse"))
 
+    def test_operations_that_always_answer_405_are_not_published(self):
+        self.client.force_login(make_user())
+        paths = yaml.safe_load(self.client.get("/api/schema").content.decode())["paths"]
+        self.assertEqual(set(paths["/api/organizations/{uuid}"]) & {"put", "delete", "patch"}, {"patch"})
+        self.assertEqual(set(paths["/api/members/{uuid}"]) & {"put", "delete", "patch"}, {"patch", "delete"})
+
     def test_schema_route_needs_a_session(self):
         self.assertIn(self.client.get("/api/schema").status_code, (401, 403))
         self.client.force_login(make_user())

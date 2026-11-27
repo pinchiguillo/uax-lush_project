@@ -1,11 +1,11 @@
 """Permisos de la API: pertenencia a la organización de la cabecera y roles mínimos."""
 from uuid import UUID
 
-from django.core.exceptions import ValidationError
+from django.db.models import Prefetch
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from organizations.models import ROLE_LEVEL, Membership
+from organizations.models import ROLE_LEVEL, Membership, WarehouseAccess
 
 from .tenancy import Access
 
@@ -31,7 +31,11 @@ class OrganizationMember(BasePermission):
             raise NotFound() from None
         membership = (
             Membership.objects.select_related("organization")
-            .prefetch_related("warehouse_access")
+            .prefetch_related(Prefetch(
+                "warehouse_access",
+                # Una fila de otra organización nunca debe conceder nada.
+                queryset=WarehouseAccess.objects.filter(warehouse__organization__uuid=org_uuid),
+            ))
             .filter(user=user, organization__uuid=org_uuid)
             .first()
         )

@@ -1,4 +1,5 @@
 """Capa HTTP de los informes: exportaciones programadas y panel."""
+import hashlib
 from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -134,7 +135,11 @@ class DashboardView(APIView):
             if not warehouses:
                 raise NotFound()
         warehouses = list(warehouses)
-        key = f"dashboard:{access.organization.uuid}:{access.membership.uuid}:{requested or 'all'}"
+        # El rol y los roles por almacén van en la clave: si cambian, el panel cacheado ya no vale.
+        roles = f"{access.role}|{sorted((str(k), v) for k, v in access.warehouse_roles.items())}"
+        scope = hashlib.sha256(roles.encode()).hexdigest()[:12]
+        key = (f"dashboard:{access.organization.uuid}:{access.membership.uuid}:{scope}:"
+               f"{str(UUID(requested)) if requested is not None else 'all'}")
         # shortcut: TTL sin invalidar, cambia en ≤2 min; invalidar en los servicios si la app necesita tiempo real.
         return Response(cache.get_or_set(key, lambda: _dashboard(access, warehouses, requested is not None), 120))
 

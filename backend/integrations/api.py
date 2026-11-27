@@ -11,7 +11,8 @@ class ChannelConnectionSerializer(UuidSerializer):
     class Meta:
         model = ChannelConnection
         fields = ["uuid", "kind", "platform", "status", "settings", "secret_ref", "created_at"]
-        read_only_fields = ["created_at"]
+        # secret_ref lo fija el personal (equipo del backoffice): en la API de la app no se escribe y nace vacío.
+        read_only_fields = ["created_at", "secret_ref"]
 
 
 class ChannelConnectionViewSet(OrgViewSet):

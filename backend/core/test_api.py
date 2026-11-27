@@ -18,6 +18,7 @@ from common.api import exception_handler
 from common.testing import (
     make_location, make_lot, make_member, make_organization, make_product, make_user, make_warehouse,
 )
+from integrations.models import ChannelConnection
 from inventory.models import MovementType, StockItem, StockMovement
 from orders.models import Order, OrderStatus
 from organizations.models import OrgRole
@@ -294,6 +295,16 @@ class IntegrationApiTests(ApiTestCase):
         self.assertEqual(changed.json()["status"], "REVOKED")
         self.assertEqual(changed.json()["created_at"], created["created_at"])
         self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_secret_ref_is_read_only_in_the_app_api(self):
+        body = {"kind": "ESHOP", "platform": "shopify", "secret_ref": "SHOPIFY_TOKEN"}
+        created = self.create("/api/channel-connections", body)
+        self.assertEqual(created["secret_ref"], "")
+        row = ChannelConnection.objects.get(uuid=created["uuid"])
+        ChannelConnection.objects.filter(pk=row.pk).update(secret_ref="FROM_STAFF")
+        self.client.patch(f"/api/channel-connections/{row.uuid}", {"secret_ref": "HACK", "status": "REVOKED"}, format="json")
+        row.refresh_from_db()
+        self.assertEqual((row.secret_ref, row.status), ("FROM_STAFF", "REVOKED"))
 
 
 class ReadOnlyResourceTests(ApiTestCase):

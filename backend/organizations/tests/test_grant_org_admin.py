@@ -1,5 +1,6 @@
-"""manage.py grant_org_admin: primer administrador de la organización por defecto."""
+"""manage.py grant_org_admin: primer administrador de una organización."""
 from io import StringIO
+from uuid import uuid4
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -7,7 +8,7 @@ from django.test import TestCase
 
 from audit.models import AuditLog
 from common.testing import make_member, make_organization, make_user
-from organizations.models import Membership, Organization, OrganizationSettings, OrgRole
+from organizations.models import Membership, OrganizationSettings, OrgRole
 
 
 def grant(*args):
@@ -17,12 +18,12 @@ def grant(*args):
 
 
 class GrantOrgAdminTests(TestCase):
-    def test_grant_org_admin_makes_user_admin_of_default_org_and_is_idempotent(self):
+    def test_grant_org_admin_makes_user_admin_of_the_given_org_and_is_idempotent(self):
         org = make_organization("Organización por defecto")
         user = make_user("ana")
         make_member(user, org, OrgRole.VIEWER)
-        self.assertIn("ana", grant("ana"))
-        grant("ana")
+        self.assertIn("ana", grant("ana", "--organization", str(org.uuid)))
+        grant("ana", "--organization", str(org.uuid))
         self.assertEqual(Membership.objects.get(user=user, organization=org).role, OrgRole.ADMINISTRATOR)
         self.assertTrue(OrganizationSettings.objects.filter(organization=org).exists())
         entries = AuditLog.objects.filter(action="member.grant_admin")
@@ -38,12 +39,8 @@ class GrantOrgAdminTests(TestCase):
     def test_clear_errors(self):
         make_user("ana")
         with self.assertRaisesMessage(CommandError, "No existe el usuario"):
-            grant("nadie")
-        with self.assertRaisesMessage(CommandError, "No existe la organización"):
-            grant("ana")
-        Organization.objects.create(name="Organización por defecto")
-        Organization.objects.create(name="Organización por defecto")
-        with self.assertRaisesMessage(CommandError, "varias"):
+            grant("nadie", "--organization", str(uuid4()))
+        with self.assertRaises(CommandError):  # --organization es obligatorio
             grant("ana")
         with self.assertRaisesMessage(CommandError, "No existe la organización"):
             grant("ana", "--organization", "no-es-uuid")
