@@ -312,6 +312,7 @@ auditoría, con el motivo que da el staff (`AuditLog.reason`).
 | `invoices` | Facturas. `retry` responde 501 mientras no haya pasarela de pagos: no cobra nada. |
 | `support-sessions` | Sesión de solo lectura con motivo y caducidad; `client` muestra lo que ve esa persona. |
 | `audit-events` | Toda la auditoría, con tipo, ticket (`SOP-####` al inicio del motivo) y filtros. |
+| `channel-connections` | Integraciones de los clientes. `secret-ref` (admin) fija la variable de entorno con su secreto, que tiene que empezar por `CHANNEL_SECRET_`; la app no puede escribirla. |
 
 Los valores van en inglés y sin formato (`TRIAL`, `PAYMENT_FAILED`, fechas ISO); las etiquetas
 en castellano las pone el frontend. Suspender solo cambia el estado de la cuenta: todavía no
