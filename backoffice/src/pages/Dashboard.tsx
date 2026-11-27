@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { EsEmpty, EsStatMore } from "../components/es";
 import { EsIcon } from "../components/icons";
@@ -70,7 +70,12 @@ export function Dashboard() {
     teamActions,
     supportViews,
   } = useBackoffice();
-  const [now] = useState(() => new Date());
+  // Avanza solo, como el panel de soporte: una sesión abierta caduca aunque Inicio siga en pantalla.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 30_000);
+    return () => clearInterval(t);
+  }, []);
   const dashboard = buildDashboard(organizations, invoices, now);
   // La API no lista sesiones: solo se conocen las abiertas desde esta pestaña.
   const open = Object.values(supportViews).filter(

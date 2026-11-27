@@ -20,8 +20,10 @@ const ME = {
   preferences: { theme: "dark", search_organizations: true, search_people: false, search_invoices: true },
 };
 
+// Más reciente, seq más alto: la API ordena por -seq.
 const event = (n: number) => ({
   uuid: `e${n}`,
+  seq: 100 - n,
   occurred_at: "2026-10-26T10:00:00Z",
   actor: { uuid: "u1", name: "Irene Campos" },
   organization: null,
@@ -178,8 +180,14 @@ describe("store por recursos", () => {
       return json(page(rows.slice(offset, offset + 200), 250));
     });
     await c.ensure("organizations");
-    expect(urls().map((u) => u.split("?")[1])).toEqual(["limit=200&offset=0", "limit=200&offset=200"]);
+    // Orden fijo: el de por defecto (último acceso) se mueve entre páginas.
+    expect(urls().map((u) => u.split("?")[1])).toEqual([
+      "ordering=code&limit=200&offset=0",
+      "ordering=code&limit=200&offset=200",
+    ]);
     expect(c.getSnapshot().organizations).toHaveLength(250);
+    // Sin último acceso en ninguna: queda el orden por code.
+    expect(c.getSnapshot().organizations[0].id).toBe("o0");
     expect(c.getSnapshot().organizationTotals).toMatchObject({ Todas: 250, Activa: 125, "En prueba": 125 });
   });
 
@@ -266,13 +274,35 @@ describe("auditoría por periodos", () => {
     expect(c.getSnapshot().eventsPeriod).toBe(30);
   });
 
-  it("«Cargar más» añade la página siguiente a partir de lo ya cargado", async () => {
+  it("«Cargar más» sigue por seq con el mismo since, sin offset", async () => {
     routes({ "GET audit-events": () => json(page([event(1), event(2)], 3)) });
     await c.ensure("audit:30");
-    routes({ "GET audit-events": () => json(page([event(3)], 3)) });
+    const since = new URL(fetchMock.mock.calls[0][0]).searchParams.get("since");
+    routes({ "GET audit-events": () => json(page([event(3)], 1)) });
     await c.loadMoreEvents();
-    expect(new URL(fetchMock.mock.calls.at(-1)![0]).searchParams.get("offset")).toBe("2");
+    const params = new URL(fetchMock.mock.calls.at(-1)![0]).searchParams;
+    expect(params.get("before")).toBe("98");
+    expect(params.get("since")).toBe(since);
+    expect(params.get("offset")).toBeNull();
+    expect(c.getSnapshot()).toMatchObject({ eventsCount: 3 });
     expect(c.getSnapshot().events).toHaveLength(3);
+  });
+
+  it("«Cargar más» descarta la página si mientras tanto se cambió de periodo", async () => {
+    routes({ "GET audit-events": () => json(page([event(1), event(2)], 3)) });
+    await c.ensure("audit:7");
+    let release!: () => void;
+    routes({
+      "GET audit-events": () => new Promise<Response>((r) => (release = () => r(json(page([event(3)], 1))))),
+    });
+    const more = c.loadMoreEvents();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    routes({ "GET audit-events": () => json(page([event(9)], 1)) });
+    await c.ensure("audit:30");
+    release();
+    await more;
+    expect(c.getSnapshot()).toMatchObject({ eventsPeriod: 30, eventsCount: 1 });
+    expect(c.getSnapshot().events).toHaveLength(1);
   });
 
   it("invalidate de audit:* caduca el periodo cargado", async () => {
@@ -316,7 +346,10 @@ describe("ficha y soporte", () => {
     expect(s.organizationProfiles.o1.contact).toMatchObject({ name: "Ana Soler", role: "Administración" });
     expect(s.organizationProfiles.o1.supportPeople).toEqual([{ id: "p1", label: "Ana Soler, Administración" }]);
     expect(s.organizationProfiles.o1.activity).toHaveLength(1);
-    expect(new URL(fetchMock.mock.calls.at(-1)![0]).searchParams.get("organization")).toBe("o1");
+    const params = new URL(fetchMock.mock.calls.at(-1)![0]).searchParams;
+    expect(params.get("organization")).toBe("o1");
+    // Solo el staff: lo que hacen los miembros en la app no es actividad de la ficha.
+    expect(params.get("staff")).toBe("1");
   });
 
   it("abre una sesión de soporte y la termina; un 409 al terminar vale como terminada", async () => {
@@ -345,6 +378,37 @@ describe("ficha y soporte", () => {
     expect(c.getSnapshot().supportViews.s1.session).toMatchObject({ person: "Ana Soler", active: true });
     await c.endSupportSession("s1");
     expect(c.getSnapshot().supportViews.s1).toMatchObject({ session: { active: false }, client: null });
+  });
+
+  it("una colisión que persiste al terminar la sesión de soporte es un fallo, no «ya terminada»", async () => {
+    c.seed({
+      supportViews: { s1: { session: { id: "s1", orgId: "o1", active: true }, client: null } } as never,
+    });
+    routes({
+      "POST support-sessions/s1/end": () =>
+        json({ detail: "The operation collided with another one; retry it." }, 409),
+    });
+    await expect(c.endSupportSession("s1")).rejects.toMatchObject({ status: 409 });
+    expect(c.getSnapshot().supportViews.s1.session.active).toBe(true);
+  });
+
+  it("si se invalida mientras carga, se vuelve a pedir al llegar", async () => {
+    let release!: () => void;
+    let calls = 0;
+    routes({
+      "GET organizations/o1": () =>
+        calls++ ? json(detail) : new Promise<Response>((r) => (release = () => r(json(detail)))),
+      "GET organizations/o1/notes": () => json([]),
+      "GET audit-events": () => json(page([])),
+    });
+    const loading = c.ensure("org:o1");
+    await vi.waitFor(() => expect(release).toBeDefined());
+    c.invalidate("org:o1");
+    release();
+    await loading;
+    // Lo que llegó es de antes de la mutación: se vuelve a pedir solo.
+    await vi.waitFor(() => expect(urls().filter((u) => u === "organizations/o1")).toHaveLength(2));
+    await vi.waitFor(() => expect(c.getSnapshot().status["org:o1"]).toMatchObject({ loaded: true, stale: false }));
   });
 
   it("support:<id> no pide nada a la API si el id no es un uuid", async () => {

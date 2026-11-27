@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToString } from "react-dom/server";
 import { matchPath, MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackofficeShell } from "./components/BackofficeShell";
 import { PreferencesDialog } from "./components/PreferencesDialog";
 import App from "./App";
@@ -41,7 +41,9 @@ const {
   people,
   supportViews,
 } = backofficeConsumer.getSnapshot();
-const dashboard = buildDashboard(organizations, invoices, new Date());
+// La fecha de los fixtures: con la de hoy, sus pruebas ya habrían vencido.
+const FIXTURE_NOW = new Date(2026, 9, 26, 12, 20);
+const dashboard = buildDashboard(organizations, invoices, FIXTURE_NOW);
 
 const shellRoutes = [
   { path: "/", element: <Dashboard /> },
@@ -640,11 +642,14 @@ describe("preferencias del buscador", () => {
 
 describe("Demos activas", () => {
   it("cada línea enlaza con la ficha de su organización", () => {
+    vi.useFakeTimers({ now: FIXTURE_NOW, toFake: ["Date"] });
     const html = renderToString(
       <MemoryRouter>
         <Dashboard />
       </MemoryRouter>,
     );
+    vi.useRealTimers();
+    expect(dashboard.trials.length).toBeGreaterThan(0);
     expect(html).toContain("Demos activas");
     expect(html).not.toContain("Pruebas en curso");
     for (const trial of dashboard.trials) {

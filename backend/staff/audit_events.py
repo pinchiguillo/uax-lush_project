@@ -117,6 +117,12 @@ class AuditEventViewSet(mixins.ListModelMixin, BackofficeViewSet):
                 qs = qs.filter(occurred_at__gte=datetime.fromisoformat(params["since"]))
             except ValueError:
                 raise serializers.ValidationError({"since": ["Use an ISO date or datetime."]}) from None
+        if params.get("before"):
+            # Cursor de «Cargar más»: lo nuevo entra por la cabeza y correría un offset.
+            try:
+                qs = qs.filter(seq__lt=int(params["before"]))
+            except ValueError:
+                raise serializers.ValidationError({"before": ["Use an integer seq."]}) from None
         if params.get("staff") in ("1", "true"):
             qs = qs.filter(actor__groups__name__in=STAFF_ROLES).distinct()
         if q := text_param(self.request, "q"):
@@ -146,6 +152,7 @@ class AuditEventViewSet(mixins.ListModelMixin, BackofficeViewSet):
         OpenApiParameter("actor", description="uuid de quien actuó"),
         OpenApiParameter("type", enum=sorted(set(TYPES.values()))),
         OpenApiParameter("since", description="fecha ISO: entradas desde entonces"),
+        OpenApiParameter("before", int, description="seq: solo entradas anteriores a esa"),
         OpenApiParameter("staff", bool, description="solo acciones de quien hoy es staff"),
         OpenApiParameter("q", description="acción, objetivo, motivo, organización, quien actuó o persona afectada"),
     ])

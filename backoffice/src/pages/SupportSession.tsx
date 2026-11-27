@@ -403,9 +403,10 @@ function SupportPanel({ session, client }: { session: Session; client: SupportCl
     return () => clearInterval(t);
   }, []);
   const expired = new Date(session.endsAt).getTime() <= now;
+  // En cada tic mientras siga caducada: con el reloj adelantado, el servidor aún la da por abierta.
   useEffect(() => {
     if (expired) backofficeConsumer.invalidate(`support:${session.id}`);
-  }, [expired, session.id]);
+  }, [expired, now, session.id]);
   const org = organizations.find((o) => o.id === orgId);
   const orgName = org?.name ?? "";
   const { warehouses } = client;

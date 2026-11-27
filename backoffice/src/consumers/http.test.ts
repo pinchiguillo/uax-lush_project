@@ -90,6 +90,7 @@ describe("api", () => {
       [409, "This invoice has no automatic retries left.", "Esta factura ya no tiene reintentos automáticos."],
       [400, "They use 5 people and this plan allows 1.", "El plan elegido no cubre el uso actual de la organización."],
       [400, "Choose an account manager different from the current one.", "Elige un gestor distinto del actual."],
+      [403, "The support session is over.", "La sesión de soporte ha terminado."],
       [409, "The billing details changed meanwhile; reload them and try again.", "Otra persona ha cambiado estos datos mientras tanto. Recárgalos y vuelve a intentarlo."],
     ];
     for (const [status, detail, expected] of cases) {
@@ -98,15 +99,34 @@ describe("api", () => {
     }
   });
 
-  it("un 401 llama a onUnauthorized y deja pasar su error si lo lanza", async () => {
+  it("un 401 llama a onUnauthorized; si este lanza (guard de bucle), sale como sesión caducada", async () => {
     fetchMock.mockResolvedValue(json(401, { detail: "no" }));
     await expect(api("me")).rejects.toMatchObject({ status: 401 });
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
 
     vi.mocked(onUnauthorized).mockImplementationOnce(() => {
-      throw new Error("redirige");
+      throw new Error("No se ha podido validar la sesión");
     });
-    await expect(api("me")).rejects.toThrow("redirige");
+    await expect(api("me")).rejects.toMatchObject({
+      status: 401,
+      detail: "Tu sesión ha caducado. Vuelve a entrar.",
+    });
+  });
+
+  it("si getAccessToken falla, es un ApiError 401 y no se llama a la API", async () => {
+    vi.mocked(getAccessToken).mockRejectedValueOnce(new Error("No se ha podido validar la sesión"));
+    await expect(api("me")).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("con retry: false no repite el 409 de interbloqueo y guarda el texto del servidor", async () => {
+    const detail = "The operation collided with another one; retry it.";
+    fetchMock.mockResolvedValue(json(409, { detail }));
+    await expect(api("people/x/reset-mfa", { method: "POST", retry: false })).rejects.toMatchObject({
+      status: 409,
+      serverDetail: detail,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("un 503 no cierra la sesión", async () => {
