@@ -38,6 +38,19 @@ class LimitTests(ApiCase):
         self.invite("old@lush.test", expires_in=-1)
         self.assertEqual(self.invite_post("a@lush.test").status_code, 201)
 
+    def test_resending_an_expired_invitation_with_the_plan_full_is_400(self):
+        # Admin + 3 miembros + Y viva = 5: reactivar X daría seis personas al aceptar las dos.
+        for i in range(3):
+            make_member(make_user(f"m{i}"), self.org, VIEWER)
+        old = self.invite("old@lush.test", expires_in=-1)
+        self.assertEqual(self.invite_post("y@lush.test").status_code, 201)
+        response = self.client.post(f"/api/invitations/{old.uuid}/resend")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("limit of people", response.json()["detail"])
+        # Una viva ya ocupa su plaza: reenviarla sí se puede.
+        live = Invitation.objects.get(email="y@lush.test")
+        self.assertEqual(self.client.post(f"/api/invitations/{live.uuid}/resend").status_code, 200)
+
     def test_a_bigger_plan_raises_the_people_limit(self):
         for i in range(4):
             make_member(make_user(f"m{i}"), self.org, VIEWER)

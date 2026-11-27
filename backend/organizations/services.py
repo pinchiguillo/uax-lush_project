@@ -168,7 +168,11 @@ class AccessSvc:
     @transaction.atomic
     def resend_invitation(self, invitation, actor, reason: str = "") -> Invitation:
         """Alarga la caducidad y vuelve a enviar el correo. También lo usa el staff (#58)."""
+        org = lock_organization(invitation.organization_id)
         locked = self._pending(invitation)
+        # Reactivar una caducada vuelve a ocupar plaza: se cuenta igual que al crearla.
+        if locked.expires_at <= timezone.now() and Membership.objects.filter(organization=org).count() + live_invitations(org).count() >= limits(org)["max_people"]:
+            raise DomainError("The plan's limit of people has been reached.")
         locked.expires_at = timezone.now() + timedelta(days=INVITATION_DAYS)
         locked.save(update_fields=["expires_at"])
         audit("invitation.resend", locked, actor, locked.organization, reason=reason)
