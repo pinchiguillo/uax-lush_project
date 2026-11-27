@@ -193,6 +193,8 @@ class AuditEventTests(APITestCase):
         self.assertEqual((count("type=PLAN"), count("staff=1"), count(f"organization={self.org.uuid}")), (1, 3, 3))
         self.assertEqual((count("q=subida"), count("q=lucia@acme"), count("q=Irene")), (1, 2, 3))
         self.assertEqual(self.client.get("/api/backoffice/audit-events?since=ayer").status_code, 400)
+        self.assertEqual(count(f"before={rows[1]['seq']}"), 2)
+        self.assertEqual(self.client.get("/api/backoffice/audit-events?before=x").status_code, 400)
         self.assertEqual(self.client.get("/api/backoffice/audit-events?q=a%00b").status_code, 400)
 
     def test_the_number_of_queries_does_not_grow_with_the_page(self):
