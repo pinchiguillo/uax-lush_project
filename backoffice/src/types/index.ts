@@ -40,6 +40,10 @@ export interface OrganizationRecord {
   province: string;
   billingDetails: BillingDetails;
   transfer?: PendingTransfer;
+  /* De la API (#86): uuid del gestor, versión de los datos de facturación y fin de la prueba (ISO). */
+  ownerId?: string;
+  version?: number;
+  trialEndsOn?: string | null;
 }
 
 export interface PendingTransfer {
@@ -95,6 +99,9 @@ export interface OrganizationProfile {
 }
 
 export interface InvoiceRecord {
+  /* De la API (#86): uuid y fecha ISO del siguiente intento, que ordena mejor que la etiqueta. */
+  id?: string;
+  nextOn?: string | null;
   code: string;
   date: string;
   org: string;
@@ -193,6 +200,9 @@ export interface StaffUser {
   name: string;
   email: string;
   role: string;
+  /* De la API (#86): «staff:admin», «staff:support», «staff:billing». */
+  roles?: string[];
+  id?: string;
 }
 
 export interface DashboardFixture {
@@ -279,6 +289,7 @@ export interface OrganizationChange {
 export interface AccountManager {
   name: string;
   email: string;
+  id?: string;
 }
 
 export interface ChangeEntry {
