@@ -61,7 +61,7 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
 ### Tests
 
 `make tests` construye la etapa `test` de cada proyecto y la ejecuta en un contenedor.
-`auth` no tiene imagen: pasa lint, build y Vitest con el Node del host.
+`app` y `auth` no tienen imagen: pasan lint, build y Vitest con el Node del host.
 
 - **Vite** (`app`, `backoffice`, `auth`): lint, build y Vitest. Cada app tiene un test de
   render (`src/App.test.tsx`) y un smoke test contra el servidor (`tests/smoke.test.ts`).
@@ -346,10 +346,52 @@ vacío):
   ofrece siempre.
 - Las búsquedas `q` distinguen tildes (el frontend las quita): haría falta `unaccent` en Postgres.
 
+## Inicio de sesión de los frontends (#84)
+
+`auth/` habla con Cognito con `fetch` (API JSON de Cognito, sin Amplify): `InitiateAuth`
+(`USER_PASSWORD_AUTH` y `REFRESH_TOKEN_AUTH`), `RespondToAuthChallenge`, `ForgotPassword`,
+`ConfirmForgotPassword`, `SignUp`, `ConfirmSignUp` y `RevokeToken`. El refresh token no sale
+del `localStorage` de auth (5192); app y backoffice solo reciben el **id token** (1 h), que es
+el `Authorization: Bearer` de la API (trae `email` y `email_verified`).
+
+Contrato, idéntico en `app/src/consumers/session.ts` y `backoffice/src/consumers/session.ts`:
+
+```ts
+/** Id token para `Authorization: Bearer`. Si falta o le quedan menos de 60 s, redirige a auth y la promesa no se resuelve. */
+export function getAccessToken(): Promise<string>;
+/** Ante un 401: borra el token y redirige a auth. Si el token llegó hace menos de 10 s, lanza Error('No se ha podido validar la sesión'). Un 503 no es de sesión. */
+export function onUnauthorized(): void;
+/** Borra el token y va a `${AUTH_URL}/logout?return_to=<origen>`. */
+export function logout(): void;
+```
+
+Entrega: el frontend va a `${VITE_AUTH_URL}/login?return_to=<origen+ruta>&state=<aleatorio>`;
+auth solo acepta un `return_to` cuyo origen sea `VITE_APP_URL` o `VITE_BACKOFFICE_URL`, y vuelve con
+`return_to#id_token=<jwt>&state=<state>`. El frontend comprueba el `state`, guarda el token en
+`sessionStorage` y limpia el fragmento.
+
+Variables (todas públicas, las fija Vite al compilar; plantillas en el `example.env` de cada proyecto):
+
+| Proyecto | Variables |
+|---|---|
+| `auth` | `VITE_COGNITO_ENDPOINT`, `VITE_COGNITO_CLIENT_ID`, `VITE_APP_URL`, `VITE_BACKOFFICE_URL` |
+| `app`, `backoffice` | `VITE_AUTH_URL`, `VITE_API_URL` |
+
+`make build` las toma del `.env` de la raíz y falla si faltan `VITE_AUTH_URL`,
+`VITE_COGNITO_ENDPOINT` o `VITE_COGNITO_CLIENT_ID`. Por ahora la UI sigue mostrando los datos
+de prueba hasta que #85 y #86 lean `/api/me` y `/api/backoffice/me`.
+
+Requisitos del cliente del pool real (Terraform no lo gestiona): cliente **público** (sin
+secreto), con `ALLOW_USER_PASSWORD_AUTH` y `ALLOW_REFRESH_TOKEN_AUTH` y la revocación de tokens
+activada. Se comprueba con `aws cognito-idp describe-user-pool-client`. Si solo admite SRP o tiene
+secreto, el login falla en producción aunque en desarrollo funcione.
+
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
-  `auth` no tiene imagen: se compila a estáticos en `auth/dist/`.
+  `app` y `auth` no tienen imagen: se compilan a estáticos en `dist/`. Para ello `make build`
+  exige `VITE_AUTH_URL`, `VITE_COGNITO_ENDPOINT` y `VITE_COGNITO_CLIENT_ID` en el `.env` de la raíz
+  (valores públicos; ver «Inicio de sesión de los frontends»).
   Las apps Vite son nginx sin privilegios (puerto 8080, fallback de SPA) con los
   estáticos de `dist`. El backend es gunicorn como usuario sin privilegios, con
   healthcheck sobre `/health`.

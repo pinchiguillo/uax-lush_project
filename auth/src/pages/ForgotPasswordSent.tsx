@@ -1,24 +1,29 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { Badge } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
-import { useAuth } from "../consumers/auth";
+import { useHandoff } from "./useHandoff";
 
 export function ForgotPasswordSent() {
-  const { user } = useAuth();
+  const { search } = useHandoff();
+  const email: string | undefined = useLocation().state?.email;
 
   return (
     <AuthLayout>
       <Badge tone="success">Instrucciones enviadas</Badge>
       <h1 className="mt-4">Revisa tu bandeja</h1>
       <p className="muted mt-2 mb-6">
-        Si existe una cuenta para {user.email}, recibirás un enlace para
+        Si existe una cuenta{email ? ` para ${email}` : ""}, recibirás un código para
         cambiar tu contraseña en unos segundos.
       </p>
-      <Link className="btn btn-primary w-full" to="/reset-password">
-        Abrir enlace de demostración
+      <Link
+        className="btn btn-primary w-full"
+        to={{ pathname: "/reset-password", search }}
+        state={{ email }}
+      >
+        Ya tengo el código
       </Link>
       <div className="auth-foot">
-        <Link className="text-link" to="/login">
+        <Link className="text-link" to={{ pathname: "/login", search }}>
           Volver al inicio de sesión
         </Link>
       </div>

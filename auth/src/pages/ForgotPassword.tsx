@@ -2,12 +2,13 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Button } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
-import { useAuth } from "../consumers/auth";
+import { authConsumer } from "../consumers/auth";
+import { useHandoff } from "./useHandoff";
 
 export function ForgotPassword() {
-  const { user } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState(user.email);
+  const { search } = useHandoff();
+  const [email, setEmail] = useState("");
   const [error, setError] = useState("");
 
   return (
@@ -15,7 +16,7 @@ export function ForgotPassword() {
       <h1>Recuperar contraseña</h1>
       <p className="muted mt-2 mb-6">
         Introduce el correo con el que te diste de alta y te enviaremos
-        un enlace para cambiarla.
+        un código para cambiarla.
       </p>
       <form
         onSubmit={(e) => {
@@ -24,7 +25,10 @@ export function ForgotPassword() {
             setError("Introduce un correo válido.");
             return;
           }
-          navigate("/forgot-password/sent");
+          authConsumer.forgotPassword(email).then(
+            () => navigate({ pathname: "/forgot-password/sent", search }, { state: { email } }),
+            (err) => setError(err instanceof Error ? err.message : "No se ha podido enviar el código."),
+          );
         }}
       >
         {error && <p className="alert mb-4" role="alert">{error}</p>}
@@ -43,7 +47,7 @@ export function ForgotPassword() {
         </Button>
       </form>
       <div className="auth-foot">
-        <Link className="text-link" to="/login">
+        <Link className="text-link" to={{ pathname: "/login", search }}>
           Volver al inicio de sesión
         </Link>
       </div>

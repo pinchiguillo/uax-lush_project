@@ -20,7 +20,7 @@ HOST_SERVICES := app:app:$(APP_PORT) backoffice:backoffice:$(BACKOFFICE_PORT) au
 # que es lo que escucha en este puerto.
 API_SERVICE := backend:backend:$(BACKOFFICE_API_PORT)
 SERVICES := $(HOST_SERVICES) $(API_SERVICE)
-# auth se entrega como estáticos (dist/), sin imagen: solo los que tienen Dockerfile.
+# app y auth se entregan como estáticos (dist/), sin imagen: solo los que tienen Dockerfile.
 IMAGE_SERVICES := $(foreach s,$(SERVICES),$(if $(wildcard $(word 2,$(subst :, ,$(s)))/Dockerfile),$(s)))
 HOST_DIRS := $(sort $(foreach s,$(HOST_SERVICES),$(word 2,$(subst :, ,$(s)))))
 # infrastructure/ también tiene .env (compose), así que entra en install y update.
@@ -203,7 +203,7 @@ update: ## Para el stack, actualiza repos o dependencias y lo vuelve a levantar 
 	else echo "El stack estaba parado y sigue parado (make up para levantarlo)."; fi
 
 # Cada proyecto con Dockerfile construye su etapa `test` y la ejecuta en un contenedor;
-# los que no tienen imagen (auth) pasan lint, build y tests con el Node del host.
+# los que no tienen imagen (app y auth) pasan lint, build y tests con el Node del host.
 # Los smoke tests llaman al stack local (SMOKE_URL). El backend recibe además MinIO
 # (MINIO_URL y las credenciales de infrastructure/.env) para sus tests de almacenamiento.
 # Después se repite contra el Postgres del stack (red interna `data`): SQLite no tiene
@@ -242,14 +242,18 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 	@$(TF) init -input=false -backend-config="bucket=$(TF_STATE_BUCKET)" -backend-config="region=$(AWS_REGION)"
 
 # Imágenes de producción, etiquetadas lush-<servicio>:RELEASE, y estáticos (dist/) de
-# los proyectos sin imagen. VITE_APP_URL es la URL de la app a la que enlazan backoffice
-# y auth (redirección tras el MFA).
-build: ## Construye las imágenes de producción (etapa prod) y los estáticos de auth
+# los proyectos sin imagen (app y auth). VITE_APP_URL y VITE_BACKOFFICE_URL son los únicos
+# destinos de auth; VITE_AUTH_URL, adonde mandan app y backoffice sin sesión; VITE_API_URL,
+# la API (opcional); VITE_COGNITO_*, el cliente público del pool. Una variable vacía en el
+# entorno pisa el .env de Vite, así que las de la sesión se exigen antes de compilar.
+VITE_BUILD_VARS = VITE_APP_URL=$(VITE_APP_URL) VITE_BACKOFFICE_URL=$(VITE_BACKOFFICE_URL) VITE_AUTH_URL=$(VITE_AUTH_URL) VITE_API_URL=$(VITE_API_URL) VITE_COGNITO_ENDPOINT=$(VITE_COGNITO_ENDPOINT) VITE_COGNITO_CLIENT_ID=$(VITE_COGNITO_CLIENT_ID)
+build: ## Construye las imágenes de producción (etapa prod) y los estáticos de app y auth
+	@$(foreach v,VITE_COGNITO_CLIENT_ID VITE_COGNITO_ENDPOINT VITE_AUTH_URL VITE_APP_URL VITE_BACKOFFICE_URL,$(if $($(v)),,echo "Falta $(v) en el .env de la raíz: sin ella el bundle no sabría autenticar."; exit 1;)) true
 	@for r in $(filter-out $(IMAGE_SERVICES),$(SERVICES)); do IFS=: read n d p <<< "$$r"; \
-		VITE_APP_URL=$(VITE_APP_URL) npm --prefix $$d run build || exit 1; \
+		$(VITE_BUILD_VARS) npm --prefix $$d run build || exit 1; \
 	done
 	@for r in $(IMAGE_SERVICES); do IFS=: read n d p <<< "$$r"; \
-		docker build --platform $(PLATFORM) --target prod --build-arg VITE_APP_URL=$(VITE_APP_URL) -t lush-$$n:$(RELEASE) $$d || exit 1; \
+		docker build --platform $(PLATFORM) --target prod --build-arg VITE_APP_URL=$(VITE_APP_URL) --build-arg VITE_AUTH_URL=$(VITE_AUTH_URL) --build-arg VITE_API_URL=$(VITE_API_URL) -t lush-$$n:$(RELEASE) $$d || exit 1; \
 	done
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite

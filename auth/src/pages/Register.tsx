@@ -3,11 +3,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button, PasswordField } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
 import { authConsumer, useAuth } from "../consumers/auth";
+import { useHandoff } from "./useHandoff";
 
 export function Register() {
-  const { user, security } = useAuth();
+  const { security } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState(user.email);
+  const { search } = useHandoff();
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
@@ -26,9 +28,11 @@ export function Register() {
             );
             return;
           }
-          void authConsumer.login(email).then(() => {
-            navigate("/verify-email");
-          });
+          setError("");
+          authConsumer.signUp(email, password).then(
+            () => navigate({ pathname: "/verify-email", search }, { state: { email } }),
+            (err) => setError(err instanceof Error ? err.message : "No se ha podido crear la cuenta."),
+          );
         }}
       >
         {error && <p className="alert mb-4" role="alert">{error}</p>}
@@ -55,7 +59,7 @@ export function Register() {
       </form>
       <div className="auth-foot">
         ¿Ya tienes una cuenta?{" "}
-        <Link className="text-link" to="/login">
+        <Link className="text-link" to={{ pathname: "/login", search }}>
           Inicia sesión
         </Link>
       </div>
