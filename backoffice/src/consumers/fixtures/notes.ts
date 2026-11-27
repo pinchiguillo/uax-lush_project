@@ -6,7 +6,6 @@ export const organizationNotes: Record<string, OrganizationNote[]> = {
     {
       author: "Sara Llorente",
       date: "2 oct",
-      pinned: true,
       text: "Lucía prefiere que la avisemos por correo antes de entrar en su cuenta, salvo urgencias.",
     },
     {

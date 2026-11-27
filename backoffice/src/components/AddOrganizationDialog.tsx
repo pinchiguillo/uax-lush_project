@@ -25,7 +25,6 @@ const FIELD_IDS: Record<NewOrganizationField, string> = {
   plan: "ao-plan",
   start: "ao-start",
   owner: "ao-owner",
-  adminName: "ao-admin-name",
   adminEmail: "ao-admin-email",
 };
 
@@ -39,7 +38,6 @@ export function AddOrganizationDialog({
   onCreated: (organization: OrganizationRecord) => void;
 }) {
   const { accountManagers, organizationCatalog: catalog } = useBackoffice();
-  const managers = accountManagers.map((m) => m.name);
   const [values, setValues] = useState<NewOrganizationInput>({
     name: "",
     cif: "",
@@ -47,7 +45,6 @@ export function AddOrganizationDialog({
     plan: catalog.plans[0].name,
     start: "En prueba",
     owner: "",
-    adminName: "",
     adminEmail: "",
   });
   const [errors, setErrors] = useState<OrganizationErrors>({});
@@ -92,7 +89,11 @@ export function AddOrganizationDialog({
     event.preventDefault();
     if (saving) return;
     setFailure("");
-    const found = validateOrganization(values, catalog, managers);
+    const found = validateOrganization(
+      values,
+      catalog,
+      accountManagers.map((m) => m.id),
+    );
     if (Object.keys(found).length) return fail(found);
     setSaving(true);
     try {
@@ -304,8 +305,10 @@ export function AddOrganizationDialog({
             {...field("owner")}
           >
             <option value="">Elige un gestor</option>
-            {managers.map((m) => (
-              <option key={m}>{m}</option>
+            {accountManagers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
             ))}
           </select>
           {fieldError("owner")}
@@ -331,26 +334,10 @@ export function AddOrganizationDialog({
               Administrador
             </span>
             <span className="es-hint" id="ao-admin-hint">
-              Primera persona de la cuenta. Se le invitará cuando se conecte el
-              correo.
+              Primera persona de la cuenta. Recibe una invitación por correo.
             </span>
           </div>
           <div className="ao-row">
-            <div className="es-field">
-              <label className="es-label" htmlFor="ao-admin-name">
-                Nombre
-              </label>
-              <input
-                className={inputClass("adminName")}
-                type="text"
-                autoComplete="off"
-                value={values.adminName}
-                onChange={(e) => set("adminName", e.target.value)}
-                placeholder="Nombre y apellidos"
-                {...field("adminName")}
-              />
-              {fieldError("adminName")}
-            </div>
             <div className="es-field">
               <label className="es-label" htmlFor="ao-admin-email">
                 Correo

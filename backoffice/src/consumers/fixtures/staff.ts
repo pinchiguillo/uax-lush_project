@@ -1,14 +1,9 @@
 import type { StaffUser } from "../../types";
 
 export const currentStaff: StaffUser = {
+  id: "2f6d3c0a-9b1e-4a58-8f42-6c7d1e0b5a93",
   name: "Irene Campos",
   email: "irene.campos@example.com",
-  role: "Soporte",
+  role: "Administración",
+  roles: ["staff:admin"],
 };
-
-/* Fecha del prototipo: la que usan las notas nuevas y las cabeceras de cada pantalla. */
-export const todayLabel = "26 oct";
-export const todayLong = "Lunes 26 de octubre";
-
-/* Hora del prototipo para lo que ocurre ahora. */
-export const nowTime = "12:20";

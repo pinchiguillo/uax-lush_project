@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
-import { EsDialog, EsEmpty, EsNotice, EsTabPanel, EsTabs, EsToast } from "../components/es";
+import { EsDialog, EsEmpty, EsTabPanel, EsTabs, EsToast } from "../components/es";
 import { BillingDetailsDialog } from "../components/BillingDetailsDialog";
 import { BillingDetailsList } from "../components/BillingDetailsList";
 import { ChangeOwnerDialog } from "../components/ChangeOwnerDialog";
@@ -12,7 +12,6 @@ import { SuspendDialog } from "../components/SuspendDialog";
 import { eur, initials, usePopover } from "../components/helpers";
 import { EsIcon } from "../components/icons";
 import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
-import { organizationTrail } from "../consumers/filters";
 import { suspendBlockedMessage } from "../consumers/organizationForm";
 import { invoicePill, personPill, statusPill } from "../consumers/status";
 import type {
@@ -32,7 +31,6 @@ type TabKey =
   | "activity"
   | "notes";
 
-type Confirm = "close";
 type Manage =
   | "plan"
   | "owner"
@@ -119,10 +117,6 @@ function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
               Ubicaciones
             </th>
             <th scope="col">Ocupación</th>
-            <th scope="col" className="es-num">
-              Personas
-            </th>
-            <th scope="col">Última actividad</th>
           </tr>
         </thead>
         <tbody>
@@ -157,15 +151,6 @@ function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
                   <span className="es-cap__value">{w.occupancy} %</span>
                 </div>
               </td>
-              <td className="es-num">{w.people}</td>
-              <td>
-                <span
-                  className="body-sm"
-                  style={{ color: "var(--ink-secondary)", whiteSpace: "nowrap" }}
-                >
-                  {w.last}
-                </span>
-              </td>
             </tr>
           ))}
         </tbody>
@@ -177,18 +162,9 @@ function WarehouseTable({ items }: { items: OrganizationWarehouse[] }) {
 function NoteBlock({ note }: { note: OrganizationNote }) {
   return (
     <li className="bo-note">
-      {note.pinned ? (
-        <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span className="es-pill">Fijada</span>
-          <span className="caption" style={muted}>
-            {note.author}, {note.date}
-          </span>
-        </span>
-      ) : (
-        <span className="caption" style={muted}>
-          {note.author}, {note.date}
-        </span>
-      )}
+      <span className="caption" style={muted}>
+        {note.author}, {note.date}
+      </span>
       <p className="body-sm" style={{ margin: 0 }}>
         {note.text}
       </p>
@@ -203,8 +179,6 @@ export function OrganizationDetail() {
   const state = useBackoffice();
   const [tab, setTab] = useState<TabKey>("summary");
   const tabsId = useId();
-  const [confirm, setConfirm] = useState<Confirm | null>(null);
-  const [notice, setNotice] = useState("");
   const [manage, setManage] = useState<Manage | null>(null);
   const [toast, setToastText] = useState("");
   // El contador fuerza un nuevo anuncio aunque el texto del aviso se repita.
@@ -250,7 +224,7 @@ export function OrganizationDetail() {
   const manageMenuId = useId();
   const restoreFocus = useRef(false);
 
-  const dialogOpen = confirm !== null || notice !== "" || manage !== null;
+  const dialogOpen = manage !== null;
   useEffect(() => {
     if (dialogOpen) {
       restoreFocus.current = true;
@@ -293,17 +267,11 @@ export function OrganizationDetail() {
   const warehouses = profile?.warehouses ?? [];
   const warehouseCount = warehouses.length || org.warehouses;
   const lastInvoice = invoices.find((i) => i.status === "Pagada");
-  const activity = [
-    ...organizationTrail([...state.changeLog, ...state.personLog], org.id),
-    ...(profile?.activity ?? []),
-  ];
+  const activity = profile?.activity ?? [];
 
   const uso = [
     { label: "Almacenes", n: org.warehouses, max: org.maxWh },
     { label: "Personas", n: org.people, max: org.maxPeople },
-    ...(profile
-      ? [{ label: "Artículos", n: profile.articles, max: profile.maxArticles }]
-      : []),
   ].map((u) => ({
     ...u,
     value: `${fmt(u.n)} de ${fmt(u.max)}`,
@@ -353,18 +321,6 @@ export function OrganizationDetail() {
     } finally {
       setSaving(false);
     }
-  };
-
-  const pending = (action: string) => {
-    setMenuOpen(false);
-    setNotice(
-      `${action} en ${org.name} necesita conexión con el backend y todavía no está disponible. No se ha cambiado nada.`,
-    );
-  };
-
-  const confirmAction = () => {
-    setConfirm(null);
-    pending("Dar de baja la organización");
   };
 
   const tabs: { key: TabKey; label: string; count?: number }[] = [
@@ -650,12 +606,6 @@ export function OrganizationDetail() {
         <dl className="bo-dl">
           <dt>Provincia</dt>
           <dd>{org.province}</dd>
-          {profile && (
-            <>
-              <dt>Sector</dt>
-              <dd>{profile.sector}</dd>
-            </>
-          )}
         </dl>
       </section>
 
@@ -665,7 +615,7 @@ export function OrganizationDetail() {
             Contacto principal
           </h2>
         </div>
-        {profile ? (
+        {profile?.contact ? (
           <>
             <div
               style={{
@@ -705,29 +655,16 @@ export function OrganizationDetail() {
           <h2 className="es-card__title" id="t-cobro">
             Cobro
           </h2>
-          {profile ? (
-            <span className="es-pill es-pill--success">
-              {profile.billing.status}
-            </span>
-          ) : (
-            <span className={statusPill(org.status)}>{org.status}</span>
-          )}
+          <span className={statusPill(org.status)}>{org.status}</span>
         </div>
         <dl className="bo-dl">
           <dt>Plan</dt>
           <dd>{planLabel}</dd>
-          {profile ? (
+          {org.planNote && (
             <>
-              <dt>Próxima factura</dt>
-              <dd>{profile.billing.nextInvoice}</dd>
+              <dt>Periodo</dt>
+              <dd>{org.planNote}</dd>
             </>
-          ) : (
-            org.planNote && (
-              <>
-                <dt>Periodo</dt>
-                <dd>{org.planNote}</dd>
-              </>
-            )
           )}
           <dt>Última factura</dt>
           <dd>
@@ -962,17 +899,6 @@ export function OrganizationDetail() {
                       )}
                     </span>
                   </button>
-                  <button
-                    className="es-menu__item es-menu__item--danger"
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      setConfirm("close");
-                    }}
-                  >
-                    <EsIcon name="trash" />
-                    Dar de baja
-                  </button>
                 </div>
               )}
             </div>
@@ -996,9 +922,9 @@ export function OrganizationDetail() {
               Traspaso pendiente a {transfer.to}
             </span>
             <span className="es-alert__text">
-              Fecha límite: {transfer.deadline}. Se espera la confirmación de{" "}
-              {org.owner}, que sigue llevando la cuenta. Si no responde antes,
-              se aplicará el traspaso. Solicitado por {transfer.requestedBy} el{" "}
+              Fecha límite: {transfer.deadline}. Hasta que el traspaso se
+              resuelva, {org.owner} sigue llevando la cuenta. Solicitado por{" "}
+              {transfer.requestedBy} el{" "}
               {transfer.requestedOn}
               {transfer.reason ? `. Motivo: ${transfer.reason}` : ""}.
             </span>
@@ -1096,49 +1022,6 @@ export function OrganizationDetail() {
         </EsDialog>
       )}
 
-      {confirm && (
-        <EsDialog
-          title="Dar de baja la organización"
-          describedBy="baja-desc"
-          onClose={() => setConfirm(null)}
-          footer={
-            <>
-              <button
-                className="es-btn es-btn--ghost"
-                type="button"
-                onClick={() => setConfirm(null)}
-              >
-                Cancelar
-              </button>
-              <button
-                className="es-btn es-btn--danger"
-                type="button"
-                onClick={confirmAction}
-              >
-                Dar de baja
-              </button>
-            </>
-          }
-        >
-          <div
-            id="baja-desc"
-            style={{ display: "flex", flexDirection: "column", gap: 12 }}
-          >
-            <p style={{ margin: 0, fontSize: 14, lineHeight: "20px" }}>
-              {`${org.name} pasará a baja y su equipo perderá el acceso a Estiba.`}
-            </p>
-            <div className="es-alert">
-              <EsIcon name="info" />
-              <div className="es-alert__body">
-                <span className="es-alert__text">
-                  {`Podrás revertir la baja durante ${state.accountPolicy.closeRecoveryDays} días. En ese plazo los datos siguen siendo exportables.`}
-                </span>
-              </div>
-            </div>
-          </div>
-        </EsDialog>
-      )}
-
       {manage === "plan" && (
         <ChangePlanDialog
           org={org}
@@ -1157,7 +1040,7 @@ export function OrganizationDetail() {
           onRequested={(requested) => {
             setManage(null);
             setToast(
-              `Traspaso de ${requested.name} a ${requested.transfer?.to} registrado en Auditoría. ${requested.owner} recibirá un correo para confirmarlo; si no responde antes del ${requested.transfer?.deadline}, se aplicará.`,
+              `Traspaso de ${requested.name} a ${requested.transfer?.to} registrado en Auditoría. ${requested.owner} sigue llevando la cuenta hasta que se resuelva.`,
             );
           }}
         />
@@ -1180,11 +1063,9 @@ export function OrganizationDetail() {
         <ExportDataDialog
           org={org}
           onClose={() => setManage(null)}
-          onRequested={(requested, email) => {
+          onRequested={(requested, filename) => {
             setManage(null);
-            setToast(
-              `Exportación de ${requested.name} registrada en Auditoría. El envío a ${email} llegará con el backend; todavía no se ha enviado nada.`,
-            );
+            setToast(`Exportación de ${requested.name} descargada en ${filename} y registrada en Auditoría.`);
           }}
         />
       )}
@@ -1214,7 +1095,6 @@ export function OrganizationDetail() {
       )}
 
       <EsToast message={toast} nonce={toastN} icon="check" onClose={() => setToast("")} />
-      <EsNotice notice={notice} onClose={() => setNotice("")} />
     </main>
   );
 }

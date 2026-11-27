@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { EsDialog, EsEmpty, EsOrgContext, EsSegmented } from "../components/es";
 import { EsIcon } from "../components/icons";
-import { useBackoffice } from "../consumers/backoffice";
+import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { OrganizationDetail } from "./OrganizationDetail";
 
 export function SupportSetup() {
@@ -11,20 +11,42 @@ export function SupportSetup() {
   const state = useBackoffice();
   const org = state.organizations.find((o) => o.id === id);
   const supportPeople = state.organizationProfiles[id]?.supportPeople ?? [];
-  const setup = state.support.setup[id] ?? state.support.setupDefault;
-  const pinned = (state.orgNotesById[id] ?? []).find((n) => n.pinned);
-  const [person, setPerson] = useState(supportPeople[0] ?? "");
-  const [reason, setReason] = useState(setup.reason);
-  const [minutes, setMinutes] = useState(setup.minutes);
+  const durations = state.supportDurations;
+  const [person, setPerson] = useState(supportPeople[0]?.id ?? "");
+  const [reason, setReason] = useState("");
+  const [minutes, setMinutes] = useState(30);
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState("");
   const back = `/organizations/${id}`;
   const empty = reason.trim() === "";
   // El error solo se muestra tras interactuar (salir del campo o intentar entrar).
   const [touched, setTouched] = useState(false);
   const showError = empty && touched;
   const reasonRef = useRef<HTMLInputElement>(null);
-  const [h, m] = state.support.session.startedAt.split(":").map(Number);
-  const endAt = (h * 60 + m + minutes) % 1440;
-  const end = `${String(Math.floor(endAt / 60)).padStart(2, "0")}:${String(endAt % 60).padStart(2, "0")}`;
+  const [opened] = useState(() => Date.now());
+  const end = new Date(opened + minutes * 60_000).toLocaleTimeString("es-ES", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  const enter = async () => {
+    const chosen = supportPeople.find((p) => p.id === person);
+    if (!chosen || saving) return;
+    setSaving(true);
+    setFailure("");
+    try {
+      const session = await backofficeConsumer.startSupportSession(
+        id,
+        { id: chosen.id, name: chosen.label.split(",")[0] },
+        reason,
+        minutes,
+      );
+      navigate(`/support-preview?session=${session}`);
+    } catch (e) {
+      setSaving(false);
+      setFailure(e instanceof Error ? e.message : "No se ha podido abrir la sesión.");
+    }
+  };
 
   if (!org) return <OrganizationDetail />;
 
@@ -62,18 +84,15 @@ export function SupportSetup() {
                   Entrar en solo lectura
                 </button>
               ) : (
-                <Link
+                <button
                   className="es-btn es-btn--primary"
-                  to="/support-preview"
-                  state={{
-                    person: person.split(",")[0],
-                    minutes,
-                    orgId: id,
-                  }}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void enter()}
                 >
                   <EsIcon name="eye" />
                   Entrar en solo lectura
-                </Link>
+                </button>
               ))}
           </>
         }
@@ -93,14 +112,12 @@ export function SupportSetup() {
           />
         ) : (
           <>
-            {pinned && (
-              <div className="es-alert">
-                <EsIcon name="pin" />
+            {failure && (
+              <div className="es-alert es-alert--danger" role="alert">
+                <EsIcon name="alert" />
                 <div className="es-alert__body">
-                  <span className="es-alert__title">
-                    Nota fijada de {pinned.author}
-                  </span>
-                  <span className="es-alert__text">{pinned.text}</span>
+                  <span className="es-alert__title">No se ha abierto la sesión</span>
+                  <span className="es-alert__text">{failure}</span>
                 </div>
               </div>
             )}
@@ -117,7 +134,9 @@ export function SupportSetup() {
                 onChange={(e) => setPerson(e.target.value)}
               >
                 {supportPeople.map((p) => (
-                  <option key={p}>{p}</option>
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
                 ))}
               </select>
               <span className="es-hint" id="ec-como-hint">
@@ -171,7 +190,7 @@ export function SupportSetup() {
                 <EsSegmented
                   name="ec-dur"
                   labelledBy="ec-dur"
-                  options={setup.durations.map((d) => ({
+                  options={durations.map((d) => ({
                     value: d.minutes,
                     label: d.label,
                   }))}

@@ -1,5 +1,6 @@
 /* De lo que manda la API del backoffice (backend/staff/*.py) a los tipos de presentación.
    Todo son funciones puras: lo que depende de la hora recibe `now`. */
+import { isNearLimit } from "./filters";
 import type {
   AccountManager,
   AuditEvent,
@@ -9,9 +10,10 @@ import type {
   InvoiceRecord,
   OrganizationActivity,
   OrganizationCatalog,
+  OrganizationNote,
+  OrganizationProfile,
   OrganizationRecord,
   OrganizationStatus,
-  OrganizationWarehouse,
   PersonOrganization,
   PlanName,
   Preferences,
@@ -19,7 +21,11 @@ import type {
   TeamAction,
   ThemePreference,
 } from "../types";
-import type { SupportDuration } from "../types/support";
+import type {
+  SupportClientView,
+  SupportDuration,
+  SupportSession,
+} from "../types/support";
 
 /* ---- Formas de la API (solo los campos que se usan) ---- */
 
@@ -143,6 +149,39 @@ export interface ApiMe extends ApiUser {
     search_people: boolean;
     search_invoices: boolean;
   };
+}
+
+export interface ApiNote {
+  uuid: string;
+  author: { name: string };
+  text: string;
+  created_at: string;
+}
+
+export interface ApiSupportSession {
+  uuid: string;
+  organization: string;
+  person: string;
+  reason: string;
+  minutes: number;
+  started_at: string;
+  ends_at: string;
+  active: boolean;
+}
+
+export interface ApiSupportClient {
+  role: string;
+  warehouses: {
+    code: string;
+    name: string;
+    city: string;
+    color_index: number;
+    role: string;
+    occupancy_pct: number;
+    occupancy_warning_pct: number;
+  }[];
+  alerts: { open: number; critical: number };
+  activity: { action: string; occurred_at: string; warehouse: string | null }[];
 }
 
 export interface ApiCatalog {
@@ -306,9 +345,13 @@ export function adaptOrganization(o: ApiOrganization, now: Date): OrganizationRe
 }
 
 /* Perfil de la ficha. Sin sector, artículos, estado de cobro ni personas por almacén: la API no los da. */
-export function adaptProfile(d: ApiOrganizationDetail, events: ApiAuditEvent[], now: Date) {
+export function adaptProfile(
+  d: ApiOrganizationDetail,
+  events: ApiAuditEvent[],
+  now: Date,
+): OrganizationProfile {
   const admin = d.members.find((m) => m.role === "ADMINISTRATOR");
-  const warehouses: Omit<OrganizationWarehouse, "people" | "last">[] = d.warehouses.map((w) => ({
+  const warehouses = d.warehouses.map((w) => ({
     code: w.code,
     tone: tone(w.color_index),
     name: w.name,
@@ -348,8 +391,7 @@ export function adaptMfa(cognito: ApiCognito | null | undefined): string {
   return cognito.mfa.map((m) => MFA[m]).find(Boolean) ?? "Sin activar";
 }
 
-/* Sin sessions ni openSessions: Cognito no da el número de sesiones. */
-export type PersonRow = Omit<DirectoryPerson, "sessions" | "openSessions">;
+export type PersonRow = DirectoryPerson;
 
 export function adaptPerson(
   p: ApiPerson,
@@ -509,6 +551,57 @@ export function adaptTeamAction(e: ApiAuditEvent, now: Date): TeamAction {
   };
 }
 
+/* ---- Notas y soporte ---- */
+
+export const adaptNote = (n: ApiNote): OrganizationNote => ({
+  author: n.author.name,
+  date: dayLabel(n.created_at),
+  text: n.text,
+});
+
+export function adaptSupportSession(
+  s: ApiSupportSession,
+  person: string,
+): SupportSession {
+  return {
+    id: s.uuid,
+    orgId: s.organization,
+    personId: s.person,
+    person,
+    minutes: s.minutes,
+    startedAt: s.started_at,
+    endsAt: s.ends_at,
+    active: s.active,
+    reason: s.reason,
+  };
+}
+
+/* La actividad del cliente llega como códigos de acción de la app: se muestran tal cual. */
+export function adaptSupportClient(c: ApiSupportClient, now: Date): SupportClientView {
+  const warehouses = c.warehouses.map((w) => ({
+    code: w.code,
+    tone: tone(w.color_index),
+    name: w.name,
+    city: w.city,
+    role: roleLabel(w.role),
+    occupancy: Math.round(w.occupancy_pct),
+    warningPct: w.occupancy_warning_pct,
+  }));
+  return {
+    role: roleLabel(c.role),
+    warehouses,
+    alerts: c.alerts,
+    activity: c.activity.map((a) => {
+      const wh = warehouses.find((w) => w.code === a.warehouse);
+      return {
+        who: "",
+        text: [a.action, ...(wh ? [" en ", { warehouse: wh.code, tone: wh.tone }] : [])],
+        meta: relative(a.occurred_at, now),
+      };
+    }),
+  };
+}
+
 /* ---- Usuario, catálogo, Inicio ---- */
 
 export function adaptMe(me: ApiMe): { staff: StaffUser; preferences: Preferences } {
@@ -557,6 +650,36 @@ export function adaptCatalog(c: ApiCatalog, now: Date) {
     accountManagers,
     ownerTransferDays: c.owner_transfer_days,
     supportDurations,
+  };
+}
+
+/* Los indicadores de Inicio, de las mismas listas que Organizaciones y Cobros. */
+export function buildDashboard(
+  orgs: OrganizationRecord[],
+  invoices: InvoiceRecord[],
+  now: Date,
+): DashboardFixture {
+  const trials = orgs
+    .filter((o) => o.status === "En prueba" && o.trialEndsOn)
+    .sort((a, b) => a.trialEndsOn!.localeCompare(b.trialEndsOn!));
+  const week = trials.filter((o) => {
+    const left = daysBetween(now, parse(o.trialEndsOn!));
+    return left >= 0 && left <= 7;
+  }).length;
+  const failed = invoices.filter((i) => i.status === "Fallida" || i.status === "Reintentando");
+  return {
+    dateLabel: dayHeading(now.toISOString(), now).replace(/^Hoy, (.)/, (_, c) => c.toUpperCase()),
+    nearLimit: orgs.filter(
+      (o) => isNearLimit(o.warehouses, o.maxWh) || isNearLimit(o.people, o.maxPeople),
+    ).length,
+    kpiNotes: {
+      active: "",
+      trials: week ? `${week} termina${week === 1 ? "" : "n"} esta semana` : "",
+      failed: failed.length ? `${failed.filter((i) => !i.next).length} sin más reintentos` : "",
+      nearLimit: "Usan el 90 % o más de sus almacenes o personas",
+    },
+    trials: trials.slice(0, 5).map((o) => ({ orgId: o.id, ends: dayLabel(o.trialEndsOn!) })),
+    attention: attention(orgs, invoices, now),
   };
 }
 

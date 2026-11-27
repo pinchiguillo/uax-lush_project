@@ -3,7 +3,6 @@ import type {
   AuditEvent,
   DirectoryPerson,
   InvoiceRecord,
-  OrganizationActivity,
   OrganizationRecord,
   SearchPreferences,
 } from "../types";
@@ -145,26 +144,6 @@ export function filterOrganizations(
 
 export type BillingTab = "failed" | "pending" | "paid" | "all";
 
-const months = [
-  "ene",
-  "feb",
-  "mar",
-  "abr",
-  "may",
-  "jun",
-  "jul",
-  "ago",
-  "sep",
-  "oct",
-  "nov",
-  "dic",
-];
-
-const dateKey = (value: string) => {
-  const [day, month] = value.split(" ");
-  return months.indexOf(month) * 100 + Number(day);
-};
-
 export function filterInvoices(
   list: InvoiceRecord[],
   tab: BillingTab,
@@ -184,8 +163,9 @@ export function filterInvoices(
   );
   if (tab !== "failed") return scoped;
   return [...scoped].sort((a, b) => {
-    const ka = a.next ? dateKey(a.next) : Infinity;
-    const kb = b.next ? dateKey(b.next) : Infinity;
+    // Fechas ISO: se comparan como texto.
+    const ka = a.nextOn ?? "\uffff";
+    const kb = b.nextOn ?? "\uffff";
     if (ka === kb) return 0;
     return (ka < kb ? -1 : 1) * (asc ? 1 : -1);
   });
@@ -216,21 +196,6 @@ export function filterAuditEvents(
         normalizeSearch(`${e.ticket} ${e.org} ${e.name} ${e.action}`).includes(needle)),
   );
 }
-
-export const organizationTrail = (
-  entries: { event: AuditEvent }[],
-  orgId: string,
-): OrganizationActivity[] =>
-  entries
-    .filter(({ event }) => event.orgId === orgId)
-    .map(({ event }) => ({
-      who: event.name,
-      staffIcon: "shield",
-      text: [`, del equipo de Estiba, ${event.action}`],
-      meta: [event.reason.replace(/\.+$/, ""), `Hoy a las ${event.time}`]
-        .filter(Boolean)
-        .join(". "),
-    }));
 
 export function splitAlerts<T>(list: T[], limit: number) {
   return {

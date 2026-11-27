@@ -2,10 +2,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { renderToString } from "react-dom/server";
 import { matchPath, MemoryRouter, Route, Routes } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { BackofficeShell } from "./components/BackofficeShell";
 import { PreferencesDialog } from "./components/PreferencesDialog";
+import App from "./App";
+import { buildDashboard } from "./consumers/adapters";
 import { backofficeConsumer } from "./consumers/backoffice";
+import { SUPPORT_SESSION_ID, fixtureState } from "./consumers/fixtures";
+import { ApiError } from "./consumers/http";
 import {
   filterAuditEvents,
   filterInvoices,
@@ -28,16 +32,17 @@ import { People } from "./pages/People";
 import { SupportSession } from "./pages/SupportSession";
 import { SupportSetup } from "./pages/SupportSetup";
 
+backofficeConsumer.seed(fixtureState());
 const {
-  dashboard,
   events,
   invoices,
   organizationProfiles,
   organizations,
   organizationTotals,
   people,
-  support,
+  supportViews,
 } = backofficeConsumer.getSnapshot();
+const dashboard = buildDashboard(organizations, invoices, new Date());
 
 const shellRoutes = [
   { path: "/", element: <Dashboard /> },
@@ -75,7 +80,7 @@ const render = (url: string) =>
 
 const pages: [string, string][] = [
   ["/", "Requiere atención"],
-  ["/organizations", "Mostrando 1–12 de 151"],
+  ["/organizations", "Mostrando 1–12 de 14"],
   ["/organizations?status=En+prueba", "Mostrando 1–5 de 5"],
   [`/organizations/${ORG["ORG-0412"]}`, "Norvia Distribución, S.L."],
   [`/organizations/${ORG["ORG-0219"]}`, "Sin contacto principal"],
@@ -86,7 +91,7 @@ const pages: [string, string][] = [
   ["/people?q=jorg", "6 personas coinciden"],
   ["/billing", "FAC-2026-1342"],
   ["/audit", "9 acciones en los últimos 7 días"],
-  ["/support-preview", "Sesión de soporte en"],
+  [`/support-preview?session=${SUPPORT_SESSION_ID}`, "Sesión de soporte en"],
 ];
 
 describe("BackofficeShell", () => {
@@ -126,7 +131,8 @@ describe("rutas", () => {
     const hrefs = [...render(url).matchAll(/href="(\/[^"]*)"/g)].map(
       (m) => m[1].replaceAll("&amp;", "&").split(/[?#]/)[0],
     );
-    expect(hrefs.length).toBeGreaterThan(0);
+    // La vista previa del cliente no enlaza a nada: terminar la sesión es un botón.
+    if (!url.startsWith("/support-preview")) expect(hrefs.length).toBeGreaterThan(0);
     for (const href of hrefs) {
       expect(
         knownPaths.some((path) => matchPath(path, href)),
@@ -250,7 +256,6 @@ describe("Tarjetas de información", () => {
     expect(hrefs).toEqual([
       `/billing?organization=${ORG["ORG-0377"]}`,
       `/billing?organization=${ORG["ORG-0377"]}&tab=pending`,
-      `/billing?organization=${ORG["ORG-0377"]}&tab=paid`,
     ]);
   });
 });
@@ -286,7 +291,7 @@ describe("CSS de las páginas", () => {
 
   it("la raíz de cada pantalla es de esa pantalla", () => {
     const setup = render(`/organizations/${ORG["ORG-0412"]}/support/new`);
-    const session = render("/support-preview");
+    const session = render(`/support-preview?session=${SUPPORT_SESSION_ID}`);
     expect(setup).toContain("page-support-setup");
     expect(setup).not.toMatch(/class="page-support"/);
     expect(session).toMatch(/class="page-support"/);
@@ -316,6 +321,7 @@ describe("datos entre pantallas", () => {
   });
 
   it("las pruebas de Inicio acaban cuando dice su organización", () => {
+    expect(dashboard.trials).toHaveLength(5);
     for (const { orgId, ends } of dashboard.trials)
       expect(byId.get(orgId)?.planNote).toBe(`Prueba hasta el ${ends}`);
   });
@@ -348,13 +354,12 @@ describe("datos entre pantallas", () => {
   });
 
   it("la sesión de soporte y su motivo son los que anota Auditoría", () => {
-    const { session, setup } = support;
+    const { session } = supportViews[SUPPORT_SESSION_ID];
     const entry = events.find(
       (e) => e.type === "Soporte" && e.orgId === session.orgId,
     );
-    expect(entry?.time).toBe(session.startedAt);
     expect(entry?.action).toContain(session.person);
-    expect(setup[session.orgId].reason.toLowerCase()).toBe(
+    expect(session.reason.toLowerCase()).toBe(
       `${entry?.ticket}: ${entry?.reason}`.toLowerCase(),
     );
   });
@@ -629,7 +634,7 @@ describe("Demos activas", () => {
     );
     expect(html).toContain("Demos activas");
     expect(html).not.toContain("Pruebas en curso");
-    for (const trial of backofficeConsumer.getSnapshot().dashboard.trials) {
+    for (const trial of dashboard.trials) {
       expect(html).toContain(`href="/organizations/${trial.orgId}"`);
     }
   });
@@ -655,5 +660,58 @@ describe("Últimas acciones del equipo", () => {
       const found = filterAuditEvents(events, { query: entry.auditQuery });
       expect(found.map((e) => e.name)).toContain(entry.name);
     }
+  });
+});
+
+describe("arranque y permisos", () => {
+  const failed = (status: number) => ({
+    loaded: false,
+    loading: false,
+    stale: false,
+    error: new ApiError(status),
+  });
+  const renderApp = (url: string) =>
+    renderToString(
+      <MemoryRouter initialEntries={[url]}>
+        <App />
+      </MemoryRouter>,
+    ).replaceAll("<!-- -->", "");
+
+  afterEach(() => backofficeConsumer.seed(fixtureState()));
+
+  it("con todo cargado pinta el shell y la pantalla", () => {
+    const html = renderApp("/billing");
+    expect(html).toContain("Facturas y cobros");
+  });
+
+  it("mientras carga lo del arranque no hay shell", () => {
+    backofficeConsumer.seed({ status: {} });
+    const html = renderApp("/");
+    expect(html).toContain("data-loading");
+    expect(html).not.toContain("Facturas y cobros");
+  });
+
+  it("un 403 de /me da «sin acceso» y sin shell", () => {
+    backofficeConsumer.seed({ status: { me: failed(403) } });
+    const html = renderApp("/");
+    expect(html).toContain("Esta cuenta no tiene acceso al backoffice");
+    expect(html).toContain("Cerrar sesión");
+    expect(html).not.toContain("Facturas y cobros");
+  });
+
+  it("otro fallo en el arranque ofrece Reintentar", () => {
+    backofficeConsumer.seed({ status: { me: failed(500) } });
+    const html = renderApp("/");
+    expect(html).toContain("No se han podido cargar los datos");
+    expect(html).toContain("Reintentar");
+    expect(html).not.toContain("sin acceso");
+  });
+
+  it("un 403 en una pantalla deja el shell y avisa", () => {
+    backofficeConsumer.seed({ status: { ...fixtureState().status, people: failed(403) } });
+    const html = renderApp("/people");
+    expect(html).toContain("Facturas y cobros");
+    expect(html).toContain("No tienes permiso para hacer esto con tu rol.");
+    expect(html).toContain("Reintentar");
   });
 });

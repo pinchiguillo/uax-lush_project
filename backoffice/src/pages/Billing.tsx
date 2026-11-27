@@ -144,7 +144,7 @@ function MoreMenu({
 }
 
 export function Billing() {
-  const { invoices, organizations, billingTotals, billingPolicy } = useBackoffice();
+  const { invoices, organizations } = useBackoffice();
   const [params, setParams] = useSearchParams();
   const [asc, setAsc] = useState(true);
   // Anuncio del orden: solo se rellena tras activar el botón de ordenar.
@@ -168,8 +168,7 @@ export function Billing() {
   const owed = failing.reduce((sum, i) => sum + i.amount, 0);
   const exhaustedCount = failing.length - retrying;
   const numberWords = ["ningún", "un", "dos", "tres", "cuatro", "cinco"];
-  const retryDays = billingPolicy.retryDays;
-  const days = `${retryDays.slice(0, -1).join(", ")} y ${retryDays[retryDays.length - 1]}`;
+  const pendingCount = invoices.filter((i) => i.status === "Pendiente").length;
   const orgName =
     organizations.find((o) => o.id === orgParam)?.name ??
     invoices.find((i) => i.orgId === orgParam)?.org ??
@@ -179,7 +178,7 @@ export function Billing() {
 
   const retry = (invoice: InvoiceRecord) => {
     backofficeConsumer
-      .retryInvoice(invoice.code)
+      .retryInvoice(invoice.id)
       .then(() =>
         setToast({
           text: `Reintentando el cobro de ${invoice.code}. Si vuelve a fallar, lo verás en Inicio.`,
@@ -263,7 +262,7 @@ export function Billing() {
                 i.org,
                 eur(i.amount),
                 i.reason,
-                i.attempts ? `${i.attempts} de ${billingPolicy.maxAttempts}` : "",
+                i.attempts ? String(i.attempts) : "",
                 i.next,
                 i.status,
               ]),
@@ -293,18 +292,6 @@ export function Billing() {
           </span>
           <EsStatMore />
         </Link>
-        <Link className="es-stat" to={tabTo("paid")}>
-          <span className="es-stat__label">Recuperado en {billingTotals.recoveredPeriod}</span>
-          <span className="es-stat__value">
-            {eur(billingTotals.recovered).replace(" €", "")}
-            <span className="es-stat__unit">€</span>
-          </span>
-          <span className="es-stat__meta es-stat__meta--success">
-            <EsIcon name="check" size="sm" />
-            {billingTotals.recoveredCount} cobros al reintentar
-          </span>
-          <EsStatMore />
-        </Link>
       </section>
 
       <EsTabs<Tab>
@@ -314,7 +301,7 @@ export function Billing() {
         onChange={setTab}
         tabs={[
           { key: "failed", label: tabLabels.failed, count: failing.length },
-          { key: "pending", label: tabLabels.pending, count: billingTotals.pending },
+          { key: "pending", label: tabLabels.pending, count: pendingCount },
           { key: "paid", label: tabLabels.paid },
           { key: "all", label: tabLabels.all },
         ]}
@@ -340,27 +327,6 @@ export function Billing() {
           </button>
         </div>
       )}
-
-      <p
-        className="body-sm"
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          margin: 0,
-          color: "var(--ink-secondary)",
-        }}
-      >
-        <EsIcon
-          name="info"
-          size="sm"
-          style={{ color: "var(--ink-tertiary)" }}
-        />
-        <span>
-          El cobro se reintenta a los {days} días de emitir la factura.{" "}
-          <Link to="/settings">Cambiar en Ajustes de la plataforma</Link>
-        </span>
-      </p>
 
       <div className="es-table-wrap" style={{ overflowX: "auto" }}>
         {/* Sin filas no se pinta la tabla (como Organizaciones): solo el estado vacío. */}
@@ -464,7 +430,7 @@ export function Billing() {
                           className="body-sm es-num"
                           style={{ whiteSpace: "nowrap" }}
                         >
-                          {f.attempts} de {billingPolicy.maxAttempts}
+                          {f.attempts}
                         </span>
                       </td>
                       <td>

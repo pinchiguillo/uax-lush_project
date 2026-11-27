@@ -1,16 +1,44 @@
 import { useSyncExternalStore } from "react";
-import * as seed from "./fixtures";
+import {
+  adaptAuditEvent,
+  adaptCatalog,
+  adaptInvitation,
+  adaptInvoice,
+  adaptMe,
+  adaptNote,
+  adaptOrganization,
+  adaptPerson,
+  adaptProfile,
+  adaptSupportClient,
+  adaptSupportSession,
+  adaptTeamAction,
+  dayLabel,
+  planCode,
+} from "./adapters";
+import type {
+  ApiAuditEvent,
+  ApiCatalog,
+  ApiCognito,
+  ApiInvitation,
+  ApiInvoice,
+  ApiMe,
+  ApiNote,
+  ApiOrganization,
+  ApiOrganizationDetail,
+  ApiPerson,
+  ApiSupportClient,
+  ApiSupportSession,
+} from "./adapters";
+import { ApiError, api, apiAll, apiBlob, fieldErrors } from "./http";
+import { logout } from "./session";
 import {
   BILLING_FIELDS,
   BillingFieldError,
   ChangeFieldError,
   OrganizationFieldError,
   cleanBillingDetails,
-  dayLabelAfter,
   duplicateCifMessage,
-  nextOrganizationCode,
   normalizeCif,
-  startingBillingDetails,
   suspendBlockedMessage,
   validateBillingDetails,
   validateOrganization,
@@ -22,553 +50,402 @@ import {
   PersonFieldError,
   personActionBlocked,
   personOutcome,
-  ticketOf,
   validatePersonAction,
 } from "./personActions";
-import { LEGACY_STORAGE_KEY, migrateStorageV2 } from "./storageMigration";
-import { isUuid, newUuid } from "./uuid";
-import { logout } from "./session";
 import type { ChangeErrors } from "./organizationForm";
 import type {
   AccountManager,
   AuditEvent,
   BillingDetails,
-  ChangeEntry,
-  CreatedOrganization,
+  BillingField,
+  ChangeField,
+  DirectoryPerson,
+  InvoiceRecord,
+  NewOrganizationField,
   NewOrganizationInput,
-  OrganizationChange,
+  OrganizationCatalog,
   OrganizationNote,
+  OrganizationProfile,
   OrganizationRecord,
-  PendingTransfer,
+  OrganizationStatus,
   PersonActionKind,
-  PersonAlert,
-  PersonChange,
-  PersonEntry,
-  TeamAction,
+  PersonField,
   Preferences,
-  SearchPreferences,
+  StaffUser,
+  TeamAction,
   ThemePreference,
 } from "../types";
+import type { SupportDuration, SupportView } from "../types/support";
 
-/* v3: los ids de organizaciones y personas son UUID; la v2 se migra al arrancar. */
-export const STORAGE_KEY = "estiba-backoffice-v3";
+/* Solo el tema se guarda en el navegador (lo lee index.html antes de pintar); el resto sale de la API. */
+export const THEME_KEY = "estiba-backoffice-theme";
 
-const initialState = () =>
-  structuredClone({
-    organizations: seed.organizations,
-    organizationTotals: seed.organizationTotals,
-    organizationCatalog: seed.organizationCatalog,
-    accountManagers: seed.accountManagers,
-    createdOrganizations: [] as CreatedOrganization[],
-    organizationChanges: {} as Record<string, OrganizationChange>,
-    changeLog: [] as ChangeEntry[],
-    personChanges: {} as Record<string, PersonChange>,
-    personLog: [] as PersonEntry[],
-    organizationProfiles: seed.organizationProfiles,
-    invoices: seed.invoices,
-    billingTotals: seed.billingTotals,
-    billingPolicy: seed.billingPolicy,
-    accountPolicy: seed.accountPolicy,
-    events: seed.events,
-    auditTotal30Days: seed.auditTotal30Days,
-    people: seed.people,
-    peopleTotals: seed.peopleTotals,
-    teamActions: seed.teamActions,
-    dashboard: seed.dashboard,
-    support: seed.support,
-    currentStaff: seed.currentStaff,
-    orgNotesById: seed.organizationNotes,
-    preferences: seed.defaultPreferences,
-  });
-
-export type BackofficeState = ReturnType<typeof initialState>;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const isTheme = (value: unknown): value is ThemePreference =>
-  value === "light" || value === "dark" || value === "system";
-
-const isNote = (value: unknown): value is OrganizationNote =>
-  isRecord(value) &&
-  typeof value.author === "string" &&
-  typeof value.date === "string" &&
-  typeof value.text === "string";
-
-const isString = (value: unknown): value is string => typeof value === "string";
-const isCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isInteger(value) && value >= 0;
-
-const isAuditEvent = (e: unknown): e is AuditEvent =>
-  isRecord(e) &&
-  [e.name, e.action, e.org, e.orgId, e.day, e.time, e.mode, e.extra, e.ticket, e.reason].every(isString) &&
-  isCount(e.age);
-
-const isTeamAction = (t: unknown): t is TeamAction =>
-  isRecord(t) && [t.name, t.action, t.meta, t.auditQuery].every(isString);
-
-const isCreated = (value: unknown): value is CreatedOrganization => {
-  if (!isRecord(value)) return false;
-  const { organization: o, admin, event, teamAction } = value;
-  return (
-    isRecord(o) &&
-    isUuid(o.id) &&
-    [o.code, o.name, o.cif, o.planNote, o.joined, o.last, o.province].every(isString) &&
-    seed.accountManagers.some((m) => m.name === o.owner) &&
-    seed.organizationCatalog.plans.some((p) => p.name === o.plan) &&
-    (o.status === "Activa" || o.status === "En prueba") &&
-    [o.warehouses, o.maxWh, o.people, o.maxPeople].every(isCount) &&
-    isRecord(admin) &&
-    isString(admin.name) &&
-    isString(admin.email) &&
-    isAuditEvent(event) &&
-    event.type === "Cuenta" &&
-    isTeamAction(teamAction)
-  );
-};
-
-const TEAM_ACTIONS_SHOWN = 5;
-
-const logTrace = (
-  draft: BackofficeState,
-  { event, teamAction }: { event: AuditEvent; teamAction?: TeamAction },
-) => {
-  draft.events.unshift(event);
-  draft.auditTotal30Days += 1;
-  if (teamAction)
-    draft.teamActions = [teamAction, ...draft.teamActions].slice(
-      0,
-      TEAM_ACTIONS_SHOWN,
-    );
-};
-
-const staffEvent = (
-  draft: BackofficeState,
-  { org, orgId, type, action, ticket = "", reason = "" }: Pick<AuditEvent, "org" | "orgId" | "type" | "action"> &
-    Partial<Pick<AuditEvent, "ticket" | "reason">>,
-): AuditEvent => ({
-  name: draft.currentStaff.name,
-  action,
-  org,
-  orgId,
-  type,
-  day: seed.todayEventDay,
-  time: seed.nowTime,
-  age: 0,
-  mode: "",
-  extra: "",
-  ticket,
-  reason: reason.trim(),
-});
-
-const staffAction = (
-  draft: BackofficeState,
-  action: string,
-  auditQuery: string,
-): TeamAction => ({
-  name: draft.currentStaff.name,
-  action,
-  meta: "Ahora",
-  auditQuery,
-});
-
-const applyCreated = (draft: BackofficeState, entry: CreatedOrganization) => {
-  const { organization } = entry;
-  draft.organizations.unshift({ ...organization });
-  draft.organizationTotals.Todas += 1;
-  draft.organizationTotals[organization.status] += 1;
-  logTrace(draft, entry);
-  draft.createdOrganizations.unshift(entry);
-};
-
-const isChangeEntry = (value: unknown): value is ChangeEntry => {
-  if (!isRecord(value)) return false;
-  const { orgId, event, teamAction } = value;
-  return (
-    isString(orgId) &&
-    isAuditEvent(event) &&
-    (event.type === "Plan" || event.type === "Cuenta") &&
-    isTeamAction(teamAction)
-  );
-};
-
-const readChangeLog = (stored: unknown): ChangeEntry[] =>
-  Array.isArray(stored) ? stored.filter(isChangeEntry) : [];
-
-const readTransfer = (value: unknown): PendingTransfer | undefined => {
-  if (!isRecord(value)) return;
-  const { to, requestedBy, reason, requestedOn, deadline } = value;
-  if (
-    !isString(requestedBy) ||
-    !isString(reason) ||
-    !isString(requestedOn) ||
-    !isString(deadline) ||
-    !seed.accountManagers.some((m) => m.name === to)
-  )
-    return;
-  return { to: to as string, requestedBy, reason, requestedOn, deadline };
-};
-
-const readChanges = (stored: unknown) => {
-  const changes: Record<string, OrganizationChange> = {};
-  if (!isRecord(stored)) return changes;
-  for (const [id, value] of Object.entries(stored)) {
-    if (!isRecord(value)) continue;
-    const change: OrganizationChange = {};
-    const plan = seed.organizationCatalog.plans.find((p) => p.name === value.plan);
-    if (plan && isCount(value.maxWh) && isCount(value.maxPeople)) {
-      change.plan = plan.name;
-      change.maxWh = value.maxWh;
-      change.maxPeople = value.maxPeople;
-    }
-    const transfer = readTransfer(value.transfer);
-    if (transfer) change.transfer = transfer;
-    if (value.status === "Suspendida") change.status = "Suspendida";
-    const billingDetails = readBilling(value.billingDetails);
-    if (billingDetails) change.billingDetails = billingDetails;
-    if (Object.keys(change).length) changes[id] = change;
+const readTheme = (): ThemePreference => {
+  try {
+    const theme = localStorage.getItem(THEME_KEY);
+    return theme === "dark" || theme === "system" ? theme : "light";
+  } catch {
+    return "light";
   }
-  return changes;
 };
 
-const applyChange = (
-  draft: BackofficeState,
-  orgId: string,
-  change: OrganizationChange,
-) => {
-  const org = draft.organizations.find((o) => o.id === orgId);
-  if (!org) return;
-  if (change.status && org.status !== change.status) {
-    draft.organizationTotals[org.status] -= 1;
-    draft.organizationTotals[change.status] += 1;
+const writeTheme = (theme: ThemePreference) => {
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {
+    /* Sin almacenamiento, el tema vale para esta sesión. */
   }
-  Object.assign(org, change);
-  draft.organizationChanges[orgId] = {
-    ...draft.organizationChanges[orgId],
-    ...change,
+};
+
+/* Las claves anteriores guardaban datos simulados: ya no se leen. */
+try {
+  localStorage.removeItem("estiba-backoffice-v3");
+  localStorage.removeItem("estiba-backoffice-v2");
+} catch {
+  /* Sin almacenamiento (o fuera del navegador) no hay nada que borrar. */
+}
+
+export interface ResourceStatus {
+  loaded: boolean;
+  loading: boolean;
+  /* Caducado: se sigue mostrando el dato viejo mientras se recarga. */
+  stale: boolean;
+  error: ApiError | null;
+}
+
+export type OrganizationTotals = Record<"Todas" | OrganizationStatus, number>;
+
+export interface BackofficeState {
+  status: Record<string, ResourceStatus>;
+  currentStaff: StaffUser;
+  preferences: Preferences;
+  organizationCatalog: OrganizationCatalog;
+  accountManagers: AccountManager[];
+  accountPolicy: { ownerTransferDays: number };
+  supportDurations: SupportDuration[];
+  organizations: OrganizationRecord[];
+  organizationTotals: OrganizationTotals;
+  invoices: InvoiceRecord[];
+  people: DirectoryPerson[];
+  organizationProfiles: Record<string, OrganizationProfile>;
+  orgNotesById: Record<string, OrganizationNote[]>;
+  teamActions: TeamAction[];
+  events: AuditEvent[];
+  /* Total de acciones del periodo cargado y días de ese periodo. */
+  eventsCount: number;
+  eventsPeriod: number;
+  supportViews: Record<string, SupportView>;
+}
+
+const totalsOf = (list: OrganizationRecord[]): OrganizationTotals => {
+  const totals: OrganizationTotals = {
+    Todas: list.length,
+    Activa: 0,
+    "En prueba": 0,
+    "Cobro fallido": 0,
+    Suspendida: 0,
+    Baja: 0,
   };
+  for (const o of list) totals[o.status] += 1;
+  return totals;
 };
 
-const isPersonEntry = (value: unknown): value is PersonEntry => {
-  if (!isRecord(value)) return false;
-  const { personId, event, teamAction } = value;
-  return (
-    isString(personId) &&
-    isAuditEvent(event) &&
-    event.type === "Seguridad" &&
-    (teamAction === undefined || isTeamAction(teamAction))
-  );
+const initialState = (): BackofficeState => ({
+  status: {},
+  currentStaff: { id: "", name: "", email: "", role: "", roles: [] },
+  preferences: {
+    theme: readTheme(),
+    search: { organizations: true, people: true, invoices: true },
+  },
+  organizationCatalog: { plans: [], provinces: [], trialEnds: "" },
+  accountManagers: [],
+  accountPolicy: { ownerTransferDays: 0 },
+  supportDurations: [],
+  organizations: [],
+  organizationTotals: totalsOf([]),
+  invoices: [],
+  people: [],
+  organizationProfiles: {},
+  orgNotesById: {},
+  teamActions: [],
+  events: [],
+  eventsCount: 0,
+  eventsPeriod: 0,
+  supportViews: {},
+});
+
+let snapshot: BackofficeState = initialState();
+const listeners = new Set<() => void>();
+
+const set = (change: (state: BackofficeState) => Partial<BackofficeState>) => {
+  snapshot = { ...snapshot, ...change(snapshot) };
+  listeners.forEach((l) => l());
 };
 
-const readPersonLog = (stored: unknown): PersonEntry[] =>
-  Array.isArray(stored) ? stored.filter(isPersonEntry) : [];
-
-const readPersonChange = (value: unknown): PersonChange | undefined => {
-  if (!isRecord(value)) return;
-  const { status, mfa, sessions, openSessions, alert, action } = value;
-  if (
-    (status !== "Activa" && status !== "Invitación pendiente" && status !== "Bloqueada") ||
-    !isString(mfa) ||
-    !isString(sessions) ||
-    !isCount(openSessions) ||
-    !isRecord(alert) ||
-    !["", "success", "warning", "danger"].includes(alert.tone as string) ||
-    !isString(alert.title) ||
-    !isString(alert.text) ||
-    !isRecord(action) ||
-    !isString(action.label) ||
-    !["reset-mfa", "password-link", "resend-invite", "unblock"].includes(action.kind as string) ||
-    (action.primary !== undefined && typeof action.primary !== "boolean")
-  )
-    return;
-  return {
-    status,
-    mfa,
-    sessions,
-    openSessions,
-    alert: alert as unknown as PersonAlert,
-    action: {
-      label: action.label,
-      kind: action.kind as PersonChange["action"]["kind"],
-      ...(action.primary ? { primary: true } : {}),
+const setStatus = (key: string, patch: Partial<ResourceStatus>) =>
+  set((s) => ({
+    status: {
+      ...s.status,
+      [key]: { ...(s.status[key] ?? { loaded: false, loading: false, stale: false, error: null }), ...patch },
     },
+  }));
+
+/* ---- Lecturas ---- */
+
+type Patch = (state: BackofficeState) => Partial<BackofficeState>;
+type Page<T> = { count: number; results: T[] };
+type ApiPersonDetail = ApiPerson & { cognito: ApiCognito | null };
+
+const AUDIT_PAGE = 200;
+
+/* El primer día del periodo, a medianoche local: «Hoy» es 1 día y «7 días», 7. */
+const sinceOf = (days: number, now: Date) =>
+  new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1)).toISOString();
+
+const upsertBy = <T extends { id: string }>(list: T[], item: T) =>
+  list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [item, ...list];
+
+/* Pone o actualiza la organización en la lista, en los totales y, si ya está cargado, en su perfil. */
+const withOrganization = (s: BackofficeState, detail: ApiOrganizationDetail, now: Date) => {
+  const org = adaptOrganization(detail, now);
+  const organizations = upsertBy(s.organizations, org);
+  const previous = s.organizationProfiles[org.id];
+  return {
+    organizations,
+    organizationTotals: totalsOf(organizations),
+    ...(previous && {
+      organizationProfiles: {
+        ...s.organizationProfiles,
+        [org.id]: { ...adaptProfile(detail, [], now), activity: previous.activity },
+      },
+    }),
   };
 };
 
-const readPersonChanges = (stored: unknown) => {
-  const changes: Record<string, PersonChange> = {};
-  if (!isRecord(stored)) return changes;
-  for (const [id, value] of Object.entries(stored)) {
-    const change = readPersonChange(value);
-    if (change) changes[id] = change;
+async function fetchResource(key: string): Promise<Patch> {
+  const now = new Date();
+  const colon = key.indexOf(":");
+  const kind = colon < 0 ? key : key.slice(0, colon);
+  const id = colon < 0 ? "" : key.slice(colon + 1);
+  switch (kind) {
+    case "me": {
+      const { staff, preferences } = adaptMe(await api<ApiMe>("me"));
+      writeTheme(preferences.theme);
+      return () => ({ currentStaff: staff, preferences });
+    }
+    case "catalog": {
+      const c = adaptCatalog(await api<ApiCatalog>("catalog"), now);
+      return () => ({
+        organizationCatalog: c.organizationCatalog,
+        accountManagers: c.accountManagers,
+        accountPolicy: { ownerTransferDays: c.ownerTransferDays },
+        supportDurations: c.supportDurations,
+      });
+    }
+    case "organizations": {
+      // shortcut: carga la lista completa; pasar a filtros de servidor cuando haya más de unas 1000 filas.
+      const list = await apiAll<ApiOrganization>("organizations");
+      const organizations = list.map((o) => adaptOrganization(o, now));
+      return () => ({ organizations, organizationTotals: totalsOf(organizations) });
+    }
+    case "invoices": {
+      // shortcut: carga la lista completa; pasar a filtros de servidor cuando haya más de unas 1000 filas.
+      const invoices = (await apiAll<ApiInvoice>("invoices")).map(adaptInvoice);
+      return () => ({ invoices });
+    }
+    case "people": {
+      // shortcut: carga la lista completa; pasar a filtros de servidor cuando haya más de unas 1000 filas.
+      const [people, invitations] = await Promise.all([
+        apiAll<ApiPerson>("people"),
+        apiAll<ApiInvitation>("invitations"),
+      ]);
+      return (s) => {
+        // El MFA solo viene con el detalle: se conserva el que ya se cargó.
+        const mfa = new Map(s.people.map((p) => [p.id, p.mfa]));
+        return {
+          people: [
+            ...people.map((p) => {
+              const row = adaptPerson(p, now);
+              return { ...row, mfa: mfa.get(row.id) ?? row.mfa };
+            }),
+            ...invitations.map(adaptInvitation),
+          ],
+        };
+      };
+    }
+    case "org": {
+      const [detail, notes, events] = await Promise.all([
+        api<ApiOrganizationDetail>(`organizations/${id}`),
+        api<ApiNote[]>(`organizations/${id}/notes`),
+        api<Page<ApiAuditEvent>>("audit-events", { query: { organization: id, limit: 20 } }),
+      ]);
+      return (s) => ({
+        ...withOrganization(s, detail, now),
+        organizationProfiles: {
+          ...s.organizationProfiles,
+          [id]: adaptProfile(detail, events.results, now),
+        },
+        orgNotesById: { ...s.orgNotesById, [id]: notes.map(adaptNote) },
+      });
+    }
+    case "person": {
+      const p = await api<ApiPersonDetail>(`people/${id}`);
+      const row = adaptPerson(p, now, p.cognito);
+      return (s) => ({
+        // El aviso de una acción recién hecha se queda hasta la próxima recarga.
+        people: s.people.map((x) =>
+          x.id !== id ? x : x.alert?.tone === "success" ? { ...row, alert: x.alert } : row,
+        ),
+      });
+    }
+    case "teamActions": {
+      const page = await api<Page<ApiAuditEvent>>("audit-events", { query: { staff: 1, limit: 5 } });
+      return () => ({ teamActions: page.results.map((e) => adaptTeamAction(e, now)) });
+    }
+    case "audit": {
+      const days = Number(id);
+      const page = await api<Page<ApiAuditEvent>>("audit-events", {
+        query: { staff: 1, since: sinceOf(days, now), limit: AUDIT_PAGE },
+      });
+      return (s) => ({
+        events: page.results.map((e) => adaptAuditEvent(e, now)),
+        eventsCount: page.count,
+        eventsPeriod: days,
+        // Solo vale el periodo cargado: los demás se piden de nuevo al elegirlos.
+        status: Object.fromEntries(
+          Object.entries(s.status).filter(([k]) => !k.startsWith("audit:") || k === key),
+        ),
+      });
+    }
+    case "support": {
+      const session = await api<ApiSupportSession>(`support-sessions/${id}`);
+      const [client, detail] = await Promise.all([
+        // La API solo sirve la vista del cliente mientras la sesión está abierta.
+        session.active ? api<ApiSupportClient>(`support-sessions/${id}/client`) : null,
+        api<ApiOrganizationDetail>(`organizations/${session.organization}`),
+      ]);
+      const person = detail.members.find((m) => m.uuid === session.person)?.name ?? "";
+      return (s) => ({
+        supportViews: {
+          ...s.supportViews,
+          [id]: {
+            session: adaptSupportSession(session, person),
+            client: client && adaptSupportClient(client, now),
+          },
+        },
+      });
+    }
+    default:
+      throw Error(`Recurso desconocido: ${key}`);
   }
-  return changes;
+}
+
+const inflight = new Map<string, Promise<void>>();
+
+function load(key: string): Promise<void> {
+  const running = inflight.get(key);
+  if (running) return running;
+  setStatus(key, { loading: true, error: null });
+  const run = fetchResource(key)
+    .then(
+      (patch) => {
+        set(patch);
+        setStatus(key, { loaded: true, loading: false, stale: false, error: null });
+      },
+      (error) => {
+        // stale a false: si no, un recurso caducado que falla se pediría en bucle.
+        setStatus(key, {
+          loading: false,
+          stale: false,
+          error: error instanceof ApiError ? error : new ApiError(0),
+        });
+      },
+    )
+    .finally(() => inflight.delete(key));
+  inflight.set(key, run);
+  return run;
+}
+
+/* Marca como caducado lo ya cargado; `audit:*` vale para todos los periodos. */
+const markStale = (keys: string[]) =>
+  set((s) => ({
+    status: Object.fromEntries(
+      Object.entries(s.status).map(([k, v]) => [
+        k,
+        v.loaded && keys.some((p) => (p.endsWith("*") ? k.startsWith(p.slice(0, -1)) : k === p))
+          ? { ...v, stale: true }
+          : v,
+      ]),
+    ),
+  }));
+
+/* Tras una mutación auditada: Inicio, Auditoría y la ficha vuelven a pedirse al verse. */
+const auditedChange = (orgIds: string[] = []) =>
+  markStale(["teamActions", "audit:*", ...orgIds.map((id) => `org:${id}`)]);
+
+/* ---- Errores de campo del servidor ---- */
+
+function failWith<K extends string>(
+  error: unknown,
+  map: Record<string, K>,
+  Err: new (errors: Partial<Record<K, string>>) => Error,
+): never {
+  const errors = fieldErrors(error, map);
+  throw errors ? new Err(errors) : error;
+}
+
+const ORGANIZATION_FIELDS: Record<string, NewOrganizationField> = {
+  name: "name",
+  cif: "cif",
+  province: "province",
+  plan: "plan",
+  start: "start",
+  account_manager: "owner",
+  admin_email: "adminEmail",
 };
 
-const applyPersonChange = (
-  draft: BackofficeState,
-  personId: string,
-  change: PersonChange,
-) => {
-  const person = draft.people.find((p) => p.id === personId);
-  if (!person) return;
-  Object.assign(person, change);
-  draft.personChanges[personId] = change;
+const CHANGE_FIELDS: Record<string, ChangeField> = {
+  plan: "plan",
+  account_manager: "owner",
+  reason: "reason",
 };
 
-const findOrganization = (draft: BackofficeState, orgId: string) => {
-  const org = draft.organizations.find((o) => o.id === orgId);
-  if (!org) throw Error("No existe esta organización.");
-  return org;
+const BILLING_SERVER_FIELDS: Record<string, BillingField> = {
+  legal_name: "legalName",
+  tax_id: "cif",
+  fiscal_address: "address",
+  postal_code: "postalCode",
+  city: "city",
+  province: "province",
+  billing_email: "email",
+  payment_method: "paymentMethod",
 };
+
+const PERSON_FIELDS: Record<string, PersonField> = { reason: "reason", email: "email" };
 
 const rejectChange = (errors: ChangeErrors) => {
   if (Object.keys(errors).length) throw new ChangeFieldError(errors);
 };
 
-const recordChange = (
-  draft: BackofficeState,
-  org: OrganizationRecord,
-  type: AuditEvent["type"],
-  action: string,
-  teamAction: string,
-  reason: string,
-) => {
-  const entry: ChangeEntry = {
-    orgId: org.id,
-    event: staffEvent(draft, { org: org.name, orgId: org.id, type, action, reason }),
-    teamAction: staffAction(draft, teamAction, org.name),
-  };
-  logTrace(draft, entry);
-  draft.changeLog.unshift(entry);
+const findOrganization = (orgId: string) => {
+  const org = snapshot.organizations.find((o) => o.id === orgId);
+  if (!org) throw Error("No existe esta organización.");
+  return org;
 };
 
-const restorePersonEntry = (draft: BackofficeState, entry: PersonEntry) => {
-  logTrace(draft, entry);
-  draft.personLog.unshift(entry);
+const ACTION_PATHS: Record<Exclude<PersonActionKind, "resend-invite">, string> = {
+  "reset-mfa": "reset-mfa",
+  "close-sessions": "close-sessions",
+  "password-link": "password-reset",
+  block: "block",
+  unblock: "unblock",
 };
 
-const recordPersonAction = (
-  draft: BackofficeState,
-  person: BackofficeState["people"][number],
-  action: string,
-  reason: string,
-) => {
-  const ticket = ticketOf(reason);
-  const entries: PersonEntry[] = person.orgs.map((o, i) => ({
-    personId: person.id,
-    event: staffEvent(draft, {
-      org: o.name,
-      orgId: o.orgId,
-      type: "Seguridad",
-      action,
-      ticket,
-      reason,
-    }),
-    ...(i === 0
-      ? { teamAction: staffAction(draft, action, ticket || person.email) }
-      : {}),
-  }));
-  for (const entry of entries.reverse()) restorePersonEntry(draft, entry);
-};
-
-const isTaken = (draft: BackofficeState, entry: CreatedOrganization) =>
-  draft.organizations.some(
-    (o) =>
-      o.id === entry.organization.id ||
-      o.code === entry.organization.code ||
-      normalizeCif(o.cif) === normalizeCif(entry.organization.cif),
-  );
-
-const readBilling = (value: unknown): BillingDetails | undefined => {
-  if (!isRecord(value) || !BILLING_FIELDS.every((key) => isString(value[key])))
-    return;
-  const details = value as unknown as BillingDetails;
-  const clean = cleanBillingDetails(details);
-  if (Object.keys(validateBillingDetails(clean, seed.organizationCatalog)).length)
-    return;
-  return clean;
-};
-
-const readCreated = (stored: unknown): CreatedOrganization[] =>
-  Array.isArray(stored)
-    ? stored.filter(isCreated).map((entry) => {
-        const { organization, admin } = entry;
-        return {
-          ...entry,
-          organization: {
-            ...organization,
-            billingDetails:
-              readBilling(organization.billingDetails) ??
-              startingBillingDetails(organization.name, organization.cif, admin.email),
-          },
-        };
-      })
-    : [];
-
-const buildCreated = (
-  draft: BackofficeState,
-  input: NewOrganizationInput,
-): CreatedOrganization => {
-  const catalog = draft.organizationCatalog;
-  const errors = validateOrganization(
-    input,
-    catalog,
-    draft.accountManagers.map((m) => m.name),
-  );
-  const cif = normalizeCif(input.cif);
-  if (!errors.cif && draft.organizations.some((o) => normalizeCif(o.cif) === cif))
-    errors.cif = duplicateCifMessage;
-  if (Object.keys(errors).length) throw new OrganizationFieldError(errors);
-
-  const plan = catalog.plans.find((p) => p.name === input.plan)!;
-  const trial = input.start === "En prueba";
-  const name = input.name.trim().replace(/\s+/g, " ");
-  const id = newUuid();
-  const code = nextOrganizationCode(draft.organizations.map((o) => o.code));
-  const adminEmail = input.adminEmail.trim().toLowerCase();
-  const organization: OrganizationRecord = {
-    id,
-    code,
-    name,
-    cif,
-    plan: plan.name,
-    planNote: trial ? `Prueba hasta el ${catalog.trialEnds}` : "",
-    status: input.start,
-    warehouses: 0,
-    maxWh: plan.warehouses,
-    people: 1,
-    maxPeople: plan.people,
-    joined: seed.todayLabel,
-    last: "Ahora",
-    owner: input.owner,
-    province: input.province,
-    billingDetails: startingBillingDetails(name, cif, adminEmail),
-  };
-  return {
-    organization,
-    admin: {
-      name: input.adminName.trim().replace(/\s+/g, " "),
-      email: adminEmail,
-    },
-    event: staffEvent(draft, {
-      org: name,
-      orgId: id,
-      type: "Cuenta",
-      action: trial
-        ? `creó la organización en prueba hasta el ${catalog.trialEnds}`
-        : `creó la organización con el plan ${plan.name}`,
-    }),
-    teamAction: staffAction(draft, `creó la organización ${name}`, name),
-  };
-};
-
-const readPreferences = (stored: unknown, base: Preferences): Preferences => {
-  const saved = isRecord(stored) ? stored : {};
-  const search = isRecord(saved.search) ? saved.search : {};
-  const flag = (key: keyof SearchPreferences) => {
-    const value = search[key];
-    return typeof value === "boolean" ? value : base.search[key];
-  };
-  return {
-    theme: isTheme(saved.theme) ? saved.theme : base.theme,
-    search: {
-      organizations: flag("organizations"),
-      people: flag("people"),
-      invoices: flag("invoices"),
-    },
-  };
-};
-
-const readNotes = (stored: unknown) =>
-  Object.fromEntries(
-    Object.entries(isRecord(stored) ? stored : {}).flatMap(([id, notes]) =>
-      Array.isArray(notes) ? [[id, notes.filter(isNote)]] : [],
-    ),
-  );
-
-/* Solo se guarda lo que crea o escribe el equipo; lo demás sale de las semillas. */
-const persisted = (state: BackofficeState) => ({
-  orgNotesById: state.orgNotesById,
-  preferences: state.preferences,
-  createdOrganizations: state.createdOrganizations,
-  organizationChanges: state.organizationChanges,
-  changeLog: state.changeLog,
-  personChanges: state.personChanges,
-  personLog: state.personLog,
-});
-
-/* Sin v3 pero con v2, convierte los ids antiguos a UUID; migrated avisa de que hay que guardar. */
-const readStored = () => {
-  if (typeof localStorage === "undefined") return { stored: null, migrated: false };
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (saved) return { stored: JSON.parse(saved), migrated: false };
-  const legacy = localStorage.getItem(LEGACY_STORAGE_KEY);
-  if (!legacy) return { stored: null, migrated: false };
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(legacy);
-  } catch {
-    /* v2 ilegible: se descarta y se guarda v3 con las semillas. */
-  }
-  return {
-    stored:
-      parsed === null
-        ? null
-        : migrateStorageV2(parsed, {
-            organizations: seed.organizationIds,
-            people: seed.personIds,
-          }),
-    migrated: true,
-  };
-};
-
-let snapshot: BackofficeState = initialState();
-let migrated = false;
-try {
-  const read = readStored();
-  const stored = read.stored;
-  migrated = read.migrated;
-  snapshot = {
-    ...snapshot,
-    orgNotesById: {
-      ...snapshot.orgNotesById,
-      ...readNotes(stored?.orgNotesById),
-    },
-    preferences: readPreferences(stored?.preferences, snapshot.preferences),
-  };
-  for (const entry of readCreated(stored?.createdOrganizations).reverse()) {
-    if (!isTaken(snapshot, entry)) applyCreated(snapshot, entry);
-  }
-  for (const [id, change] of Object.entries(readChanges(stored?.organizationChanges))) {
-    if (change.transfer?.to === snapshot.organizations.find((o) => o.id === id)?.owner)
-      delete change.transfer;
-    applyChange(snapshot, id, change);
-  }
-  for (const [id, change] of Object.entries(readPersonChanges(stored?.personChanges)))
-    applyPersonChange(snapshot, id, change);
-  for (const entry of readPersonLog(stored?.personLog).reverse()) {
-    if (!snapshot.personChanges[entry.personId]) continue;
-    restorePersonEntry(snapshot, entry);
-  }
-  for (const entry of readChangeLog(stored?.changeLog).reverse()) {
-    if (!snapshot.organizations.some((o) => o.id === entry.orgId)) continue;
-    logTrace(snapshot, entry);
-    snapshot.changeLog.unshift(entry);
-  }
-} catch {
-  /* Unreadable cache falls back to initial seed. */
-}
-if (migrated) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted(snapshot)));
-    localStorage.removeItem(LEGACY_STORAGE_KEY);
-  } catch {
-    /* Sin poder guardar, la v2 se queda y se vuelve a migrar en el próximo arranque. */
-  }
-}
-
-const listeners = new Set<() => void>();
+const SEARCH_FIELDS = {
+  organizations: "search_organizations",
+  people: "search_people",
+  invoices: "search_invoices",
+} as const;
 
 export const backofficeConsumer = {
   getSnapshot: () => snapshot,
@@ -578,184 +455,181 @@ export const backofficeConsumer = {
       listeners.delete(listener);
     };
   },
-  async mutate(
-    change: (draft: BackofficeState) => void,
-    { mustPersist = true } = {},
-  ) {
-    await Promise.resolve();
-    const draft = structuredClone(snapshot);
-    change(draft);
-    try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted(draft)));
-      }
-    } catch (error) {
-      if (mustPersist) throw error;
-    }
-    snapshot = draft;
-    listeners.forEach((l) => l());
+
+  /* Carga lo que falta o está caducado; comparte la petición si ya está en curso.
+     Un recurso con error no se vuelve a pedir solo: para eso, retry(). */
+  async ensure(...keys: string[]) {
+    await Promise.all(
+      keys
+        .filter((key) => {
+          const s = snapshot.status[key];
+          return !s || (!s.error && (!s.loaded || s.stale));
+        })
+        .map(load),
+    );
+  },
+
+  async retry(...keys: string[]) {
+    await Promise.all(keys.map(load));
+  },
+
+  invalidate(...keys: string[]) {
+    markStale(keys);
+  },
+
+  /* Solo para los tests: siembra el estado sin pasar por la API. */
+  seed(partial: Partial<BackofficeState>) {
+    set((s) => ({
+      ...partial,
+      organizationTotals: totalsOf(partial.organizations ?? s.organizations),
+    }));
+  },
+
+  async loadMoreEvents() {
+    const now = new Date();
+    const { events, eventsPeriod } = snapshot;
+    const page = await api<Page<ApiAuditEvent>>("audit-events", {
+      query: { staff: 1, since: sinceOf(eventsPeriod, now), limit: AUDIT_PAGE, offset: events.length },
+    });
+    set((s) => ({
+      events: [...s.events, ...page.results.map((e) => adaptAuditEvent(e, now))],
+      eventsCount: page.count,
+    }));
   },
 
   async addOrganizationNote(orgId: string, note: string) {
-    const clean = note.trim();
-    if (!clean) throw Error("Escribe el contenido de la nota.");
-    await this.mutate((d) => {
-      const current = d.orgNotesById[orgId] || [];
-      d.orgNotesById[orgId] = [
-        ...current,
-        { author: d.currentStaff.name, date: seed.todayLabel, text: clean },
-      ];
+    const text = note.trim();
+    if (!text) throw Error("Escribe el contenido de la nota.");
+    const created = await api<ApiNote>(`organizations/${orgId}/notes`, {
+      method: "POST",
+      body: { text },
     });
+    set((s) => ({
+      orgNotesById: {
+        ...s.orgNotesById,
+        [orgId]: [...(s.orgNotesById[orgId] ?? []), adaptNote(created)],
+      },
+    }));
   },
 
   async createOrganization(input: NewOrganizationInput) {
-    let created: CreatedOrganization | undefined;
-    await this.mutate((d) => {
-      created = buildCreated(d, input);
-      applyCreated(d, created);
-    });
-    return created!.organization;
+    const { organizationCatalog: catalog, accountManagers, organizations } = snapshot;
+    const errors = validateOrganization(
+      input,
+      catalog,
+      accountManagers.map((m) => m.id),
+    );
+    const cif = normalizeCif(input.cif);
+    if (!errors.cif && organizations.some((o) => normalizeCif(o.cif) === cif))
+      errors.cif = duplicateCifMessage;
+    if (Object.keys(errors).length) throw new OrganizationFieldError(errors);
+    const detail = await api<ApiOrganizationDetail>("organizations", {
+      method: "POST",
+      body: {
+        name: input.name.trim().replace(/\s+/g, " "),
+        cif,
+        province: input.province,
+        plan: planCode(input.plan),
+        start: input.start === "En prueba" ? "TRIAL" : "ACTIVE",
+        account_manager: input.owner,
+        admin_email: input.adminEmail.trim().toLowerCase(),
+      },
+    }).catch((e) => failWith(e, ORGANIZATION_FIELDS, OrganizationFieldError));
+    set((s) => withOrganization(s, detail, new Date()));
+    auditedChange();
+    return findOrganization(detail.uuid);
   },
 
-  async updateOrganization(
+  /* Una escritura sobre una organización: la API devuelve su ficha y se aplica tal cual. */
+  async changeOrganization(
     orgId: string,
-    change: (draft: BackofficeState, org: OrganizationRecord) => void,
+    path: string,
+    options: { method: string; body?: unknown },
   ) {
-    let changed: OrganizationRecord | undefined;
-    await this.mutate((d) => {
-      changed = findOrganization(d, orgId);
-      change(d, changed);
-    });
-    return changed!;
+    const detail = await api<ApiOrganizationDetail>(`organizations/${orgId}/${path}`, options);
+    set((s) => withOrganization(s, detail, new Date()));
+    auditedChange([orgId]);
+    return findOrganization(orgId);
   },
 
-  changeOrganizationPlan(orgId: string, planName: string, reason: string) {
-    return this.updateOrganization(orgId, (d, org) => {
-      rejectChange(validatePlanChange(org, planName, reason, d.organizationCatalog));
-      const plan = d.organizationCatalog.plans.find((p) => p.name === planName)!;
-      const previous = org.plan;
-      applyChange(d, orgId, {
-        plan: plan.name,
-        maxWh: plan.warehouses,
-        maxPeople: plan.people,
-      });
-      recordChange(
-        d,
-        org,
-        "Plan",
-        `cambió el plan de ${previous} a ${plan.name}`,
-        `cambió el plan de ${org.name} a ${plan.name}`,
-        reason,
-      );
-    });
+  async changeOrganizationPlan(orgId: string, planName: string, reason: string) {
+    const org = findOrganization(orgId);
+    rejectChange(validatePlanChange(org, planName, reason, snapshot.organizationCatalog));
+    return this.changeOrganization(orgId, "plan", {
+      method: "POST",
+      body: { plan: planCode(planName), reason: reason.trim() },
+    }).catch((e) => failWith(e, CHANGE_FIELDS, ChangeFieldError));
   },
 
-  updateBillingDetails(orgId: string, details: BillingDetails) {
-    return this.updateOrganization(orgId, (d, org) => {
-      const errors = validateBillingDetails(details, d.organizationCatalog);
-      if (Object.keys(errors).length) throw new BillingFieldError(errors);
-      const clean = cleanBillingDetails(details);
-      if (BILLING_FIELDS.every((key) => clean[key] === org.billingDetails[key]))
-        return;
-      applyChange(d, orgId, { billingDetails: clean });
-      recordChange(
-        d,
-        org,
-        "Cuenta",
-        "actualizó los datos de facturación",
-        `actualizó los datos de facturación de ${org.name}`,
-        "",
-      );
-    });
-  },
-
-  requestOwnerTransfer(orgId: string, owner: string, reason: string) {
-    return this.updateOrganization(orgId, (d, org) => {
-      rejectChange(validateOwnerChange(org, owner, d.accountManagers.map((m) => m.name)));
-      if (org.transfer)
-        throw Error(`Ya hay un traspaso pendiente a ${org.transfer.to}.`);
-      applyChange(d, orgId, {
-        transfer: {
-          to: owner,
-          requestedBy: d.currentStaff.name,
-          reason: reason.trim(),
-          requestedOn: seed.todayLabel,
-          deadline: dayLabelAfter(seed.todayLabel, d.accountPolicy.ownerTransferDays),
+  async updateBillingDetails(orgId: string, details: BillingDetails) {
+    const org = findOrganization(orgId);
+    const errors = validateBillingDetails(details, snapshot.organizationCatalog);
+    if (Object.keys(errors).length) throw new BillingFieldError(errors);
+    const clean = cleanBillingDetails(details);
+    if (BILLING_FIELDS.every((key) => clean[key] === org.billingDetails[key])) return org;
+    try {
+      return await this.changeOrganization(orgId, "billing-details", {
+        method: "PUT",
+        body: {
+          legal_name: clean.legalName,
+          tax_id: clean.cif,
+          fiscal_address: clean.address,
+          postal_code: clean.postalCode,
+          city: clean.city,
+          province: clean.province,
+          billing_email: clean.email,
+          payment_method: clean.paymentMethod,
+          version: org.version,
         },
       });
-      recordChange(
-        d,
-        org,
-        "Cuenta",
-        `solicitó el traspaso de la cuenta de ${org.owner} a ${owner}`,
-        `solicitó pasar la cuenta de ${org.name} a ${owner}`,
-        reason,
-      );
-    });
+    } catch (e) {
+      // Otra persona los cambió: se recarga la ficha para que se vea la versión nueva.
+      if (e instanceof ApiError && e.status === 409) this.invalidate(`org:${orgId}`);
+      return failWith(e, BILLING_SERVER_FIELDS, BillingFieldError);
+    }
   },
 
-  cancelOwnerTransfer(orgId: string) {
-    return this.updateOrganization(orgId, (d, org) => {
-      const pending = org.transfer;
-      if (!pending) throw Error("No hay ningún traspaso pendiente.");
-      delete org.transfer;
-      const rest = { ...d.organizationChanges[orgId] };
-      delete rest.transfer;
-      if (Object.keys(rest).length) d.organizationChanges[orgId] = rest;
-      else delete d.organizationChanges[orgId];
-      recordChange(
-        d,
+  async requestOwnerTransfer(orgId: string, owner: string, reason: string) {
+    const org = findOrganization(orgId);
+    rejectChange(
+      validateOwnerChange(
         org,
-        "Cuenta",
-        `canceló el traspaso de la cuenta de ${org.owner} a ${pending.to}`,
-        `canceló el traspaso de ${org.name} a ${pending.to}`,
-        "",
-      );
-    });
-  },
-
-  suspendOrganization(orgId: string, reason: string) {
-    return this.updateOrganization(orgId, (d, org) => {
-      const blocked = suspendBlockedMessage(org.status);
-      if (blocked) throw Error(blocked);
-      rejectChange(validateSuspension(reason));
-      applyChange(d, orgId, { status: "Suspendida" });
-      recordChange(
-        d,
-        org,
-        "Cuenta",
-        "suspendió la organización",
-        `suspendió la organización ${org.name}`,
-        reason,
-      );
-    });
-  },
-
-  async requestOrganizationExport(orgId: string) {
-    let manager: AccountManager | undefined;
-    await this.mutate((d) => {
-      const org = findOrganization(d, orgId);
-      manager = d.accountManagers.find((m) => m.name === org.owner);
-      if (!manager) throw Error("Esta organización no tiene gestor con correo.");
-      recordChange(
-        d,
-        org,
-        "Cuenta",
-        `pidió exportar los datos de la organización, para el correo de ${manager.name}`,
-        `pidió exportar los datos de ${org.name}`,
-        "",
-      );
-    });
-    return manager!;
-  },
-
-  async retryInvoice(code: string) {
-    const inv = snapshot.invoices.find((i) => i.code === code);
-    if (!inv || !inv.next)
-      throw Error("Esta factura no admite más reintentos automáticos.");
-    throw Error(
-      `No se ha realizado ningún cobro. El reintento de ${code} necesita la integración de pagos del backend.`,
+        owner,
+        snapshot.accountManagers.map((m) => m.id),
+      ),
     );
+    return this.changeOrganization(orgId, "owner-transfer", {
+      method: "POST",
+      body: { account_manager: owner, reason: reason.trim() },
+    }).catch((e) => failWith(e, CHANGE_FIELDS, ChangeFieldError));
+  },
+
+  async cancelOwnerTransfer(orgId: string) {
+    return this.changeOrganization(orgId, "owner-transfer", { method: "DELETE" });
+  },
+
+  async suspendOrganization(orgId: string, reason: string) {
+    const org = findOrganization(orgId);
+    const blocked = suspendBlockedMessage(org.status);
+    if (blocked) throw Error(blocked);
+    rejectChange(validateSuspension(reason));
+    return this.changeOrganization(orgId, "suspend", {
+      method: "POST",
+      body: { reason: reason.trim() },
+    }).catch((e) => failWith(e, CHANGE_FIELDS, ChangeFieldError));
+  },
+
+  /* El JSON de la exportación y su nombre de fichero; la descarga la hace quien lo pide. */
+  async requestOrganizationExport(orgId: string) {
+    const org = findOrganization(orgId);
+    const blob = await apiBlob(`organizations/${orgId}/export`, { method: "POST" });
+    auditedChange([orgId]);
+    const today = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+    return { blob, filename: `${org.code}-${today}.json` };
+  },
+
+  async retryInvoice(invoiceId: string) {
+    await api(`invoices/${invoiceId}/retry`, { method: "POST" });
   },
 
   async runPersonAction(
@@ -764,36 +638,110 @@ export const backofficeConsumer = {
     reason: string,
     typedEmail = "",
   ) {
-    let toast = "";
-    await this.mutate((d) => {
-      const person = d.people.find((p) => p.id === personId);
-      if (!person) throw Error("No existe esta persona.");
-      const blocked = personActionBlocked(person, kind);
-      if (blocked) throw Error(blocked);
-      const errors = validatePersonAction(person, kind, reason, typedEmail);
-      if (Object.keys(errors).length) throw new PersonFieldError(errors);
-      const outcome = personOutcome(
-        person,
-        kind,
-        reason,
-        d.currentStaff.name,
-        seed.todayLabel,
-      );
-      applyPersonChange(d, personId, outcome.change);
-      recordPersonAction(d, person, outcome.event, reason);
-      toast = outcome.toast;
-    });
+    const person = snapshot.people.find((p) => p.id === personId);
+    if (!person) throw Error("No existe esta persona.");
+    const blocked = personActionBlocked(person, kind);
+    if (blocked) throw Error(blocked);
+    const errors = validatePersonAction(person, kind, reason, typedEmail);
+    if (Object.keys(errors).length) throw new PersonFieldError(errors);
+    const now = new Date();
+    const { alert, toast } = personOutcome(
+      person,
+      kind,
+      reason,
+      snapshot.currentStaff.name,
+      dayLabel(now.toISOString()),
+    );
+    if (kind === "resend-invite") {
+      const invitation = await api<ApiInvitation>(`invitations/${personId}/resend`, {
+        method: "POST",
+        body: { reason: reason.trim() },
+      }).catch((e) => failWith(e, PERSON_FIELDS, PersonFieldError));
+      const row = { ...adaptInvitation(invitation), alert };
+      set((s) => ({ people: s.people.map((p) => (p.id === personId ? row : p)) }));
+    } else {
+      const updated = await api<ApiPerson>(`people/${personId}/${ACTION_PATHS[kind]}`, {
+        method: "POST",
+        body: { reason: reason.trim(), ...(kind === "block" && { email: typedEmail }) },
+      }).catch((e) => failWith(e, PERSON_FIELDS, PersonFieldError));
+      // La respuesta no trae Cognito: se conserva el MFA hasta recargar el detalle.
+      const row = { ...adaptPerson(updated, now), mfa: person.mfa, alert };
+      set((s) => ({ people: s.people.map((p) => (p.id === personId ? row : p)) }));
+      this.invalidate(`person:${personId}`);
+    }
+    // La acción se audita en cada organización de la persona.
+    auditedChange(person.orgs.map((o) => o.orgId));
     return toast;
   },
 
   async updatePreferences(change: Partial<Preferences>) {
-    /* Sin almacenamiento, la preferencia vale para esta sesión. */
-    await this.mutate(
-      (d) => {
-        d.preferences = { ...d.preferences, ...change };
+    const previous = snapshot.preferences;
+    const next = { ...previous, ...change };
+    set(() => ({ preferences: next }));
+    writeTheme(next.theme);
+    try {
+      await api("me", {
+        method: "PATCH",
+        body: {
+          preferences: {
+            theme: next.theme,
+            ...Object.fromEntries(
+              Object.entries(SEARCH_FIELDS).map(([scope, field]) => [
+                field,
+                next.search[scope as keyof Preferences["search"]],
+              ]),
+            ),
+          },
+        },
+      });
+    } catch (e) {
+      set(() => ({ preferences: previous }));
+      writeTheme(previous.theme);
+      throw e;
+    }
+  },
+
+  /* Abre una sesión de soporte con la persona elegida y devuelve su uuid. */
+  async startSupportSession(
+    orgId: string,
+    person: { id: string; name: string },
+    reason: string,
+    minutes: number,
+  ) {
+    const session = await api<ApiSupportSession>("support-sessions", {
+      method: "POST",
+      body: { organization: orgId, person: person.id, reason: reason.trim(), minutes },
+    });
+    set((s) => ({
+      supportViews: {
+        ...s.supportViews,
+        [session.uuid]: { session: adaptSupportSession(session, person.name), client: null },
       },
-      { mustPersist: false },
-    );
+    }));
+    auditedChange([orgId]);
+    return session.uuid;
+  },
+
+  async endSupportSession(id: string) {
+    const orgId = snapshot.supportViews[id]?.session.orgId;
+    try {
+      await api(`support-sessions/${id}/end`, { method: "POST" });
+    } catch (e) {
+      // Un 409 es que ya había terminado: el resultado es el que se quería.
+      if (!(e instanceof ApiError && e.status === 409)) throw e;
+    }
+    set((s) => {
+      const view = s.supportViews[id];
+      return view
+        ? {
+            supportViews: {
+              ...s.supportViews,
+              [id]: { session: { ...view.session, active: false }, client: null },
+            },
+          }
+        : {};
+    });
+    auditedChange(orgId ? [orgId] : []);
   },
 
   async signOut() {

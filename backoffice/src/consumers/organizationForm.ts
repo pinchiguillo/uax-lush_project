@@ -19,7 +19,6 @@ export const FIELD_ORDER: NewOrganizationField[] = [
   "plan",
   "start",
   "owner",
-  "adminName",
   "adminEmail",
 ];
 
@@ -50,7 +49,7 @@ export const duplicateCifMessage = "Ya existe una organización con este CIF.";
 export function validateOrganization(
   input: NewOrganizationInput,
   catalog: Pick<OrganizationCatalog, "plans" | "provinces">,
-  managers: string[] = [],
+  managerIds: string[] = [],
 ): OrganizationErrors {
   const errors: OrganizationErrors = {};
   const cif = normalizeCif(input.cif);
@@ -68,22 +67,12 @@ export function validateOrganization(
   if (input.start !== "En prueba" && input.start !== "Activa")
     errors.start = "Elige cómo empieza.";
   if (!input.owner) errors.owner = "Elige el gestor de la cuenta.";
-  else if (!managers.includes(input.owner))
+  else if (!managerIds.includes(input.owner))
     errors.owner = "Elige un gestor de la lista.";
-  if (!input.adminName.trim())
-    errors.adminName = "Escribe su nombre.";
   if (!email) errors.adminEmail = "Escribe su correo.";
   else if (!isEmail(email)) errors.adminEmail = "Escribe un correo válido.";
   return errors;
 }
-
-export const nextOrganizationCode = (codes: string[]) => {
-  const highest = codes.reduce((max, code) => {
-    const n = /^ORG-(\d+)$/.exec(code);
-    return n ? Math.max(max, Number(n[1])) : max;
-  }, 0);
-  return `ORG-${String(highest + 1).padStart(4, "0")}`;
-};
 
 export type ChangeErrors = Partial<Record<ChangeField, string>>;
 
@@ -138,16 +127,17 @@ export function validatePlanChange(
   return errors;
 }
 
+/* `owner` y `managerIds` son uuid de gestor. */
 export function validateOwnerChange(
-  org: Pick<OrganizationRecord, "owner">,
+  org: Pick<OrganizationRecord, "ownerId">,
   owner: string,
-  managers: string[],
+  managerIds: string[],
 ): ChangeErrors {
   const errors: ChangeErrors = {};
   if (!owner) errors.owner = "Elige el gestor de la cuenta.";
-  else if (!managers.includes(owner))
+  else if (!managerIds.includes(owner))
     errors.owner = "Elige un gestor de la lista.";
-  else if (owner === org.owner)
+  else if (owner === org.ownerId)
     errors.owner = "Elige un gestor distinto del actual.";
   return errors;
 }
@@ -170,14 +160,6 @@ export function validateSuspension(reason: string): ChangeErrors {
   if (!reason.trim()) errors.reason = reasonRequiredMessage;
   return errors;
 }
-
-const months = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-
-export const dayLabelAfter = (today: string, days: number) => {
-  const [day, month] = today.split(" ");
-  const date = new Date(Date.UTC(2026, months.indexOf(month), Number(day) + days));
-  return `${date.getUTCDate()} ${months[date.getUTCMonth()]}`;
-};
 
 export type BillingErrors = Partial<Record<BillingField, string>>;
 
@@ -219,21 +201,6 @@ export const cleanBillingDetails = (input: BillingDetails): BillingDetails => {
     paymentMethod: clean(input.paymentMethod),
   };
 };
-
-export const startingBillingDetails = (
-  name: string,
-  cif: string,
-  email: string,
-): BillingDetails => ({
-  legalName: name,
-  cif,
-  address: "",
-  postalCode: "",
-  city: "",
-  province: "",
-  email,
-  paymentMethod: "",
-});
 
 export const billingAddress = (details: BillingDetails) => {
   const place = [details.postalCode, details.city].filter(Boolean).join(" ");

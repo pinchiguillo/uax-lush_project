@@ -1,14 +1,14 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { MouseEvent } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { initials, useCtrlK, usePopover, useShellTop } from "../components/helpers";
 import { EsBrandMark, EsIcon } from "../components/icons";
 import type { EsIconName } from "../components/icons";
 import { EsNotice } from "../components/es";
-import { useBackoffice } from "../consumers/backoffice";
+import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { normalizeSearch } from "../consumers/filters";
 import type { ActivityPart } from "../types";
-import type { SupportCounts, SupportWarehouse } from "../types/support";
+import type { SupportClientView, SupportSession as Session, SupportWarehouse } from "../types/support";
 
 type ClientOrg = { id: string; name: string; role: string; warehouses: number };
 import "./SupportSession.css";
@@ -68,14 +68,12 @@ function ClientTopBar({
   orgName,
   orgs,
   warehouses,
-  unread,
 }: {
   person: string;
   orgId: string;
   orgName: string;
   orgs: ClientOrg[];
   warehouses: SupportWarehouse[];
-  unread: number;
 }) {
   const searchInput = useRef<HTMLInputElement>(null);
   useCtrlK(() => searchInput.current?.focus());
@@ -203,23 +201,11 @@ function ClientTopBar({
         <button
           className="es-btn es-btn--ghost es-btn--icon"
           type="button"
-          aria-label={`Avisos, ${unread} sin leer`}
+          aria-label="Avisos"
           style={{ position: "relative" }}
           onClick={() => setNotice(READ_ONLY)}
         >
           <EsIcon name="bell" />
-          <span
-            style={{
-              position: "absolute",
-              top: 7,
-              right: 8,
-              width: 8,
-              height: 8,
-              borderRadius: 999,
-              background: "var(--danger-solid)",
-              boxShadow: "0 0 0 2px var(--bg-surface)",
-            }}
-          />
         </button>
         <button
           className="es-btn es-btn--ghost"
@@ -336,26 +322,19 @@ function ClientTopBar({
   );
 }
 
-function ClientSidebar({
-  counts,
-  onInert,
-}: {
-  counts: SupportCounts;
-  onInert: (e: MouseEvent) => void;
-}) {
-  const n = counts;
+function ClientSidebar({ onInert }: { onInert: (e: MouseEvent) => void }) {
   const main: (SideItem | string)[] = [
     { key: "panel", icon: "dashboard", label: "Panel" },
     "Stock",
     { key: "inventario", icon: "inventory", label: "Inventario" },
     { key: "movimientos", icon: "movements", label: "Movimientos" },
-    { key: "lotes", icon: "calendar-clock", label: "Lotes y caducidad", count: n.lotes },
+    { key: "lotes", icon: "calendar-clock", label: "Lotes y caducidad" },
     { key: "mapa", icon: "map", label: "Mapa del almacén" },
     "Operaciones",
-    { key: "recepciones", icon: "receipts", label: "Recepciones", count: n.recepciones },
-    { key: "expediciones", icon: "shipments", label: "Expediciones", count: n.retraso, danger: true, srLabel: "con retraso" },
-    { key: "traspasos", icon: "transfer", label: "Traspasos", count: n.traspasos },
-    { key: "recuentos", icon: "counts", label: "Recuentos", count: n.recuentos },
+    { key: "recepciones", icon: "receipts", label: "Recepciones" },
+    { key: "expediciones", icon: "shipments", label: "Expediciones" },
+    { key: "traspasos", icon: "transfer", label: "Traspasos" },
+    { key: "recuentos", icon: "counts", label: "Recuentos" },
   ];
   const secondary: SideItem[] = [
     { key: "informes", icon: "reports", label: "Informes" },
@@ -386,15 +365,6 @@ function ClientSidebar({
   );
 }
 
-function Warn({ tone }: { tone: "danger" | "warning" }) {
-  return (
-    <EsIcon
-      name={tone === "danger" ? "alert" : "warning"}
-      style={{ marginTop: 2, color: `var(--${tone})` }}
-    />
-  );
-}
-
 function Parts({ parts, plain }: { parts: ActivityPart[]; plain?: boolean }) {
   const mod = plain ? " es-code--plain" : "";
   const whMod = plain ? " es-wh--plain" : "";
@@ -418,55 +388,52 @@ function Parts({ parts, plain }: { parts: ActivityPart[]; plain?: boolean }) {
   );
 }
 
-export function SupportSession() {
-  const location = useLocation();
-  const state = (location.state ?? {}) as {
-    person?: string;
-    minutes?: number;
-    orgId?: string;
-  };
-  const { support, organizations, organizationProfiles, people } = useBackoffice();
-  const { session, client } = support;
-  const person = state.person || session.person;
-  const minutes = state.minutes ?? session.minutes;
-  const orgId = state.orgId || session.orgId;
-  const orgName = organizations.find((o) => o.id === orgId)?.name ?? "";
-  const personRec = people.find((p) => p.name === person);
-  const personOrg = personRec?.orgs.find((o) => o.orgId === orgId);
-  const warehouses: SupportWarehouse[] = (organizationProfiles[orgId]?.warehouses ?? []).map((w) => ({
-    code: w.code,
-    tone: w.tone,
-    name: w.name,
-    city: w.city,
-    occupancy: w.occupancy,
-    role:
-      personOrg?.warehouses.find((x) => x.code === w.code)?.role ??
-      client.warehouseRoles[w.code] ??
-      "",
-  }));
-  const orgs: ClientOrg[] = (
-    personRec
-      ? personRec.orgs.map((o) => ({ orgId: o.orgId, role: o.role }))
-      : client.orgs
-  ).map((o) => {
-    const rec = organizations.find((x) => x.id === o.orgId);
-    return { id: o.orgId, name: rec?.name ?? "", role: o.role, warehouses: rec?.warehouses ?? 0 };
-  });
-  const late = client.counts.retraso;
-  const above = warehouses.filter((w) => w.occupancy > client.panel.occupancyAlert).length;
+const minutesLeft = (session: Session) =>
+  Math.max(0, Math.ceil((new Date(session.endsAt).getTime() - Date.now()) / 60_000));
+
+function SupportPanel({ session, client }: { session: Session; client: SupportClientView }) {
+  const navigate = useNavigate();
+  const { organizations } = useBackoffice();
+  const { person, orgId } = session;
+  const org = organizations.find((o) => o.id === orgId);
+  const orgName = org?.name ?? "";
+  const { warehouses } = client;
+  const orgs: ClientOrg[] = [{ id: orgId, name: orgName, role: client.role, warehouses: warehouses.length }];
+  const above = warehouses.filter((w) => w.occupancy > w.warningPct).length;
   const avg = warehouses.length
     ? Math.round(warehouses.reduce((t, w) => t + w.occupancy, 0) / warehouses.length)
     : 0;
-  const kpis = client.kpis.map((k) =>
-    k.key === "occupancy"
-      ? { ...k, value: String(avg), meta: `${plural(above)} por encima del ${client.panel.occupancyAlert} %` }
-      : k.key === "late"
-        ? { ...k, meta: `${late} con retraso` }
-        : k,
-  );
+  const kpis: { label: string; value: string; unit?: string; meta: string; icon: EsIconName; tone?: "warning" | "danger" }[] = [
+    {
+      label: "Ocupación media",
+      value: String(avg),
+      unit: "%",
+      meta: `${plural(above)} por encima de su umbral de aviso`,
+      icon: "warning",
+      tone: above ? "warning" : undefined,
+    },
+    {
+      label: "Alertas abiertas",
+      value: String(client.alerts.open),
+      meta: `${client.alerts.critical} críticas`,
+      icon: "alert",
+      tone: client.alerts.critical ? "danger" : undefined,
+    },
+  ];
   const [notice, setNotice] = useState("");
-  const roId = useId();
+  const [ending, setEnding] = useState(false);
   const topRef = useShellTop();
+
+  const end = async () => {
+    setEnding(true);
+    try {
+      await backofficeConsumer.endSupportSession(session.id);
+      navigate(`/organizations/${orgId}`);
+    } catch (e) {
+      setEnding(false);
+      setNotice(e instanceof Error ? e.message : "No se ha podido terminar la sesión.");
+    }
+  };
 
   return (
     <div className="shell">
@@ -480,10 +447,10 @@ export function SupportSession() {
             </span>
             <span className="es-staffbar__tag">Solo lectura</span>
           </span>
-          <span className="es-staffbar__timer">Quedan {minutes} min</span>
-          <Link className="es-btn es-btn--sm" to={`/organizations/${orgId}`}>
+          <span className="es-staffbar__timer">Quedan {minutesLeft(session)} min</span>
+          <button className="es-btn es-btn--sm" type="button" disabled={ending} onClick={() => void end()}>
             Terminar sesión
-          </Link>
+          </button>
         </div>
         <ClientTopBar
           person={person}
@@ -491,11 +458,10 @@ export function SupportSession() {
           orgName={orgName}
           orgs={orgs}
           warehouses={warehouses}
-          unread={client.panel.unread}
         />
       </div>
       <div className="shell-side">
-        <ClientSidebar counts={client.counts} onInert={inert(setNotice)} />
+        <ClientSidebar onInert={inert(setNotice)} />
       </div>
       <main
         id="main"
@@ -514,25 +480,12 @@ export function SupportSession() {
             <h1 className="es-page-title">Panel</h1>
             <p className="es-page-sub">
               <EsIcon name="layers" size="sm" />
-              <span>Vista consolidada de los {warehouses.length} almacenes, {client.panel.date}</span>
-              <span style={{ color: "var(--ink-tertiary)" }}>{client.panel.updated}</span>
+              <span>Vista consolidada de los {warehouses.length} almacenes</span>
             </p>
-          </div>
-          <div className="es-toolbar">
-            <button
-              className="es-btn"
-              type="button"
-              onClick={() =>
-                setNotice("La exportación del panel del cliente todavía no está conectada.")
-              }
-            >
-              <EsIcon name="download" />
-              Exportar
-            </button>
           </div>
         </div>
 
-        <section className="kpis" aria-label="Indicadores de hoy">
+        <section className="kpis" aria-label="Indicadores">
           {kpis.map((k) => (
             <div className="es-stat" key={k.label}>
               <span className="es-stat__label">{k.label}</span>
@@ -547,120 +500,64 @@ export function SupportSession() {
           ))}
         </section>
 
-        <div className="split">
-          <section className="es-card" aria-labelledby="t-att">
-            <div className="es-card__head">
-              <h2 className="es-card__title" id="t-att">
-                Requiere atención{" "}<span className="es-count es-count--danger">{client.attention.length}</span>
-              </h2>
-            </div>
-            <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-              {client.attention.map((a, i) => (
-                <li className="att" key={a.action}>
-                  {a.tone === "transit" ? (
-                    <EsIcon name="transfer" style={{ marginTop: 2, color: "var(--transit)" }} />
-                  ) : (
-                    <Warn tone={a.tone} />
-                  )}
-                  <div className="att__body">
-                    <span
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        alignItems: "center",
-                        gap: a.tone === "transit" ? 6 : 8,
-                        fontWeight: 600,
-                      }}
-                    >
-                      <Parts parts={a.late ? [`${late} expediciones con retraso`] : a.title} />
-                      {a.route && (
-                        <>
-                          <span className="es-sr-only"> de </span>
-                          <Parts parts={[a.route[0]]} />
-                          <EsIcon name="arrow-right" size="sm" style={{ color: "var(--ink-tertiary)" }} />
-                          <span className="es-sr-only"> a </span>
-                          <Parts parts={[a.route[1]]} />
-                        </>
-                      )}
-                    </span>
-                    <span className="body-sm" style={{ color: "var(--ink-secondary)" }}>
-                      {a.text}
-                    </span>
-                  </div>
-                  {a.readOnly ? (
-                    <span className="ro">
-                      <button
-                        className="es-btn es-btn--sm"
-                        type="button"
-                        aria-disabled="true"
-                        aria-describedby={`${roId}-ro-${i}`}
-                        onClick={() => setNotice(READ_ONLY)}
-                      >
-                        {a.action}
-                      </button>
-                      <span className="ro__note" id={`${roId}-ro-${i}`}>
-                        {READ_ONLY}
-                      </span>
-                    </span>
-                  ) : (
-                    <a className="es-btn es-btn--sm" href="#" onClick={inert(setNotice)}>
-                      {a.action}
-                    </a>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          <section className="es-card" aria-labelledby="t-act">
-            <div className="es-card__head">
-              <h2 className="es-card__title" id="t-act">Actividad reciente</h2>
-            </div>
-            <ul
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                margin: 0,
-                padding: "6px 0",
-                listStyle: "none",
-              }}
-            >
-              {client.activity.map((a) => (
-                <li key={a.meta} style={{ display: "flex", gap: 12, padding: "10px 16px" }}>
-                  {a.staffIcon ? (
-                    <span className="bo-staffdot" aria-hidden="true">
-                      <EsIcon name={a.staffIcon} />
-                    </span>
-                  ) : (
-                    <span className="es-avatar es-avatar--sm" aria-hidden="true">
-                      {initials(a.who)}
-                    </span>
-                  )}
-                  <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                    <span className="body-sm">
-                      <strong>{a.who}</strong>
-                      <Parts parts={a.asSession ? [...a.text, person] : a.text} plain />
-                    </span>
-                    <span className="caption" style={{ color: "var(--ink-tertiary)" }}>
-                      {a.meta}
-                    </span>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <div className="es-card__foot">
-              <a className="es-link" href="#" style={{ fontSize: 13 }} onClick={inert(setNotice)}>
-                Ver todos los movimientos
-              </a>
-            </div>
-          </section>
-        </div>
+        <section className="es-card" aria-labelledby="t-act">
+          <div className="es-card__head">
+            <h2 className="es-card__title" id="t-act">Actividad reciente</h2>
+          </div>
+          <ul
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              margin: 0,
+              padding: "6px 0",
+              listStyle: "none",
+            }}
+          >
+            {client.activity.map((a, i) => (
+              <li key={i} style={{ display: "flex", gap: 12, padding: "10px 16px" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                  <span className="body-sm">
+                    <Parts parts={a.text} plain />
+                  </span>
+                  <span className="caption" style={{ color: "var(--ink-tertiary)" }}>
+                    {a.meta}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       </main>
       <EsNotice
         notice={notice}
-        title={notice === READ_ONLY ? "Solo lectura" : "Pendiente de conexión"}
+        title={notice === READ_ONLY ? "Solo lectura" : "No se ha podido"}
         onClose={() => setNotice("")}
       />
     </div>
+  );
+}
+
+/* La sesión viaja en la URL (?session=uuid); sin ella, o ya terminada, no hay nada que ver. */
+export function SupportSession() {
+  const [params] = useSearchParams();
+  const id = params.get("session") ?? "";
+  const view = useBackoffice().supportViews[id];
+  if (view?.client && view.session.active) {
+    return <SupportPanel session={view.session} client={view.client} />;
+  }
+  return (
+    <main id="main" tabIndex={-1} className="bo-main">
+      <div className="es-empty">
+        <span className="es-empty__icon">
+          <EsIcon name="eye" size="lg" />
+        </span>
+        <h1 className="es-empty__title">
+          {view ? "La sesión de soporte ha terminado" : "No hay ninguna sesión de soporte"}
+        </h1>
+        <Link className="es-btn es-btn--sm" to={view ? `/organizations/${view.session.orgId}` : "/"}>
+          {view ? "Volver a la ficha" : "Volver a Inicio"}
+        </Link>
+      </div>
+    </main>
   );
 }

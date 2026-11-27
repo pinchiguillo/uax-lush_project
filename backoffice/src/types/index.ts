@@ -40,10 +40,10 @@ export interface OrganizationRecord {
   province: string;
   billingDetails: BillingDetails;
   transfer?: PendingTransfer;
-  /* De la API (#86): uuid del gestor, versión de los datos de facturación y fin de la prueba (ISO). */
-  ownerId?: string;
-  version?: number;
-  trialEndsOn?: string | null;
+  /* uuid del gestor, versión de los datos de facturación (para el 409) y fin de la prueba (ISO). */
+  ownerId: string;
+  version: number;
+  trialEndsOn: string | null;
 }
 
 export interface PendingTransfer {
@@ -58,7 +58,6 @@ export interface OrganizationNote {
   author: string;
   date: string;
   text: string;
-  pinned?: boolean;
 }
 
 export interface OrganizationWarehouse {
@@ -68,8 +67,6 @@ export interface OrganizationWarehouse {
   city: string;
   locations: number;
   occupancy: number;
-  people: number;
-  last: string;
 }
 
 export type ActivityPart =
@@ -85,23 +82,16 @@ export interface OrganizationActivity {
 }
 
 export interface OrganizationProfile {
-  sector: string;
-  contact: { name: string; role: string; email: string };
-  supportPeople: string[];
-  articles: number;
-  maxArticles: number;
-  billing: {
-    status: string;
-    nextInvoice: string;
-  };
+  contact?: { name: string; role: string; email: string };
+  supportPeople: { id: string; label: string }[];
   warehouses: OrganizationWarehouse[];
   activity: OrganizationActivity[];
 }
 
 export interface InvoiceRecord {
-  /* De la API (#86): uuid y fecha ISO del siguiente intento, que ordena mejor que la etiqueta. */
-  id?: string;
-  nextOn?: string | null;
+  id: string;
+  /* Fecha ISO del siguiente intento: ordena mejor que la etiqueta. */
+  nextOn: string | null;
   code: string;
   date: string;
   org: string;
@@ -167,8 +157,6 @@ export interface DirectoryPerson {
   last: string;
   joined: string;
   mfa: string;
-  sessions: string;
-  openSessions: number;
   orgs: PersonOrganization[];
   alert?: PersonAlert;
   action: {
@@ -179,38 +167,22 @@ export interface DirectoryPerson {
   resetReason?: string;
 }
 
-export interface PersonChange {
-  status: DirectoryPerson["status"];
-  mfa: string;
-  sessions: string;
-  openSessions: number;
-  alert: PersonAlert;
-  action: DirectoryPerson["action"];
-}
-
-export interface PersonEntry {
-  personId: string;
-  event: AuditEvent;
-  teamAction?: TeamAction;
-}
-
 export type PersonField = "reason" | "email";
 
 export interface StaffUser {
   name: string;
   email: string;
   role: string;
-  /* De la API (#86): «staff:admin», «staff:support», «staff:billing». */
-  roles?: string[];
-  id?: string;
+  /* «staff:admin», «staff:support», «staff:billing». */
+  roles: string[];
+  id: string;
 }
 
 export interface DashboardFixture {
   dateLabel: string;
-  updatedLabel: string;
   nearLimit: number;
   kpiNotes: Record<"active" | "trials" | "failed" | "nearLimit", string>;
-  trials: { orgId: string; ends: string; steps: number }[];
+  trials: { orgId: string; ends: string }[];
   attention: {
     icon: "alert" | "ban" | "calendar-clock" | "people" | "eye";
     tone: "danger" | "warning" | "primary" | "staff";
@@ -255,8 +227,8 @@ export interface NewOrganizationInput {
   province: string;
   plan: PlanName;
   start: NewOrganizationStart;
+  /* uuid del gestor. */
   owner: string;
-  adminName: string;
   adminEmail: string;
 }
 
@@ -267,35 +239,12 @@ export type NewOrganizationField =
   | "plan"
   | "start"
   | "owner"
-  | "adminName"
   | "adminEmail";
 
-export interface CreatedOrganization {
-  organization: OrganizationRecord;
-  admin: { name: string; email: string };
-  event: AuditEvent;
-  teamAction: TeamAction;
-}
-
-export interface OrganizationChange {
-  plan?: PlanName;
-  maxWh?: number;
-  maxPeople?: number;
-  transfer?: PendingTransfer;
-  status?: "Suspendida";
-  billingDetails?: BillingDetails;
-}
-
 export interface AccountManager {
+  id: string;
   name: string;
   email: string;
-  id?: string;
-}
-
-export interface ChangeEntry {
-  orgId: string;
-  event: AuditEvent;
-  teamAction: TeamAction;
 }
 
 export type ChangeField = "plan" | "owner" | "reason";

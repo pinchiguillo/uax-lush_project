@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Link } from "react-router-dom";
 import { EsIcon } from "../components/icons";
 import { EsNotice, EsSegmented, FilterChip, ExportAction } from "../components/es";
 import { initials, useDebouncedAnnouncement } from "../components/helpers";
-import { useBackoffice } from "../consumers/backoffice";
+import { backofficeConsumer, useBackoffice } from "../consumers/backoffice";
 import { filterAuditEvents } from "../consumers/filters";
 import "./Audit.css";
 
@@ -17,8 +17,16 @@ const periods = [
 const unique = (values: string[]) => [...new Set(values)];
 
 export function Audit() {
-  const { events, auditTotal30Days } = useBackoffice();
+  const { events, eventsCount, eventsPeriod, status } = useBackoffice();
   const [period, setPeriod] = useState(7);
+  // El periodo va al servidor: cada uno es un recurso (audit:<días>) y «Cargar más» pide la página siguiente.
+  const key = `audit:${period}`;
+  const pending = !status[key]?.loaded || status[key].stale;
+  useEffect(() => {
+    if (pending) void backofficeConsumer.ensure(key);
+  }, [key, pending]);
+  const error = status[key]?.error;
+  const [loadingMore, setLoadingMore] = useState(false);
   const [params] = useSearchParams();
   const [query, setQuery] = useState(params.get("q") ?? "");
   const [who, setWho] = useState("");
@@ -35,13 +43,14 @@ export function Audit() {
   }));
 
   const count = (n: number) => `${n} ${n === 1 ? "acción" : "acciones"}`;
+  const partial = eventsPeriod === period && events.length < eventsCount;
   const footer = filtering
     ? `${count(shown.length)} que ${shown.length === 1 ? "coincide" : "coinciden"} con los filtros.`
-    : period === 1
-      ? `${count(inPeriod.length)} hoy.`
-      : period === 7
-        ? `${count(inPeriod.length)} en los últimos ${period} días.`
-        : `Las ${inPeriod.length} más recientes de ${auditTotal30Days} en los últimos ${period} días.`;
+    : partial
+      ? `Las ${inPeriod.length} más recientes de ${eventsCount} ${period === 1 ? "de hoy" : `en los últimos ${period} días`}.`
+      : period === 1
+        ? `${count(inPeriod.length)} hoy.`
+        : `${count(inPeriod.length)} en los últimos ${period} días.`;
   // El pie se ve al instante; el lector lo oye cuando se deja de teclear.
   const announced = useDebouncedAnnouncement(footer);
 
@@ -222,6 +231,25 @@ export function Audit() {
         )}
       </div>
 
+      {error && (
+        <div className="es-alert es-alert--danger" role="alert">
+          <EsIcon name="alert" />
+          <div className="es-alert__body">
+            <span className="es-alert__title">No se ha podido cargar la auditoría</span>
+            <span className="es-alert__text">{error.detail}</span>
+            <div className="es-alert__actions">
+              <button
+                className="es-btn es-btn--sm"
+                type="button"
+                onClick={() => void backofficeConsumer.retry(key)}
+              >
+                Reintentar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div
         style={{
           display: "flex",
@@ -237,15 +265,18 @@ export function Audit() {
         <span className="es-sr-only" role="status" aria-atomic="true">
           {announced}
         </span>
-        {period === 30 && (
+        {partial && (
           <button
             className="es-btn es-btn--sm"
             type="button"
-            onClick={() =>
-              setNotice(
-                "Cargar el resto de acciones de los últimos 30 días necesita la conexión con el registro de auditoría del servidor. Todavía no está disponible.",
-              )
-            }
+            disabled={loadingMore}
+            onClick={() => {
+              setLoadingMore(true);
+              backofficeConsumer
+                .loadMoreEvents()
+                .catch((e) => setNotice(e instanceof Error ? e.message : "No se han podido cargar más acciones."))
+                .finally(() => setLoadingMore(false));
+            }}
           >
             Cargar más
           </button>

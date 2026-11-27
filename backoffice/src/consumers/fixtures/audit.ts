@@ -1,10 +1,8 @@
 import type { AuditEvent, TeamAction } from "../../types";
 import { organizationIds } from "./ids";
 import type { OrganizationCode } from "./ids";
-import { todayLong } from "./staff";
 
-export const todayEventDay = `Hoy, ${todayLong.toLowerCase()}`;
-const today = todayEventDay;
+const today = "Hoy, lunes 26 de octubre";
 const friday = "Viernes 23 de octubre";
 const thursday = "Jueves 22 de octubre";
 const tuesday = "Martes 20 de octubre";
@@ -48,9 +46,6 @@ export const events: AuditEvent[] = [
   event(thursday, 4, "13:20", "Irene Campos", "reenvió la invitación de jorge.p@example.com", "Mercado Hostelero del Sur", "ORG-0738", "Soporte", "", "", "SOP-2266", "No le llegó el primer correo"),
   event(tuesday, 6, "10:02", "Óscar Pita", "creó la organización en prueba hasta el 3 nov", "Conservas Arnela", "ORG-0742", "Cuenta", "", "", "", "Venta directa tras la demo del 16 oct"),
 ];
-
-/* Total de los últimos 30 días: la lista de arriba son las 9 más recientes. */
-export const auditTotal30Days = 64;
 
 export const teamActions: TeamAction[] = [
   { name: "Irene Campos", action: "entró como soporte en Norvia Distribución", meta: "Solo lectura, hace 12 min", auditQuery: "SOP-2291" },

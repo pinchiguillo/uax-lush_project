@@ -3,7 +3,6 @@ import type {
   DirectoryPerson,
   PersonActionKind,
   PersonAlert,
-  PersonChange,
   PersonField,
 } from "../types";
 
@@ -26,9 +25,10 @@ export class PersonFieldError extends Error {
 export const hasActiveMfa = (person: Pick<DirectoryPerson, "mfa">) =>
   person.mfa.startsWith("Activa");
 
-/* Motivo por el que una acción no puede hacerse; vacío si puede. */
+/* Motivo por el que una acción no puede hacerse; vacío si puede. Lo que el cliente no sabe
+   (el MFA sin cargar, las sesiones abiertas) lo decide el servidor. */
 export function personActionBlocked(
-  person: Pick<DirectoryPerson, "status" | "mfa" | "openSessions">,
+  person: Pick<DirectoryPerson, "status" | "mfa">,
   kind: PersonActionKind,
 ): string {
   const blocked = person.status === "Bloqueada";
@@ -36,9 +36,9 @@ export function personActionBlocked(
   switch (kind) {
     case "reset-mfa":
       if (blocked) return "Tiene el acceso bloqueado.";
-      return hasActiveMfa(person) ? "" : "No tiene la verificación en dos pasos activa.";
+      return person.mfa === "Sin activar" ? "No tiene la verificación en dos pasos activa." : "";
     case "close-sessions":
-      return person.openSessions > 0 ? "" : "No tiene sesiones abiertas.";
+      return "";
     case "password-link":
       if (pending) return "Todavía no ha aceptado la invitación.";
       return blocked ? "Tiene el acceso bloqueado." : "";
@@ -72,20 +72,15 @@ export const ticketOf = (reason: string) =>
 export const personLabel = (person: Pick<DirectoryPerson, "name" | "email">) =>
   person.name || person.email;
 
-const NONE = "Ninguna";
-
 const success = (title: string, text: string): PersonAlert => ({
   tone: "success",
   title,
   text,
 });
 
-export const unsentNotice =
-  "Este entorno no envía correos: el envío llegará con el backend.";
-
 export interface PersonOutcome {
-  change: PersonChange;
-  event: string;
+  /* Aviso de la fila tras la acción. */
+  alert: PersonAlert;
   toast: string;
 }
 
@@ -97,106 +92,50 @@ export function personOutcome(
   today: string,
 ): PersonOutcome {
   const who = personLabel(person);
-  const target = person.email;
   const ticket = ticketOf(reason);
-  const base: Omit<PersonChange, "alert"> = {
-    status: person.status,
-    mfa: person.mfa,
-    sessions: person.sessions,
-    openSessions: person.openSessions,
-    action: person.action,
-  };
-  const passwordAction = { label: "Enviar enlace de contraseña", kind: "password-link" } as const;
   switch (kind) {
     case "reset-mfa":
       return {
-        change: {
-          ...base,
-          mfa: "Pendiente de configurar",
-          sessions: NONE,
-          openSessions: 0,
-          alert: success(
-            "Verificación restablecida",
-            `Tendrá que configurarla al entrar. Queda en Auditoría con el motivo ${ticket || "indicado"}.`,
-          ),
-          action: passwordAction,
-        },
-        event: `restableció la verificación en dos pasos de ${target}`,
+        alert: success(
+          "Verificación restablecida",
+          `Tendrá que configurarla al entrar. Queda en Auditoría con el motivo ${ticket || "indicado"}.`,
+        ),
         toast: `Verificación en dos pasos restablecida para ${who}.`,
       };
     case "close-sessions":
       return {
-        change: {
-          ...base,
-          sessions: NONE,
-          openSessions: 0,
-          alert: success("Sesiones cerradas", "Tendrá que volver a entrar en Estiba."),
-        },
-        event: `cerró las sesiones abiertas de ${target}`,
+        alert: success("Sesiones cerradas", "Tendrá que volver a entrar en Estiba."),
         toast: `Sesiones de ${who} cerradas.`,
       };
     case "password-link":
       return {
-        change: {
-          ...base,
-          alert: {
-            tone: "",
-            title: "Enlace de contraseña registrado",
-            text: `Queda en Auditoría. ${unsentNotice}`,
-          },
-          action: passwordAction,
-        },
-        event: `registró un enlace de contraseña para ${target}`,
-        toast: `Enlace de contraseña registrado para ${who}. El envío llegará con el backend.`,
+        alert: success(
+          "Enlace de contraseña enviado",
+          "Cognito le envía un código para elegir una contraseña nueva. Queda en Auditoría.",
+        ),
+        toast: `Enlace de contraseña enviado a ${who}.`,
       };
     case "resend-invite":
       return {
-        change: {
-          ...base,
-          alert: {
-            tone: "",
-            title: "Reenvío de invitación registrado",
-            text: `Queda en Auditoría. ${unsentNotice}`,
-          },
-          action: { label: "Reenviar invitación", kind: "resend-invite" },
-        },
-        event: `registró el reenvío de la invitación a ${target}`,
-        toast: `Reenvío de invitación registrado para ${who}. El envío llegará con el backend.`,
+        alert: success("Invitación reenviada", "Queda en Auditoría."),
+        toast: `Invitación reenviada a ${who}.`,
       };
     case "block":
       return {
-        change: {
-          ...base,
-          status: "Bloqueada",
-          sessions: NONE,
-          openSessions: 0,
-          alert: {
-            tone: "danger",
-            title: "Acceso bloqueado",
-            text: `Lo bloqueó ${staff} el ${today}: ${reason.trim()}`,
-          },
-          action: { label: "Desbloquear", kind: "unblock" },
+        alert: {
+          tone: "danger",
+          title: "Acceso bloqueado",
+          text: `Lo bloqueó ${staff} el ${today}: ${reason.trim()}`,
         },
-        event: `bloqueó el acceso de ${target}`,
         toast: `Acceso de ${who} bloqueado.`,
       };
-    case "unblock": {
-      const invited = person.joined.startsWith("Invitado");
+    case "unblock":
       return {
-        change: {
-          ...base,
-          status: invited ? "Invitación pendiente" : "Activa",
-          alert: success(
-            "Acceso desbloqueado",
-            `Lo desbloqueó ${staff} el ${today}: ${reason.trim()}`,
-          ),
-          action: invited
-            ? { label: "Reenviar invitación", primary: true, kind: "resend-invite" }
-            : passwordAction,
-        },
-        event: `desbloqueó el acceso de ${target}`,
+        alert: success(
+          "Acceso desbloqueado",
+          `Lo desbloqueó ${staff} el ${today}: ${reason.trim()}`,
+        ),
         toast: `Acceso de ${who} desbloqueado.`,
       };
-    }
   }
 }

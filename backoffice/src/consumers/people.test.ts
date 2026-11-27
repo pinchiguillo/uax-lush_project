@@ -1,19 +1,17 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { filterAuditEvents, globalSearch } from "./filters";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { backofficeConsumer as c } from "./backoffice";
+import { fixtureState } from "./fixtures";
+import { globalSearch } from "./filters";
 import { personActionBlocked, ticketOf } from "./personActions";
+import type { ApiInvitation, ApiPerson } from "./adapters";
 
-const load = async () => {
-  const stored = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => stored.get(key) ?? null,
-    setItem: (key: string, value: string) => stored.set(key, value),
-  });
-  vi.resetModules();
-  const mod = await import("./backoffice");
-  return { ...mod, stored };
-};
+vi.mock("./session", () => ({
+  getAccessToken: async () => "token-de-prueba",
+  onUnauthorized: vi.fn(),
+  logout: vi.fn(),
+}));
 
-/* Las personas se ubican por su correo: sus UUID son opacos y los tests no importan las semillas. */
+/* Las personas se ubican por su correo: sus UUID son opacos y los tests no los importan. */
 const EMAILS = {
   jr: "jorge.ruiz@example.com",
   jm: "jorge.martin@example.com",
@@ -23,163 +21,176 @@ const EMAILS = {
   jv: "jorge.vidal@example.com",
 };
 type Key = keyof typeof EMAILS;
-type Consumer = { getSnapshot: () => ReturnType<typeof import("./backoffice").backofficeConsumer.getSnapshot> };
 
-const person = (c: Consumer, key: Key) =>
-  c.getSnapshot().people.find((p) => p.email === EMAILS[key])!;
-const idOf = (c: Consumer, key: Key) => person(c, key).id;
+const person = (key: Key) => c.getSnapshot().people.find((p) => p.email === EMAILS[key])!;
+const idOf = (key: Key) => person(key).id;
+
+/* Lo que devuelve la API al cambiar a una persona (la fila de la lista, sin Cognito). */
+const apiPerson = (key: Key, status = "ACTIVE"): ApiPerson => ({
+  uuid: idOf(key),
+  name: person(key).name,
+  email: EMAILS[key],
+  status,
+  date_joined: "2025-04-04T10:00:00Z",
+  last_access_at: null,
+  memberships: [],
+});
+
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
+const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+const requests = () =>
+  fetchMock.mock.calls.map(([url, init]) => ({
+    method: init.method,
+    path: url.replace(/^.*\/api\/backoffice\//, ""),
+    body: init.body ? JSON.parse(String(init.body)) : undefined,
+    auth: (init.headers as Record<string, string>).Authorization,
+  }));
+
+beforeEach(() => {
+  fetchMock.mockReset();
+  vi.stubGlobal("fetch", fetchMock);
+  c.seed(fixtureState());
+});
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.resetModules();
 });
 
 describe("acciones del equipo sobre personas", () => {
-  it("restablece la verificación con éxito y deja rastro", async () => {
-    const { backofficeConsumer: c } = await load();
-    const before = c.getSnapshot();
-    const toast = await c.runPersonAction(idOf(c, "jr"), "reset-mfa", "SOP-2290: ha cambiado de móvil");
+  it("restablece la verificación: petición, aviso de éxito y MFA conservado hasta recargar", async () => {
+    fetchMock.mockResolvedValue(json(apiPerson("jr")));
+    const toast = await c.runPersonAction(
+      idOf("jr"),
+      "reset-mfa",
+      "SOP-2290: ha cambiado de móvil",
+    );
+    expect(requests()).toEqual([
+      {
+        method: "POST",
+        path: `people/${idOf("jr")}/reset-mfa`,
+        auth: "Bearer token-de-prueba",
+        body: { reason: "SOP-2290: ha cambiado de móvil" },
+      },
+    ]);
     expect(toast).toContain("Jorge Ruiz");
-    const p = person(c, "jr");
-    expect(p.mfa).toBe("Pendiente de configurar");
-    expect(p.sessions).toBe("Ninguna");
-    expect(p.openSessions).toBe(0);
-    expect(p.alert).toMatchObject({ tone: "success", title: "Verificación restablecida" });
-    expect(p.action.kind).toBe("password-link");
-    const s = c.getSnapshot();
-    expect(s.events[0]).toMatchObject({
-      name: s.currentStaff.name,
-      type: "Seguridad",
-      ticket: "SOP-2290",
-      org: "Norvia Distribución",
+    expect(person("jr").alert).toMatchObject({
+      tone: "success",
+      title: "Verificación restablecida",
     });
-    expect(s.auditTotal30Days).toBe(before.auditTotal30Days + 1);
-    expect(s.teamActions[0].auditQuery).toBe("SOP-2290");
+    expect(person("jr").alert?.text).toContain("SOP-2290");
+    expect(person("jr").mfa).toBe("Activa, con app de autenticación");
   });
 
-  it("bloquear exige motivo y el correo; una persona con varias organizaciones deja un evento por cada una", async () => {
-    const { backofficeConsumer: c } = await load();
-    await expect(c.runPersonAction(idOf(c, "js"), "block", " ", "otro")).rejects.toMatchObject({
+  it("tras la acción caducan la auditoría, Inicio y su detalle", async () => {
+    const id = idOf("jr");
+    c.seed({
+      status: {
+        ...c.getSnapshot().status,
+        [`person:${id}`]: { loaded: true, loading: false, stale: false, error: null },
+      },
+    });
+    fetchMock.mockResolvedValue(json(apiPerson("jr")));
+    await c.runPersonAction(id, "close-sessions", "Equipo robado");
+    const { status } = c.getSnapshot();
+    expect(status[`person:${id}`].stale).toBe(true);
+    expect(status.teamActions.stale).toBe(true);
+    expect(status["audit:30"].stale).toBe(true);
+  });
+
+  it("bloquear exige motivo y el correo; la API recibe el correo escrito", async () => {
+    await expect(c.runPersonAction(idOf("js"), "block", " ", "otro")).rejects.toMatchObject({
       name: "PersonFieldError",
       errors: { reason: expect.any(String), email: expect.any(String) },
     });
-    await expect(c.runPersonAction(idOf(c, "js"), "block", "Fraude")).rejects.toMatchObject({
+    await expect(c.runPersonAction(idOf("js"), "block", "Fraude")).rejects.toMatchObject({
       errors: { email: expect.any(String) },
     });
-    expect(person(c, "js").status).toBe("Activa");
-    const n = c.getSnapshot().events.length;
-    await c.runPersonAction(idOf(c, "js"), "block", "Fraude", " JORGINA.sala@example.com ");
-    expect(person(c, "js")).toMatchObject({ status: "Bloqueada", openSessions: 0 });
-    expect(c.getSnapshot().events.length).toBe(n + 2);
-    expect(c.getSnapshot().teamActions.filter((t) => t.action.includes("bloqueó")).length).toBe(1);
-    await c.runPersonAction(idOf(c, "js"), "unblock", "Resuelto");
-    expect(person(c, "js")).toMatchObject({ status: "Activa" });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockResolvedValue(json(apiPerson("js", "BLOCKED")));
+    await c.runPersonAction(idOf("js"), "block", "Fraude", " JORGINA.sala@example.com ");
+    expect(requests()[0]).toMatchObject({
+      path: `people/${idOf("js")}/block`,
+      body: { reason: "Fraude", email: " JORGINA.sala@example.com " },
+    });
+    expect(person("js")).toMatchObject({ status: "Bloqueada", action: { kind: "unblock" } });
+
+    fetchMock.mockResolvedValue(json(apiPerson("js")));
+    await c.runPersonAction(idOf("js"), "unblock", "Resuelto");
+    expect(person("js")).toMatchObject({ status: "Activa" });
   });
 
-  it("rechaza acciones que no aplican", async () => {
-    const { backofficeConsumer: c } = await load();
-    await expect(c.runPersonAction(idOf(c, "jm"), "close-sessions", "x")).rejects.toThrow("sesiones");
-    await expect(c.runPersonAction(idOf(c, "jrp"), "reset-mfa", "x")).rejects.toThrow("verificación");
-    await expect(c.runPersonAction(idOf(c, "jv"), "block", "x", "jorge.vidal@example.com")).rejects.toThrow(
-      "Ya tiene",
+  it("un error de campo del servidor vuelve como error del formulario", async () => {
+    fetchMock.mockResolvedValue(json({ email: ["Type the email of the person as shown."] }, 400));
+    await expect(
+      c.runPersonAction(idOf("js"), "block", "Fraude", EMAILS.js),
+    ).rejects.toMatchObject({ name: "PersonFieldError", field: "email" });
+  });
+
+  it("rechaza en el cliente acciones que no aplican, sin llamar a la API", async () => {
+    await expect(
+      c.runPersonAction(idOf("jv"), "block", "x", "jorge.vidal@example.com"),
+    ).rejects.toThrow("Ya tiene");
+    await expect(c.runPersonAction(idOf("jp"), "password-link", "x")).rejects.toThrow(
+      "invitación",
+    );
+    await expect(c.runPersonAction(idOf("jr"), "unblock", "x")).rejects.toThrow(
+      "No tiene el acceso",
     );
     await expect(c.runPersonAction("jr", "unblock", "x")).rejects.toThrow("No existe");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("funciona con invitaciones sin nombre y no afirma haber enviado nada", async () => {
-    const { backofficeConsumer: c } = await load();
-    await c.runPersonAction(idOf(c, "jp"), "resend-invite", "Pedido por el cliente");
-    const p = person(c, "jp");
-    expect(p.alert?.title).toContain("registrado");
-    expect(JSON.stringify(p.alert)).not.toMatch(/enviada|ha enviado/i);
-    expect(c.getSnapshot().events[0].action).toContain("jorge.p@example.com");
-    expect(personActionBlocked(p, "password-link")).toContain("invitación");
+  it("el enlace de contraseña va a password-reset", async () => {
+    fetchMock.mockResolvedValue(json(apiPerson("jm")));
+    await c.runPersonAction(idOf("jm"), "password-link", "Pedido por el cliente");
+    expect(requests()[0].path).toBe(`people/${idOf("jm")}/password-reset`);
+    expect(JSON.stringify(person("jm").alert)).not.toMatch(/mock|backend/i);
   });
 
-  it("sin ticket, Últimas acciones lleva a los eventos de esa persona y de nadie más", async () => {
-    const { backofficeConsumer: c } = await load();
-    await c.runPersonAction(idOf(c, "jr"), "close-sessions", "Pedido por el cliente");
-    await c.runPersonAction(idOf(c, "jrp"), "password-link", "Pedido por el cliente");
-    const s = c.getSnapshot();
-    const query = s.teamActions[1].auditQuery;
-    expect(query).toBe("jorge.ruiz@example.com");
-    const found = filterAuditEvents(s.events, { query }).map((e) => e.action);
-    expect(found).toContain("cerró las sesiones abiertas de jorge.ruiz@example.com");
-    expect(found.join()).not.toContain("jruizprieto");
+  it("reenviar una invitación usa el uuid de la invitación", async () => {
+    const invitation: ApiInvitation = {
+      uuid: idOf("jp"),
+      organization: "o",
+      organization_name: "Mercado Hostelero del Sur",
+      email: EMAILS.jp,
+      role: "OPERATOR",
+      expires_at: "2026-11-02T10:00:00Z",
+      created_at: "2026-10-15T10:00:00Z",
+    };
+    fetchMock.mockResolvedValue(json(invitation));
+    await c.runPersonAction(idOf("jp"), "resend-invite", "Pedido por el cliente");
+    expect(requests()[0]).toMatchObject({
+      method: "POST",
+      path: `invitations/${idOf("jp")}/resend`,
+      body: { reason: "Pedido por el cliente" },
+    });
+    expect(person("jp")).toMatchObject({ status: "Invitación pendiente" });
+    expect(person("jp").alert?.title).toBe("Invitación reenviada");
   });
 
-  it("desbloquear no promete que la persona pueda entrar", async () => {
-    const { backofficeConsumer: c } = await load();
-    await c.runPersonAction(idOf(c, "jrp"), "block", "Fraude", "jruizprieto@example.com");
-    await c.runPersonAction(idOf(c, "jrp"), "unblock", "Resuelto");
-    expect(JSON.stringify(person(c, "jrp").alert)).not.toMatch(/puede|entrar/i);
-    expect(person(c, "jrp").alert?.text).toContain(c.getSnapshot().currentStaff.name);
-  });
-
-  it("ningún texto habla del mock", async () => {
-    const { backofficeConsumer: c } = await load();
-    await c.runPersonAction(idOf(c, "jm"), "password-link", "Pedido por el cliente");
-    expect(JSON.stringify(person(c, "jm").alert)).not.toMatch(/mock/i);
+  it("un 503 de Cognito sale con su aviso y no cambia la fila", async () => {
+    fetchMock.mockResolvedValue(json({ detail: "Cognito is unavailable." }, 503));
+    const before = person("jr");
+    await expect(c.runPersonAction(idOf("jr"), "close-sessions", "x")).rejects.toMatchObject({
+      status: 503,
+      message: "Cognito no ha respondido y no se ha cambiado nada. Inténtalo más tarde.",
+    });
+    expect(person("jr")).toBe(before);
   });
 
   it("el buscador global muestra el estado si no está activa", async () => {
-    const { backofficeConsumer: c } = await load();
     const sub = () => globalSearch("jorge martin", c.getSnapshot())[0].sub;
     expect(sub()).toBe("Persona, jorge.martin@example.com");
-    await c.runPersonAction(idOf(c, "jm"), "block", "Fraude", "jorge.martin@example.com");
+    fetchMock.mockResolvedValue(json(apiPerson("jm", "BLOCKED")));
+    await c.runPersonAction(idOf("jm"), "block", "Fraude", "jorge.martin@example.com");
     expect(sub()).toBe("Persona, jorge.martin@example.com, bloqueada");
   });
 
-  it("cierra sesiones y las deja a cero", async () => {
-    const { backofficeConsumer: c } = await load();
-    await c.runPersonAction(idOf(c, "js"), "close-sessions", "Equipo robado");
-    expect(person(c, "js")).toMatchObject({ sessions: "Ninguna", openSessions: 0 });
-  });
-
-  it("persiste solo los cambios por persona y los recupera", async () => {
-    const first = await load();
-    const id = idOf(first.backofficeConsumer, "jr");
-    await first.backofficeConsumer.runPersonAction(id, "reset-mfa", "SOP-2290: móvil");
-    const raw = [...first.stored.values()][0];
-    const saved = JSON.parse(raw);
-    expect(Object.keys(saved.personChanges)).toEqual([id]);
-    expect(saved.personLog).toHaveLength(1);
-
-    vi.resetModules();
-    const second = await import("./backoffice");
-    const p = second.backofficeConsumer.getSnapshot().people.find((x) => x.id === id)!;
-    expect(p.mfa).toBe("Pendiente de configurar");
-    const s = second.backofficeConsumer.getSnapshot();
-    expect(s.events[0].ticket).toBe("SOP-2290");
-    expect(
-      s.teamActions.filter(
-        (t) =>
-          t.meta === "Ahora" &&
-          t.action === "restableció la verificación en dos pasos de jorge.ruiz@example.com",
-      ),
-    ).toHaveLength(1);
-    expect(s.teamActions[0].auditQuery).toBe("SOP-2290");
-  });
-
-  it("ignora cambios guardados corruptos", async () => {
-    const { STORAGE_KEY, backofficeConsumer: seeded } = await import("./backoffice");
-    const jr = idOf(seeded, "jr");
-    const stored = new Map<string, string>([
-      [
-        STORAGE_KEY,
-        JSON.stringify({
-          personChanges: { [jr]: { status: "Rota" }, [idOf(seeded, "jm")]: 3, nadie: null },
-          personLog: [{ personId: jr }, 7],
-        }),
-      ],
-    ]);
-    vi.stubGlobal("localStorage", {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: () => {},
-    });
-    vi.resetModules();
-    const { backofficeConsumer: c } = await import("./backoffice");
-    expect(person(c, "jr")).toMatchObject({ mfa: "Activa, con app de autenticación" });
+  it("restablecer la verificación no se ofrece sin MFA ni con el acceso bloqueado", () => {
+    expect(personActionBlocked(person("jrp"), "reset-mfa")).toContain("verificación");
+    expect(personActionBlocked(person("jv"), "reset-mfa")).toContain("bloqueado");
+    expect(personActionBlocked(person("jr"), "reset-mfa")).toBe("");
   });
 
   it("reconoce el ticket SOP solo al principio del motivo", () => {
