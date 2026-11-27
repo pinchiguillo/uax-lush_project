@@ -37,9 +37,9 @@ class TransferSerializer(DocumentSerializer):
         model = Transfer
         fields = [
             "uuid", "code", "source_warehouse", "target_warehouse", "status", "pickup_at", "expected_arrival_at",
-            "inbound_dock", "carrier", "vehicle_type", "lines",
+            "inbound_dock", "carrier", "vehicle_type", "instructions", "created_by", "created_at", "lines",
         ]
-        read_only_fields = ["status"]
+        read_only_fields = ["status", "created_by", "created_at"]
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -61,6 +61,10 @@ class TransferViewSet(OrgViewSet):
         "lines"
     ).order_by("-id")
     serializer_class = TransferSerializer
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            self._check_write(serializer.save(created_by=self.request.user), creating=True)
 
     def perform_destroy(self, instance):
         # Borrar un traspaso con reservas o stock en camino dejaría ese stock sin dueño.

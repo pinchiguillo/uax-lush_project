@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { transferSeed, transferTotals } from "./transfer";
-import { allowedWarehouseRoles } from "./permissions";
+import { transferTotals } from "./consumers/warehouse";
+import { roleLevels } from "./consumers/config";
+import { transferSeed } from "../tests/fixtures";
+
+const allowedWarehouseRoles = (role: string) => roleLevels.slice(0, roleLevels.indexOf(role) + 1);
 import { resolveTheme } from "./ui/theme";
 describe("transfer validation", () => {
   it("blocks the reference over-allocation and accepts corrected quantities", () => {

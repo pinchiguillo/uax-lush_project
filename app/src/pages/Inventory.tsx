@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ImageUpload } from "../components/ImageUpload";
 import {
   Badge,
   Button,
@@ -286,6 +287,8 @@ export function Inventory() {
               </button>
             </div>
             <div className="detail-body">
+              {selected.imageUrl && <img src={selected.imageUrl} alt={selected.name} className="max-h-40 mb-3" />}
+              <ImageUpload label="Foto del producto" onUpload={(file) => warehouseConsumer.uploadProductImage(selected.id, file)} />
               <Badge tone={states[selected.st].tone}>
                 {states[selected.st].label}
               </Badge>

@@ -43,6 +43,7 @@ Los `.env` reales no van al repo; `make install` los crea desde las plantillas.
 | `make urls` | Lista las URLs de los servicios. |
 | `make health` | Comprueba la salud del stack: el healthcheck de Docker de cada servicio (y que `minio-init` acabó bien) y una petición a cada URL publicada. Sale con error si algo falla. |
 | `make update` | Para el stack, actualiza (git pull si es repo, `npm update` si no) y lo vuelve a levantar si estaba levantado. |
+| `make seed EMAIL=<correo>` | Crea en el stack levantado una organización de demostración (plan Profesional, 2 almacenes, 8 productos con lotes, pedidos, recepciones, un traspaso y un recuento). `EMAIL` entra como administrador: si ya existe ese usuario, al instante; si no, con una invitación que se acepta en su primer acceso. Es idempotente: si la demo ya existe, no hace nada. |
 | `make tests` | Tests en contenedores (ver abajo). |
 
 `make up` comprueba antes de arrancar que ningún puerto esté ocupado, y se niega
@@ -189,6 +190,66 @@ recurso de otra organización o de un almacén que la persona no ve. Sin sesión
 
 Un 409 con «The operation collided with another one; retry it.» significa que la base de datos
 deshizo la petición por un interbloqueo o un fallo de serialización: se puede repetir tal cual.
+
+### Conectar la app
+
+La app (`:5190`) habla con esta API con la sesión real de auth (#84), sin datos de prueba:
+
+1. `make up` levanta el stack y las apps Vite.
+2. Abre http://localhost:5192 (auth) e inicia sesión con un usuario de cognito-local.
+3. `make seed EMAIL=tu@correo` crea una organización de demostración (almacén, productos, lotes,
+   pedidos...) con ese usuario como administrador. Es idempotente y solo sirve en desarrollo.
+4. Abre http://localhost:5190: elige la organización y trabaja contra `http://localhost:8100/api/`.
+
+Un almacén nuevo queda vacío: la app no crea zonas, ubicaciones ni muelles; en desarrollo los trae el seed.
+
+### Plan y límites
+
+`GET /api/plan` (cualquier miembro) devuelve `plan`, `status`, `trial_ends_on`, `price`, `max_warehouses`,
+`max_people` y el uso actual (`warehouses`, `people`, `pending_invitations`). Los límites por plan:
+
+| Plan | Almacenes | Personas | Precio |
+|---|---|---|---|
+| `BASIC` (por defecto) | 1 | 5 | 49 |
+| `PROFESSIONAL` | 3 | 10 | 149 |
+| `ENTERPRISE` | 10 | 50 | 449 |
+
+Crear un almacén por encima del límite, o invitar cuando miembros más invitaciones vigentes lo alcanzan, da
+un 400 con el `detail` «The plan's limit ... has been reached.».
+
+### Lotes y retenciones
+
+Todas reciben `{"warehouse": <uuid>}` salvo `fefo`, donde es opcional (sin él, todos los almacenes donde se
+es `OPERATOR`):
+
+- `POST /api/lots/{uuid}/assign`: retiene lo disponible del lote en el almacén (201, lista de retenciones).
+- `POST /api/lots/fefo`: retiene, por producto y almacén, el lote que caduca antes (201). Un lote caducado
+  o sin stock disponible no entra; si no hay nada que retener, 400.
+- `POST /api/lots/{uuid}/block`: bloquea todas las filas del lote en el almacén y libera sus retenciones (`OPERATOR`).
+- `POST /api/lots/{uuid}/withdraw`: retira del stock lo que queda, con un ajuste aprobado de motivo `EXPIRED`
+  (`MANAGER`). Falla con 400 si hay unidades reservadas por pedidos o traspasos.
+- `GET /api/lot-assignments`: retenciones (`uuid`, `stock_item`, `lot`, `warehouse`, `quantity`, `assigned_by`,
+  `created_at`, `released_at`); `POST /api/lot-assignments/{uuid}/release` la libera (`OPERATOR`).
+
+`AdjustmentReason` tiene un valor nuevo, `EXPIRED`.
+
+### Informes
+
+`GET /api/reports/analytics?days=7|30|90&warehouse=<uuid>` (por defecto 30 días; otro valor, 400) devuelve
+`days`, `since`, `rotation_days`, `abc`, `shrinkage` (mermas por motivo y almacén: unidades y valor) y, por
+almacén, `reception_delay_minutes`, `orders_shipped` y `shipped_per_day`. Se cachea 2 minutos.
+
+### Campos nuevos
+
+- Pedidos: `customer`, `carrier`, `service`, `notes`, `dock`, `shipped_at` (lo rellena el envío).
+- Recepciones: `asn`, `carrier`, `received_at` y `received_by` (los rellena la confirmación).
+- Productos: `units_per_pallet` y `unit_weight_kg` (mayor que cero).
+- Traspasos: `instructions`, `created_by`, `created_at`.
+- Recuentos: `counted_by`, `created_at`.
+- Ajustes de la organización: `address_line2`, `billing_contact_name`; `country_code`, `legal_name` y
+  `tax_id` son de solo lectura (cambian con una solicitud de cambio legal).
+- Solicitudes de cambio legal: `proposed`. En `IDENTITY` son exactamente `{legal_name, tax_id}` (el NIF
+  se valida); en `PRIVACY`, debe ir vacío. Solo una pendiente por organización y tipo.
 
 ### Roles
 
@@ -377,8 +438,8 @@ Variables (todas públicas, las fija Vite al compilar; plantillas en el `example
 | `auth` | `VITE_COGNITO_ENDPOINT`, `VITE_COGNITO_CLIENT_ID`, `VITE_APP_URL`, `VITE_BACKOFFICE_URL` |
 | `app`, `backoffice` | `VITE_AUTH_URL`, `VITE_API_URL` |
 
-`make build` las toma del `.env` de la raíz y falla si faltan `VITE_AUTH_URL`,
-`VITE_COGNITO_ENDPOINT` o `VITE_COGNITO_CLIENT_ID`. Por ahora la UI sigue mostrando los datos
+`make build` las toma del `.env` de la raíz y falla si faltan `VITE_AUTH_URL`, `VITE_API_URL`,
+`VITE_APP_URL`, `VITE_BACKOFFICE_URL`, `VITE_COGNITO_ENDPOINT` o `VITE_COGNITO_CLIENT_ID`. Por ahora la UI sigue mostrando los datos
 de prueba hasta que #85 y #86 lean `/api/me` y `/api/backoffice/me`.
 
 Requisitos del cliente del pool real (Terraform no lo gestiona): cliente **público** (sin

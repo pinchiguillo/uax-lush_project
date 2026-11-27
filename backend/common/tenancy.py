@@ -9,7 +9,7 @@ from alerts.models import Alert
 from audit.models import AuditLog
 from catalog.models import Category, Lot, Product, Supplier
 from integrations.models import ChannelConnection
-from inventory.models import CountLine, CycleCount, StockAdjustment, StockItem, StockMovement, StockPolicy
+from inventory.models import CountLine, CycleCount, LotAssignment, StockAdjustment, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
 from organizations.models import (
     ROLE_LEVEL, Invitation, LegalChangeRequest, Membership, Organization, OrganizationSettings, OrgRole,
@@ -49,6 +49,7 @@ SCOPES: dict[type[Model], Scope] = {
     Lot: Scope("product__organization"),
     StockItem: Scope("location__organization", "location__zone__warehouse"),
     StockAdjustment: Scope("stock_item__location__organization", "stock_item__location__zone__warehouse"),
+    LotAssignment: Scope("stock_item__location__organization", "stock_item__location__zone__warehouse"),
     StockPolicy: Scope("warehouse__organization", "warehouse"),
     StockMovement: Scope("warehouse__organization", "warehouse"),
     CycleCount: Scope("warehouse__organization", "warehouse"),

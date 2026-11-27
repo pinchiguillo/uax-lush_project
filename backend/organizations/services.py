@@ -14,6 +14,7 @@ from rest_framework.exceptions import APIException
 from accounts.models import User
 from audit.models import AuditLog
 from common.errors import DomainError
+from staff.plans import limits
 from warehouses.models import Warehouse
 
 from .models import (
@@ -47,6 +48,17 @@ def _grant_errors(role, grants):
     ]
     if any(errors):
         raise serializers.ValidationError({"grants": errors})
+
+
+def lock_organization(org_pk) -> Organization:
+    """Primer bloqueo de toda operación con límites del plan: las serializa por organización."""
+    # no_key: un FOR UPDATE normal choca con el KEY SHARE de cualquier INSERT hijo (p. ej. AuditLog)
+    # y provoca un interbloqueo con AuditHead.
+    return Organization.objects.select_for_update(no_key=True, of=("self",)).get(pk=org_pk)
+
+
+def live_invitations(org):
+    return Invitation.objects.filter(organization=org, status=InvitationStatus.PENDING, expires_at__gt=timezone.now())
 
 
 class AccessSvc:
@@ -108,6 +120,7 @@ class AccessSvc:
     def create_invitation(self, org, actor, *, email, role, grants=()) -> Invitation:
         grants = list(grants)
         _grant_errors(role, grants)
+        org = lock_organization(org.pk)
         if Membership.objects.filter(organization=org, user__email__iexact=email).exists():
             raise DomainError("That person is already a member.")
         live = Invitation.objects.select_for_update().filter(
@@ -119,6 +132,9 @@ class AccessSvc:
             # La caducada sigue PENDING y chocaría con la restricción de una viva por correo.
             live.status = InvitationStatus.REVOKED
             live.save(update_fields=["status"])
+        # Una invitación viva ya ocupa su plaza: si no, invitar a seis personas y aceptarlas pasaría el límite.
+        if Membership.objects.filter(organization=org).count() + live_invitations(org).count() >= limits(org)["max_people"]:
+            raise DomainError("The plan's limit of people has been reached.")
         invitation = Invitation.objects.create(
             organization=org, email=email, role=role, grants=grants, invited_by=actor,
             expires_at=timezone.now() + timedelta(days=INVITATION_DAYS),
@@ -152,7 +168,11 @@ class AccessSvc:
     @transaction.atomic
     def resend_invitation(self, invitation, actor, reason: str = "") -> Invitation:
         """Alarga la caducidad y vuelve a enviar el correo. También lo usa el staff (#58)."""
+        org = lock_organization(invitation.organization_id)
         locked = self._pending(invitation)
+        # Reactivar una caducada vuelve a ocupar plaza: se cuenta igual que al crearla.
+        if locked.expires_at <= timezone.now() and Membership.objects.filter(organization=org).count() + live_invitations(org).count() >= limits(org)["max_people"]:
+            raise DomainError("The plan's limit of people has been reached.")
         locked.expires_at = timezone.now() + timedelta(days=INVITATION_DAYS)
         locked.save(update_fields=["expires_at"])
         audit("invitation.resend", locked, actor, locked.organization, reason=reason)
@@ -161,6 +181,7 @@ class AccessSvc:
 
     @transaction.atomic
     def accept_invitation(self, invitation, user) -> Membership:
+        lock_organization(invitation.organization_id)
         locked = self._live(invitation, user)
         org = locked.organization
         if Membership.objects.filter(user=user, organization=org).exists():

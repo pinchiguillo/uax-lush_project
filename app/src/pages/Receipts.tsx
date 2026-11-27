@@ -119,8 +119,8 @@ export function Receipts() {
               "Transportista",
               "Responsable",
               "Previsión",
-              "Palés recibidos",
-              "Palés esperados",
+              "Líneas recibidas",
+              "Líneas esperadas",
               "Unidades recibidas",
               "Unidades esperadas",
             ],
@@ -134,8 +134,8 @@ export function Receipts() {
               r.carrier,
               r.operator,
               r.eta,
-              String(r.palletsReceived),
-              String(r.palletsExpected),
+              String(r.linesReceived),
+              String(r.linesExpected),
               String(r.unitsReceived),
               String(r.unitsExpected),
             ]),
@@ -162,8 +162,8 @@ export function Receipts() {
           note="En descarga o control de calidad"
         />
         <Kpi
-          label="Palés recibidos"
-          value={`${scopedReceipts.reduce((n, r) => n + r.palletsReceived, 0)} / ${scopedReceipts.reduce((n, r) => n + r.palletsExpected, 0)}`}
+          label="Líneas recibidas"
+          value={`${scopedReceipts.reduce((n, r) => n + r.linesReceived, 0)} / ${scopedReceipts.reduce((n, r) => n + r.linesExpected, 0)}`}
           note="Recibidos / esperados"
         />
         <Kpi
@@ -236,7 +236,7 @@ export function Receipts() {
                   <th scope="col">Recepción</th>
                   <th scope="col">Proveedor</th>
                   <th scope="col">Almacén / Muelle</th>
-                  <th scope="col">Progreso (palés)</th>
+                  <th scope="col">Progreso (líneas)</th>
                   <th scope="col">Responsable</th>
                   <th scope="col">Estado</th>
                 </tr>
@@ -269,11 +269,11 @@ export function Receipts() {
                       <span className="font-mono">{r.dock}</span>
                     </td>
                     <td>
-                      {r.palletsReceived} / {r.palletsExpected} palés
+                      {r.linesReceived} / {r.linesExpected} líneas
                       <div className="capacity">
                         <span
                           style={{
-                            width: `${r.palletsExpected > 0 ? Math.min(100, (100 * r.palletsReceived) / r.palletsExpected) : 0}%`,
+                            width: `${r.linesExpected > 0 ? Math.min(100, (100 * r.linesReceived) / r.linesExpected) : 0}%`,
                             background:
                               r.status === "Incidencia"
                                 ? "var(--danger)"
@@ -370,7 +370,7 @@ export function Receipts() {
               <div className="flex flex-wrap gap-2 mt-4">
                 <Button
                   variant="primary"
-                  disabled={selected.status === "Confirmada" || selected.status === "Programada" || busy}
+                  disabled={selected.status === "Confirmada" || busy}
                   onClick={() => setConfirmingCode(selected.code)}
                 >
                   Confirmar entrada
@@ -405,10 +405,11 @@ export function Receipts() {
             { label: "Almacén", value: confirmingReceipt.warehouse },
             { label: "Muelle", value: confirmingReceipt.dock },
           ]}
-          lines={confirmingReceipt.lines.map((l) => ({ sku: l.sku, qty: l.received }))}
-          canConfirm={confirmingReceipt.status !== "Confirmada" && confirmingReceipt.status !== "Programada"}
+          // Se recibe lo esperado: la API aún no tiene cantidades recibidas hasta confirmar.
+          lines={confirmingReceipt.lines.map((l) => ({ sku: l.sku, qty: l.received || l.expected }))}
+          canConfirm={confirmingReceipt.status !== "Confirmada"}
           onClose={() => setConfirmingCode(null)}
-          onConfirm={() => warehouseConsumer.confirmReceipt(confirmingReceipt.code)}
+          onConfirm={() => warehouseConsumer.confirmReceipt(confirmingReceipt.id)}
         />
       )}
       {incidentReason !== null && selected && (
@@ -420,7 +421,7 @@ export function Receipts() {
               setBusy(true);
               try {
                 await runConsumerAction(
-                  () => warehouseConsumer.reportReceiptIncident(selected.code, incidentReason),
+                  () => warehouseConsumer.reportReceiptIncident(selected.id, incidentReason),
                   setNotice,
                 );
                 setIncidentReason(null);

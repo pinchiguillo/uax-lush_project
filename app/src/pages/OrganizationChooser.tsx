@@ -4,15 +4,18 @@ import { Avatar, Badge, Icon, WarehouseBadge } from "../ui";
 import { sessionConsumer, useSession } from "../consumers/sessions";
 
 export function OrganizationChooser() {
-  const { user, organizations, activeOrgId } = useSession();
+  const { user, organizations, activeOrgId, invitations } = useSession();
   const navigate = useNavigate();
   const [notice, setNotice] = useState("");
+  const [name, setName] = useState("");
+  const run = (action: Promise<unknown>, done?: () => void) =>
+    action.then(done).catch((e) => setNotice(e instanceof Error ? e.message : "No se pudo completar la acción."));
 
   return (
     // Ya va dentro del Shell: sin cabecera, main ni pie propios.
     <div className="max-w-2xl mx-auto w-full py-8">
         <div className="panel p-8 bg-surface-raised border border-border rounded-xl shadow-sm">
-          <h1 className="text-2xl font-bold tracking-tight">Hola, {user.firstName}</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Hola, {user.firstName || user.name}</h1>
           <p className="muted mt-2 mb-6 text-sm">
             Elige la organización con la que vas a trabajar. Podrás cambiarla
             cuando quieras desde la barra superior. Selecciona una organización
@@ -69,6 +72,36 @@ export function OrganizationChooser() {
               </button>
             ))}
           </div>
+          {invitations.length > 0 && (
+            <div className="mt-6 space-y-2">
+              <h2 className="font-semibold text-base text-ink">Invitaciones pendientes</h2>
+              {invitations.map((i) => (
+                <div key={i.id} className="p-3 border border-border rounded-lg flex items-center gap-3">
+                  <span className="grow text-sm">{i.organization} · {i.role}</span>
+                  <button type="button" className="btn" onClick={() => void run(sessionConsumer.acceptInvitation(i.id))}>Aceptar</button>
+                  <button type="button" className="btn" onClick={() => void run(sessionConsumer.rejectInvitation(i.id))}>Rechazar</button>
+                </div>
+              ))}
+            </div>
+          )}
+          <form
+            className="mt-6 flex gap-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(sessionConsumer.createOrganization(name.trim()), () => navigate("/"));
+            }}
+          >
+            <input
+              className="input grow"
+              aria-label="Nombre de la organización"
+              placeholder="Nombre de la organización"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={120}
+              required
+            />
+            <button type="submit" className="btn btn-primary">Crear organización</button>
+          </form>
           {notice && (
             <p className="alert my-4 text-sm" role="alert">
               {notice}

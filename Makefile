@@ -62,7 +62,7 @@ TF_STATE_BUCKET ?=
 TF_DIR := infrastructure/terraform
 TF := terraform -chdir=$(TF_DIR)
 
-.PHONY: install up down clear update urls health tests build audit push publish deploy check-images tf-init check-state-bucket infra-env
+.PHONY: install up down clear update urls health tests build audit push publish deploy check-images tf-init check-state-bucket infra-env seed
 
 # Contraseñas de infrastructure/.env que se generan solas si faltan o están vacías.
 # POSTGRES_PASSWORD no: Postgres solo la lee al crear el volumen, y cambiarla dejaría
@@ -235,6 +235,10 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status
 
+seed: ## Crea la organización de demostración en la API que está levantada: make seed EMAIL=tu@correo
+	@[ -n "$(EMAIL)" ] || { echo "Falta EMAIL: make seed EMAIL=tu@correo"; exit 1; }
+	@$(COMPOSE_NOSECRET) exec -T api python manage.py seed_demo --email "$(EMAIL)"
+
 check-state-bucket:
 	@[ -n "$(TF_STATE_BUCKET)" ] || { echo "Falta TF_STATE_BUCKET (bucket S3 del estado de Terraform)"; exit 1; }
 
@@ -244,11 +248,11 @@ tf-init: check-state-bucket ## Inicializa Terraform con el estado remoto en S3
 # Imágenes de producción, etiquetadas lush-<servicio>:RELEASE, y estáticos (dist/) de
 # los proyectos sin imagen (app y auth). VITE_APP_URL y VITE_BACKOFFICE_URL son los únicos
 # destinos de auth; VITE_AUTH_URL, adonde mandan app y backoffice sin sesión; VITE_API_URL,
-# la API (opcional); VITE_COGNITO_*, el cliente público del pool. Una variable vacía en el
+# la API (obligatoria); VITE_COGNITO_*, el cliente público del pool. Una variable vacía en el
 # entorno pisa el .env de Vite, así que las de la sesión se exigen antes de compilar.
 VITE_BUILD_VARS = VITE_APP_URL=$(VITE_APP_URL) VITE_BACKOFFICE_URL=$(VITE_BACKOFFICE_URL) VITE_AUTH_URL=$(VITE_AUTH_URL) VITE_API_URL=$(VITE_API_URL) VITE_COGNITO_ENDPOINT=$(VITE_COGNITO_ENDPOINT) VITE_COGNITO_CLIENT_ID=$(VITE_COGNITO_CLIENT_ID)
 build: ## Construye las imágenes de producción (etapa prod) y los estáticos de app y auth
-	@$(foreach v,VITE_COGNITO_CLIENT_ID VITE_COGNITO_ENDPOINT VITE_AUTH_URL VITE_APP_URL VITE_BACKOFFICE_URL,$(if $($(v)),,echo "Falta $(v) en el .env de la raíz: sin ella el bundle no sabría autenticar."; exit 1;)) true
+	@$(foreach v,VITE_COGNITO_CLIENT_ID VITE_COGNITO_ENDPOINT VITE_AUTH_URL VITE_API_URL VITE_APP_URL VITE_BACKOFFICE_URL,$(if $($(v)),,echo "Falta $(v) en el .env de la raíz: sin ella el bundle no sabría autenticar."; exit 1;)) true
 	@for r in $(filter-out $(IMAGE_SERVICES),$(SERVICES)); do IFS=: read n d p <<< "$$r"; \
 		$(VITE_BUILD_VARS) npm --prefix $$d run build || exit 1; \
 	done

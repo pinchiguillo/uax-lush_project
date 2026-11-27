@@ -3,9 +3,10 @@ import type {
   ReceiptOrder,
   ShipmentOrder,
   TransferRecord,
-} from "../../types";
+} from "../../src/types";
+import type { Seed } from "./seed";
 
-export const receipts: ReceiptOrder[] = [
+export const receipts: Seed<ReceiptOrder>[] = [
   {
     code: "RC-2290",
     supplier: "Cartonajes del Henares, S.A.",
@@ -13,8 +14,8 @@ export const receipts: ReceiptOrder[] = [
     dock: "M-E2",
     eta: "Hoy, 12:35",
     status: "Confirmada",
-    palletsReceived: 8,
-    palletsExpected: 8,
+    linesReceived: 8,
+    linesExpected: 8,
     unitsReceived: 960,
     unitsExpected: 960,
     operator: "Lucía Martín",
@@ -45,8 +46,8 @@ export const receipts: ReceiptOrder[] = [
     dock: "M-E1",
     eta: "Hoy, 13:15",
     status: "En descarga",
-    palletsReceived: 4,
-    palletsExpected: 6,
+    linesReceived: 4,
+    linesExpected: 6,
     unitsReceived: 160,
     unitsExpected: 240,
     operator: "Ana Soler",
@@ -77,8 +78,8 @@ export const receipts: ReceiptOrder[] = [
     dock: "M-E3",
     eta: "Hoy, 13:40",
     status: "Control de calidad",
-    palletsReceived: 2,
-    palletsExpected: 2,
+    linesReceived: 2,
+    linesExpected: 2,
     unitsReceived: 118,
     unitsExpected: 120,
     operator: "Pablo Gil",
@@ -109,8 +110,8 @@ export const receipts: ReceiptOrder[] = [
     dock: "M-E1",
     eta: "Hoy, 15:00",
     status: "Programada",
-    palletsReceived: 0,
-    palletsExpected: 12,
+    linesReceived: 0,
+    linesExpected: 12,
     unitsReceived: 0,
     unitsExpected: 240,
     operator: "Marta Castro",
@@ -133,8 +134,8 @@ export const receipts: ReceiptOrder[] = [
     dock: "M-E1",
     eta: "Hoy, 16:30",
     status: "Incidencia",
-    palletsReceived: 1,
-    palletsExpected: 3,
+    linesReceived: 1,
+    linesExpected: 3,
     unitsReceived: 40,
     unitsExpected: 120,
     operator: "Diego Vidal",
@@ -158,8 +159,8 @@ export const receipts: ReceiptOrder[] = [
     dock: "M-E2",
     eta: "Hoy, 10:15",
     status: "Confirmada",
-    palletsReceived: 5,
-    palletsExpected: 5,
+    linesReceived: 5,
+    linesExpected: 5,
     unitsReceived: 500,
     unitsExpected: 500,
     operator: "Jorge Ruiz",
@@ -177,7 +178,7 @@ export const receipts: ReceiptOrder[] = [
   },
 ];
 
-export const shipments: ShipmentOrder[] = [
+export const shipments: Seed<ShipmentOrder>[] = [
   {
     code: "EX-8841",
     customer: "Alimentación Sierra Norte",
@@ -297,7 +298,7 @@ export const shipments: ShipmentOrder[] = [
   },
 ];
 
-export const cycleCounts: CycleCount[] = [
+export const cycleCounts: (Omit<Seed<CycleCount>, "discrepancies"> & { discrepancies: Seed<CycleCount["discrepancies"][number]>[] })[] = [
   {
     code: "CT-0109",
     warehouse: "MAD-01",
@@ -457,7 +458,7 @@ export const transferSeed = [
   },
 ];
 
-export const transfersList: TransferRecord[] = [
+export const transfersList: Seed<TransferRecord>[] = [
   {
     code: "TR-0418",
     origin: "VLC-03",

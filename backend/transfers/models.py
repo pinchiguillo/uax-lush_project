@@ -1,7 +1,9 @@
 from uuid import uuid4
 
+from django.conf import settings
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 
 from catalog.models import Product
 from warehouses.models import Dock, Location, Warehouse
@@ -29,6 +31,12 @@ class Transfer(models.Model):
     inbound_dock = models.ForeignKey(Dock, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     carrier = models.CharField(max_length=80, blank=True)
     vehicle_type = models.CharField(max_length=40, blank=True)
+    instructions = models.TextField(blank=True)
+    # Lo rellena perform_create.
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
         constraints = [

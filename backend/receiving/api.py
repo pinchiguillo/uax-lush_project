@@ -40,9 +40,10 @@ class ReceptionSerializer(DocumentSerializer):
     class Meta:
         model = Reception
         fields = [
-            "uuid", "warehouse", "code", "supplier", "dock", "expected_at", "status", "incident_reason", "lines",
+            "uuid", "warehouse", "code", "supplier", "dock", "expected_at", "status", "incident_reason",
+            "asn", "carrier", "received_at", "received_by", "lines",
         ]
-        read_only_fields = ["status", "incident_reason"]
+        read_only_fields = ["status", "incident_reason", "received_at", "received_by"]
         # El UNIQUE (almacén, código) lo prueba UuidSerializer y lo informa en `code`; el validador de DRF lo daría como non_field.
         validators = []
 

@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from catalog.models import Product
 from inventory.models import ZERO
-from warehouses.models import Location, Warehouse
+from warehouses.models import Dock, Location, Warehouse
 
 
 class OrderStatus(models.TextChoices):
@@ -27,6 +27,13 @@ class Order(models.Model):
     cutoff_at = models.DateTimeField()
     destination_address = models.TextField()
     tracking_reference = models.CharField(max_length=60, blank=True)
+    customer = models.CharField(max_length=120, blank=True)
+    carrier = models.CharField(max_length=80, blank=True)
+    service = models.CharField(max_length=40, blank=True)
+    notes = models.TextField(blank=True)
+    dock = models.ForeignKey(Dock, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    # Lo rellena OrderService.ship.
+    shipped_at = models.DateTimeField(null=True, blank=True)
     # De dónde vino el pedido y el identificador que tenía allí. Vacío en los pedidos manuales.
     channel = models.CharField(max_length=30, blank=True)
     external_id = models.CharField(max_length=80, blank=True)

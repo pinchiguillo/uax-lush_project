@@ -3,6 +3,8 @@ export type StockStatus = "out" | "low" | "ok" | "blocked";
 export type BadgeTone = "neutral" | "success" | "warning" | "danger" | "primary";
 
 export interface InventoryItem {
+  // uuid del producto (no del stock-item: ver warehouse.ts).
+  id: string;
   sku: string;
   name: string;
   cat: string;
@@ -16,9 +18,11 @@ export interface InventoryItem {
   o: [number, number, number];
   ean: string;
   unitCost?: number;
+  imageUrl?: string;
 }
 
 export interface WarehouseSummary {
+  id: string;
   code: string;
   n: number;
   name: string;
@@ -76,6 +80,7 @@ export interface MovementRecord {
 export type LotStatus = "urgent" | "warning" | "ok" | "blocked";
 
 export interface LotRecord {
+  id: string;
   lot: string;
   sku: string;
   itemName: string;
@@ -91,6 +96,8 @@ export interface LotRecord {
   status: LotStatus;
   supplier: string;
   coldChain: boolean;
+  // Retención abierta del lote: sin ella no se puede liberar.
+  assignmentId?: string;
 }
 
 export type ReceiptStatus =
@@ -101,14 +108,15 @@ export type ReceiptStatus =
   | "Confirmada";
 
 export interface ReceiptOrder {
+  id: string;
   code: string;
   supplier: string;
   warehouse: string;
   dock: string;
   eta: string;
   status: ReceiptStatus;
-  palletsReceived: number;
-  palletsExpected: number;
+  linesReceived: number;
+  linesExpected: number;
   unitsReceived: number;
   unitsExpected: number;
   operator: string;
@@ -132,6 +140,7 @@ export type ShipmentStatus =
   | "Expedido";
 
 export interface ShipmentOrder {
+  id: string;
   code: string;
   customer: string;
   destinationCity: string;
@@ -156,6 +165,7 @@ export type CountStatus =
   | "Aprobado";
 
 export interface CycleCount {
+  id: string;
   code: string;
   warehouse: string;
   zone: string;
@@ -167,6 +177,7 @@ export interface CycleCount {
   locationsCounted: number;
   netDiff: number;
   discrepancies: {
+    id: string;
     sku: string;
     name: string;
     location: string;
@@ -177,6 +188,7 @@ export interface CycleCount {
 }
 
 export interface TransferRecord {
+  id: string;
   lines?: { sku: string; qty: number; location: string }[];
   code: string;
   origin: string;
@@ -223,17 +235,6 @@ export interface ScheduledExport {
   active: boolean;
 }
 
-export interface WarehouseBenchmark {
-  receptionTime: string;
-  productivity: string;
-}
-
-export interface ReportRecommendation {
-  id: string;
-  title: string;
-  detail: string;
-}
-
 export interface PlanSummary {
   name: string;
   description: string;
@@ -259,6 +260,9 @@ export interface SessionState {
   activeOrgId: string;
   organizations: import("../ui").ShellOrganization[];
   brand: import("../ui").BrandConfig;
+  invitations: { id: string; organization: string; role: string }[];
+  // Falso hasta que /api/me responde: evita mostrar el selector vacío mientras carga.
+  loaded: boolean;
 }
 
 export interface OperationalPolicy {
@@ -293,3 +297,13 @@ export interface WarehouseSettings {
 
 export interface VehicleType { name: string; palletCapacity: number | null }
 export interface ReportPeriod { days: number; label: string }
+
+// Analítica de informes: los almacenes van por uuid; el motivo de merma, tal como lo manda la API.
+export interface Analytics {
+  days: number;
+  rotationDays: number | null;
+  abc: { cls: string; products: number; exitLinesPct: number; locations: number; accuracyPct: number | null }[];
+  shrinkage: { reason: string; warehouse: string; incidents: number; units: number; value: number }[];
+  warehouses: Record<string, { receptionDelayMinutes: number | null; shipped: number; shippedPerDay: number }>;
+}
+export interface Person { id: string; name: string; job: string; role: string; wh: string[]; last: string }

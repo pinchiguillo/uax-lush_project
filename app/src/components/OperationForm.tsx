@@ -80,16 +80,13 @@ export function OperationForm({
             ))}
           </select>
         </label>
-        <label className="form-field">
-          {kind === "receipt" ? "Unidades recibidas" : "Unidades contadas"}
-          <input
-            name="qty"
-            type="number"
-            min={kind === "receipt" ? 1 : 0}
-            step="1"
-            required
-          />
-        </label>
+        {/* Un recuento cuenta el pasillo del artículo: las cantidades se registran después. */}
+        {kind === "receipt" && (
+          <label className="form-field">
+            Unidades recibidas
+            <input name="qty" type="number" min={1} step="1" required />
+          </label>
+        )}
         {kind === "receipt" && (
           <>
             {[

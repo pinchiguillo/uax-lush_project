@@ -7,11 +7,13 @@ from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
 from common.api import OrgViewSet, UuidSerializer
+from common.errors import DomainError
 from common.permissions import require_role
 from inventory.models import StockItem
 from inventory.services import StockSvc
 from organizations.models import OrgRole
-from organizations.services import audit
+from organizations.services import audit, lock_organization
+from staff.plans import limits
 
 from .models import Dock, DockDirection, Location, Warehouse, Zone
 
@@ -20,6 +22,12 @@ def check_inbound_dock(dock, warehouse, field: str = "dock"):
     """El muelle de una entrada debe ser de entrada y estar en el almacén que recibe."""
     if dock is not None and (dock.direction != DockDirection.INBOUND or dock.warehouse_id != warehouse.pk):
         raise serializers.ValidationError({field: ["The dock must be an inbound dock of the receiving warehouse."]})
+
+
+def check_outbound_dock(dock, warehouse, field: str = "dock"):
+    """El muelle de una salida debe ser de salida y estar en el almacén que envía."""
+    if dock is not None and (dock.direction != DockDirection.OUTBOUND or dock.warehouse_id != warehouse.pk):
+        raise serializers.ValidationError({field: ["The dock must be an outbound dock of the shipping warehouse."]})
 
 
 class WarehouseLayoutSerializer(UuidSerializer):
@@ -88,6 +96,15 @@ class WarehouseViewSet(OrgViewSet):
     write_role = OrgRole.ADMINISTRATOR
     queryset = Warehouse.objects.order_by("code")
     serializer_class = WarehouseSerializer
+
+    def perform_create(self, serializer):
+        require_role(self.request, self.write_role)
+        with transaction.atomic():
+            org = lock_organization(self.request.access.organization.pk)
+            # Cuentan también los inactivos: desactivar uno no libera su plaza.
+            if Warehouse.objects.filter(organization=org).count() >= limits(org)["max_warehouses"]:
+                raise DomainError("The plan's limit of warehouses has been reached.")
+            super().perform_create(serializer)
 
     # El rol del recurso (ADMINISTRATOR) es para el alta y los datos del almacén; el plano y los avisos los ajusta un MANAGER.
     @extend_schema(request=WarehouseLayoutSerializer, responses={200: WarehouseSerializer})

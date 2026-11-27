@@ -1,6 +1,7 @@
-import type { InventoryItem, LotRecord, MovementRecord } from "../../types";
+import type { InventoryItem, LotRecord, MovementRecord } from "../../src/types";
+import type { Seed } from "./seed";
 
-export const items: InventoryItem[] = [
+export const items: Seed<InventoryItem>[] = [
   {
     sku: "FS-500-TR",
     name: "Film estirable transparente 500 mm",
@@ -343,7 +344,7 @@ export function relativeIsoDate(offsetDays: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export const lots: LotRecord[] = [
+export const lots: Seed<LotRecord>[] = [
   {
     lot: "LT-2603-F1",
     sku: "AD-TER-25",

@@ -16,6 +16,7 @@ from common.api import OrgViewSet, UuidRelatedField, UuidSerializer
 from common.errors import DomainError
 from common.permissions import require_role
 from organizations.models import OrgRole
+from warehouses.api import check_outbound_dock
 from warehouses.models import Warehouse
 
 from .models import Order, OrderLine, OrderStatus
@@ -46,9 +47,16 @@ class OrderSerializer(UuidSerializer):
         model = Order
         fields = [
             "uuid", "warehouse", "code", "status", "cutoff_at", "destination_address",
-            "tracking_reference", "channel", "external_id", "created_at",
+            "tracking_reference", "customer", "carrier", "service", "notes", "dock", "shipped_at",
+            "channel", "external_id", "created_at",
         ]
-        read_only_fields = ["status", "created_at"]
+        read_only_fields = ["status", "shipped_at", "created_at"]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        warehouse = attrs.get("warehouse") or self.instance.warehouse
+        check_outbound_dock(attrs.get("dock", getattr(self.instance, "dock", None)), warehouse)
+        return attrs
 
     @transaction.atomic
     def update(self, instance, validated_data):
@@ -85,7 +93,7 @@ class PickingSerializer(serializers.Serializer):
 
 
 class ShipSerializer(serializers.Serializer):
-    tracking_reference = serializers.CharField(max_length=60)
+    tracking_reference = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
 
 
 class OrderViewSet(OrgViewSet):

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Badge, Button, Panel } from "../ui";
-import { useSession } from "../consumers/sessions";
+import { sessionConsumer, useSession } from "../consumers/sessions";
+import { ImageUpload } from "./ImageUpload";
 import {
   canManageGeneralSettings, LegalValidationError, useWarehouse, warehouseConsumer,
 } from "../consumers/warehouse";
@@ -15,6 +16,7 @@ export function GeneralSettings() {
 }
 
 function GeneralSettingsForm() {
+  const { brand } = useSession();
   const { settings, legalProfile, legalRequirementsSpec: spec, pickingMethods } = useWarehouse();
   const [draft, setDraft] = useState<Settings>(() => ({ ...structuredClone(settings), billingEmail: legalProfile.pendingBillingEmail ?? settings.billingEmail }));
   const [version, setVersion] = useState(legalProfile.version);
@@ -23,7 +25,6 @@ function GeneralSettingsForm() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [requestKind, setRequestKind] = useState<"identity" | "privacy" | null>(null);
-  const [proposeIdentity, setProposeIdentity] = useState(true);
   const [identity, setIdentity] = useState({ legalName: settings.legalName, taxId: settings.taxId });
   const [reason, setReason] = useState("");
   const stale = version !== legalProfile.version;
@@ -99,6 +100,16 @@ function GeneralSettingsForm() {
         <Button disabled={busy || stale || legalProfile.requests.some((request) => request.kind === "identity")} onClick={() => { setRequestKind("identity"); setRequestErrors({}); setReason(""); }}>Solicitar cambio fiscal</Button>
       </div>
     </Panel>
+    <Panel title="Logo">
+      <div className="p-6 space-y-4">
+        {brand.logo ? <img src={brand.logo} alt="Logo de la organización" className="max-h-24" /> : <p className="muted">Sin logo.</p>}
+        <ImageUpload label="Subir logo (PNG, JPEG o WebP, máx. 2 MB)" onUpload={sessionConsumer.uploadLogo.bind(sessionConsumer)} />
+        {brand.logo && <Button disabled={busy} onClick={async () => {
+          setBusy(true); setMessage("");
+          try { await sessionConsumer.removeLogo(); } catch (error) { failed(error); } finally { setBusy(false); }
+        }}>Quitar logo</Button>}
+      </div>
+    </Panel>
     <Panel title="Privacidad de las personas">
       <div className="p-6 space-y-4">
         <p>{spec.privacy.summary}</p>
@@ -113,7 +124,7 @@ function GeneralSettingsForm() {
       <form noValidate className="p-6 space-y-4" onSubmit={async (event) => {
         event.preventDefault(); setBusy(true); setRequestErrors({}); setMessage("");
         try {
-          await warehouseConsumer.requestLegalChange({ organizationId: legalProfile.organizationId, expectedVersion: version, kind: requestKind, reason, proposedIdentity: requestKind === "identity" && proposeIdentity ? identity : undefined });
+          await warehouseConsumer.requestLegalChange({ organizationId: legalProfile.organizationId, expectedVersion: version, kind: requestKind, reason, proposedIdentity: requestKind === "identity" ? identity : undefined });
           setVersion(warehouseConsumer.getSnapshot().legalProfile.version);
           setRequestKind(null); setReason("");
           setMessage("Solicitud registrada como pendiente de revisión. Los datos vigentes se mantienen.");
@@ -122,9 +133,7 @@ function GeneralSettingsForm() {
         <fieldset disabled={busy} className="space-y-4">
           <legend className="sr-only">Datos de la solicitud</legend>
           {requestKind === "identity" && <>
-            <label><input type="checkbox" checked={proposeIdentity} onChange={(event) => setProposeIdentity(event.target.checked)} /> Proponer una razón social y un NIF de entidad español</label>
-            <p className="muted">Para un cambio de país o un tipo de identificación diferente, desmarca la opción y explica el cambio sin adjuntar documentos personales.</p>
-            {proposeIdentity && spec.fields.filter((field) => field.key === "legalName" || field.key === "taxId").map((field) => <label className="form-field" key={field.key}>
+            {spec.fields.filter((field) => field.key === "legalName" || field.key === "taxId").map((field) => <label className="form-field" key={field.key}>
               {field.label} propuesta
               <input value={identity[field.key as keyof typeof identity]} maxLength={field.maxLength} onChange={(event) => setIdentity((current) => ({ ...current, [field.key]: event.target.value }))} aria-invalid={!!requestErrors[field.key]} aria-describedby={`request-${field.key}-error`} />
               <small id={`request-${field.key}-error`}>{requestErrors[field.key]}</small>

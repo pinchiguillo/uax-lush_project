@@ -402,7 +402,7 @@ export function Lots() {
                     try {
                       await runConsumerAction(
                         () =>
-                          warehouseConsumer.assignLotToPicking(selected.lot),
+                          warehouseConsumer.assignLotToPicking(selected.id, selected.warehouse),
                         setNotice,
                       );
                     } finally {
@@ -412,6 +412,25 @@ export function Lots() {
                 >
                   Asignar a picking hoy
                 </Button>
+                {selected.assignmentId && (
+                  <Button
+                    disabled={busy}
+                    onClick={async () => {
+                      if (busy) return;
+                      setBusy(true);
+                      try {
+                        await runConsumerAction(
+                          () => warehouseConsumer.releaseLotAssignment(selected.assignmentId!),
+                          setNotice,
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Liberar reserva
+                  </Button>
+                )}
                 <Button
                   disabled={busy || selected.qty === 0}
                   onClick={async () => {
@@ -426,7 +445,8 @@ export function Lots() {
                       await runConsumerAction(
                         () =>
                           warehouseConsumer.blockOrWithdrawLotItem(
-                            selected.lot,
+                            selected.id,
+                            selected.warehouse,
                           ),
                         setNotice,
                       );
@@ -468,7 +488,7 @@ export function Lots() {
           ]}
           lines={[{ sku: selected.sku, qty: selected.qty }]}
           onClose={() => setConfirmWithdraw(false)}
-          onConfirm={() => warehouseConsumer.blockOrWithdrawLotItem(selected.lot)}
+          onConfirm={() => warehouseConsumer.blockOrWithdrawLotItem(selected.id, selected.warehouse)}
         />
       )}
       <ActionModal notice={notice} onClose={() => setNotice("")} />

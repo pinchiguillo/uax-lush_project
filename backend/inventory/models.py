@@ -185,6 +185,7 @@ class AdjustmentReason(models.TextChoices):
     COUNT_ERROR = "COUNT_ERROR"
     DAMAGE = "DAMAGE"
     LOSS = "LOSS"
+    EXPIRED = "EXPIRED"
     OTHER = "OTHER"
 
 
@@ -218,6 +219,27 @@ class StockAdjustment(models.Model):
                 violation_error_message="The adjustment cannot be zero."),
             models.CheckConstraint(condition=~Q(justification=""), name="adjustment_justification_not_blank",
                 violation_error_message="The adjustment needs a justification."),
+        ]
+
+
+class LotAssignment(models.Model):
+    """Retención de un lote: reserva lo disponible de una fila de stock hasta que se libera."""
+
+    uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
+    stock_item = models.ForeignKey(StockItem, on_delete=models.PROTECT, related_name="assignments")
+    quantity = models.DecimalField(max_digits=14, decimal_places=3)
+    assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(default=timezone.now)
+    released_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(quantity__gt=0), name="lotassignment_quantity_positive",
+                violation_error_message="The quantity must be greater than zero."),
+            models.UniqueConstraint(
+                fields=["stock_item"], condition=Q(released_at__isnull=True), name="lotassignment_one_open_per_item",
+                violation_error_message="The stock row already has an open hold.",
+            ),
         ]
 
 

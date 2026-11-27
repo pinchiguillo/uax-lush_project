@@ -7,11 +7,15 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
-from common.api import OrgViewSet, UuidSerializer
+from common.api import OrgViewSet, UuidRelatedField, UuidSerializer
+from common.permissions import require_role
 from common.images import clear_image, delete_after_commit, replace_image
 from common.storage import signed_url
-from organizations.models import OrgRole
+from inventory.api import LotAssignmentSerializer
+from inventory.lots import LotSvc
+from organizations.models import ROLE_LEVEL, OrgRole
 from organizations.services import audit
+from warehouses.models import Warehouse
 
 from .models import Category, Lot, Product, Supplier
 
@@ -33,7 +37,8 @@ class ProductSerializer(UuidSerializer):
 
     class Meta:
         model = Product
-        fields = ["uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "image_url"]
+        fields = ["uuid", "sku", "ean", "name", "category", "supplier", "abc_class", "unit_cost", "units_per_pallet", "unit_weight_kg",
+                  "image_url"]
 
     def get_image_url(self, product) -> str | None:
         return signed_url(product.image.name) if product.image else None
@@ -94,10 +99,64 @@ class ProductViewSet(OrgViewSet):
         return Response(status=204)
 
 
+class LotWarehouseSerializer(serializers.Serializer):
+    warehouse = UuidRelatedField(queryset=Warehouse.objects.all())
+
+
+class FefoSerializer(serializers.Serializer):
+    # Sin almacén, todos aquellos donde quien pide es operario.
+    warehouse = UuidRelatedField(queryset=Warehouse.objects.all(), required=False)
+
+
 class LotViewSet(OrgViewSet):
     write_role = OrgRole.MANAGER
     queryset = Lot.objects.select_related("product").order_by("id")
     serializer_class = LotSerializer
+
+    def _warehouse(self, request, role):
+        body = LotWarehouseSerializer(data=request.data, context=self.get_serializer_context())
+        body.is_valid(raise_exception=True)
+        warehouse = body.validated_data["warehouse"]
+        require_role(request, role, warehouse)
+        return warehouse
+
+    @extend_schema(request=LotWarehouseSerializer, responses={201: LotAssignmentSerializer(many=True)})
+    @action(detail=True, methods=["post"])
+    def assign(self, request, uuid=None):
+        lot = self.get_object()
+        holds = LotSvc().assign(self._warehouse(request, OrgRole.OPERATOR), [lot], request.user)
+        return Response(LotAssignmentSerializer(holds, many=True).data, status=201)
+
+    @extend_schema(request=FefoSerializer, responses={201: LotAssignmentSerializer(many=True)})
+    @action(detail=False, methods=["post"])
+    def fefo(self, request):
+        body = FefoSerializer(data=request.data, context=self.get_serializer_context())
+        body.is_valid(raise_exception=True)
+        if "warehouse" in body.validated_data:
+            warehouses = [body.validated_data["warehouse"]]
+            require_role(request, OrgRole.OPERATOR, warehouses[0])
+        else:
+            access = request.access
+            warehouses = list(Warehouse.objects.filter(
+                organization=access.organization, pk__in=access.visible_warehouse_ids()
+            ).order_by("pk"))
+            warehouses = [w for w in warehouses if access.level(w.pk) >= ROLE_LEVEL[OrgRole.OPERATOR]]
+        holds = LotSvc().fefo(warehouses, request.user)
+        return Response(LotAssignmentSerializer(holds, many=True).data, status=201)
+
+    @extend_schema(request=LotWarehouseSerializer, responses={200: LotSerializer})
+    @action(detail=True, methods=["post"])
+    def block(self, request, uuid=None):
+        lot = self.get_object()
+        LotSvc().block(lot, self._warehouse(request, OrgRole.OPERATOR), request.user)
+        return Response(self.get_serializer(lot).data)
+
+    @extend_schema(request=LotWarehouseSerializer, responses={200: LotSerializer})
+    @action(detail=True, methods=["post"])
+    def withdraw(self, request, uuid=None):
+        lot = self.get_object()
+        LotSvc().withdraw(lot, self._warehouse(request, OrgRole.MANAGER), request.user)
+        return Response(self.get_serializer(lot).data)
 
 
 router = SimpleRouter(trailing_slash=False)

@@ -1,5 +1,6 @@
 """Recepciones: confirmar crea el stock de cada línea y una incidencia la deja sin confirmar."""
 from django.db import transaction
+from django.utils import timezone
 
 from common.errors import DomainError
 from inventory.services import StockSvc
@@ -38,7 +39,9 @@ class ReceptionSvc:
             line.putaway_location = entry["putaway_location"]
             line.save(update_fields=["received_qty", "lot_code", "expires_at", "putaway_location"])
         locked.status = ReceptionStatus.RECEIVED
-        locked.save(update_fields=["status"])
+        locked.received_at = timezone.now()
+        locked.received_by = actor
+        locked.save(update_fields=["status", "received_at", "received_by"])
         # La auditoría bloquea AuditHead, así que va la última, después de los bloqueos de stock.
         audit("reception.confirm", locked, actor, locked.warehouse.organization, warehouse_id=locked.warehouse_id)
         return locked

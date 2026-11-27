@@ -171,6 +171,13 @@ class LegalChangeTests(PeopleTestCase):
         self.assertEqual(self.client.post(f"{url}/reject?status=PENDING", {"reason": "x"}, format="json").status_code, 409)
         self.assertEqual(self.entries(), [("account.legal_change_approved", "Acme", "documentación ok")])
 
+    def test_backoffice_sees_proposed(self):
+        proposed = {"legal_name": "Nueva SL", "tax_id": "B12345674"}
+        LegalChangeRequest.objects.create(organization=self.acme, kind="IDENTITY", reason="x",
+                                          requested_by=self.person, proposed=proposed)
+        body = self.client.get("/api/backoffice/legal-change-requests").json()
+        self.assertEqual(body["results"][0]["proposed"], proposed)
+
     def test_billing_rejects_with_its_reason(self):
         change = LegalChangeRequest.objects.create(organization=self.acme, kind="PRIVACY", reason="otro DPO",
                                                    requested_by=self.person)

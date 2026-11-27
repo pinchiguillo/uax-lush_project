@@ -107,11 +107,14 @@ class OrganizationSettings(models.Model):
     legal_name = models.CharField(max_length=160, blank=True)
     tax_id = models.CharField(max_length=30, blank=True)
     fiscal_address = models.CharField(max_length=200, blank=True)
+    address_line2 = models.CharField(max_length=160, blank=True)
     postal_code = models.CharField(max_length=12, blank=True)
     city = models.CharField(max_length=80, blank=True)
     province = models.CharField(max_length=80, blank=True)
     billing_email = models.EmailField(blank=True)
     privacy_email = models.EmailField(blank=True)
+    billing_contact_name = models.CharField(max_length=120, blank=True)
+    country_code = models.CharField(max_length=2, default="ES")
     cutoff_time = models.TimeField(default=time(13, 0))
     picking_policy = models.CharField(max_length=4, choices=PickingPolicy, default=PickingPolicy.FEFO)
     version = models.PositiveIntegerField(default=1)
@@ -152,3 +155,15 @@ class LegalChangeRequest(models.Model):
     )
     decided_at = models.DateTimeField(null=True, blank=True)
     decision_reason = models.TextField(blank=True)
+    # Lo que se pide cambiar: {legal_name, tax_id} en IDENTITY y {} en PRIVACY.
+    proposed = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "kind"],
+                condition=Q(status="PENDING"),
+                name="legalchange_one_pending_per_org_kind",
+                violation_error_message="There is already a pending request of this kind.",
+            ),
+        ]

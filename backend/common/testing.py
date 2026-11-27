@@ -8,6 +8,7 @@ from django.test import TransactionTestCase
 from accounts.models import User
 from catalog.models import Lot, Product
 from organizations.models import Membership, Organization, WarehouseAccess
+from staff.models import OrganizationAccount
 from warehouses.models import Location, Warehouse, Zone, ZoneType
 
 
@@ -17,6 +18,11 @@ def make_organization(name: str = "Org") -> Organization:
 
 def make_user(username: str = "ana") -> User:
     return User.objects.create(username=username)
+
+
+def set_plan(organization: Organization, plan: str) -> None:
+    """Cambia el plan de la cuenta de la organización (los límites salen de él)."""
+    OrganizationAccount.objects.filter(organization=organization).update(plan=plan)
 
 
 def make_member(user: User, organization: Organization, role: str, warehouses: dict | None = None) -> Membership:

@@ -391,7 +391,7 @@ export function Shipments() {
         lines={shipmentLines[confirmingShipment.code] ?? []}
         canConfirm={confirmingShipment.status === pendingShipment.status}
         onClose={() => setPendingShipment(null)}
-        onConfirm={() => warehouseConsumer.advanceShipment(confirmingShipment.code)}
+        onConfirm={() => warehouseConsumer.advanceShipment(confirmingShipment.id)}
       />}
       <ActionModal notice={notice} onClose={() => setNotice("")} />
     </>

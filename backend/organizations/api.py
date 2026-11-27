@@ -21,13 +21,15 @@ from common.api import OrgAutoSchema, OrgViewSet, UuidSerializer, UuidViewSet
 from common.images import clear_image, replace_image
 from common.permissions import OrganizationMember, require_role
 from common.storage import signed_url
+from staff.plans import PROVINCES
 from warehouses.models import Warehouse
 
 from .models import (
-    ROLE_LEVEL, Invitation, InvitationStatus, LegalChangeRequest, Membership, Organization, OrganizationSettings,
+    ROLE_LEVEL, Invitation, InvitationStatus, LegalChangeKind, LegalChangeRequest, Membership, Organization, OrganizationSettings,
     OrgRole, WarehouseRole,
 )
 from .services import AccessSvc, audit
+from .validators import nif_error, normalize_tax_id
 
 ADMIN = OrgRole.ADMINISTRATOR
 
@@ -445,10 +447,13 @@ class SettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = OrganizationSettings
         exclude = ["id", "organization"]
-        # Los datos legales cambian con una LegalChangeRequest que resuelve el staff (#58).
-        read_only_fields = [
-            "legal_name", "tax_id", "fiscal_address", "postal_code", "city", "province", "privacy_email",
-        ]
+        # La identidad legal cambia con una LegalChangeRequest que resuelve el staff (#58).
+        read_only_fields = ["legal_name", "tax_id", "country_code"]
+
+    def validate_province(self, value):
+        if value and value not in PROVINCES:
+            raise serializers.ValidationError("Unknown province.")
+        return value
 
 
 class OrganizationSettingsView(RequireAdmin, APIView):
@@ -470,8 +475,35 @@ class OrganizationSettingsView(RequireAdmin, APIView):
 class LegalChangeRequestSerializer(UuidSerializer):
     class Meta:
         model = LegalChangeRequest
-        fields = ["uuid", "kind", "reason", "status", "created_at", "decided_by", "decided_at", "decision_reason"]
+        fields = [
+            "uuid", "kind", "reason", "proposed", "status", "created_at", "decided_by", "decided_at", "decision_reason",
+        ]
         read_only_fields = ["status", "created_at", "decided_by", "decided_at", "decision_reason"]
+
+    def validate(self, attrs):
+        proposed = attrs.get("proposed", {})
+        if attrs["kind"] == LegalChangeKind.PRIVACY:
+            if proposed:
+                raise serializers.ValidationError({"proposed": "A privacy request takes no proposed data."})
+        else:
+            attrs["proposed"] = self._identity(proposed)
+        return super().validate(attrs)
+
+    @staticmethod
+    def _identity(proposed) -> dict:
+        errors = {}
+        if not isinstance(proposed, dict) or set(proposed) != {"legal_name", "tax_id"}:
+            raise serializers.ValidationError({"proposed": "Send exactly legal_name and tax_id."})
+        legal_name, tax_id = proposed["legal_name"], proposed["tax_id"]
+        if not isinstance(legal_name, str) or not legal_name.strip() or len(legal_name.strip()) > 160:
+            errors["legal_name"] = "Enter a legal name of up to 160 characters."
+        if not isinstance(tax_id, str) or len(tax_id) > 30:
+            errors["tax_id"] = "Enter a tax ID of up to 30 characters."
+        elif error := nif_error(tax_id):
+            errors["tax_id"] = error
+        if errors:
+            raise serializers.ValidationError({"proposed": errors})
+        return {"legal_name": legal_name.strip(), "tax_id": normalize_tax_id(tax_id)}
 
     decided_by = serializers.SlugRelatedField(slug_field="uuid", read_only=True)
 
