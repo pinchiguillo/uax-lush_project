@@ -4,6 +4,7 @@ import {
   ForgotPassword,
   ForgotPasswordSent,
   Login,
+  Logout,
   Mfa,
   Register,
   ResetPassword,
@@ -15,6 +16,7 @@ export function App() {
     <Routes>
       <Route path="/" element={<Navigate to="/login" replace />} />
       <Route path="/login" element={<Login />} />
+      <Route path="/logout" element={<Logout />} />
       <Route path="/register" element={<Register />} />
       <Route path="/mfa" element={<Mfa />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />

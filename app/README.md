@@ -30,9 +30,3 @@ If you are developing a production application, we recommend enabling type-aware
 ```
 
 See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
-
-## Sesión en desarrollo
-
-En `npm run dev` (nunca en producción) la app inicia sesión sola contra cognito-local (`http://localhost:9102`)
-con el usuario definido en tu `app/.env` mediante `VITE_DEV_COGNITO_USERNAME` y `VITE_DEV_COGNITO_PASSWORD`.
-Los valores no se versionan: pídelos al equipo o créalos en cognito-local.

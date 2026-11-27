@@ -42,6 +42,16 @@ describe("http", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it("401_with_fresh_token_rejects_with_ApiError_without_retry", async () => {
+    const { http, fetch, onUnauthorized } = setup(json({}, 401));
+    onUnauthorized.mockImplementation(() => { throw new Error("No se ha podido validar la sesión"); });
+    const error = await http.request("GET", "/x/").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ status: 401, message: "No se ha podido validar la sesión" });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("retries_collision_409_three_times", async () => {
     vi.useFakeTimers();
     const collision = () => json({ detail: "The operation collided with another one; retry it." }, 409);

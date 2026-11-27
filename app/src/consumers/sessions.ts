@@ -9,8 +9,6 @@ import * as session from "./session";
 const ACTIVE_ORG_KEY = "estiba-active-org";
 // Clave de la sesión simulada anterior: solo se borra al salir.
 const LEGACY_SESSION_KEY = "estiba-session-v1";
-// El login vive en auth/: al cerrar sesión se vuelve allí.
-export const AUTH_URL = import.meta.env.VITE_AUTH_URL || "http://localhost:5192/login";
 
 // Sin sesión hasta que la API entregue la persona y sus organizaciones.
 let sessionSnapshot: SessionState = {

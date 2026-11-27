@@ -38,8 +38,13 @@ Solo existe en cognito-local.
 - No: SRP (el cliente tiene que usar `USER_PASSWORD_AUTH`), hosted UI, proveedores
   externos ni envío de correos.
 
-Las altas nuevas quedan `UNCONFIRMED`. El código de confirmación sale en
-`docker compose -f infrastructure/compose.yml logs cognito-local`.
+Las altas nuevas quedan `UNCONFIRMED`. El código de confirmación del alta y el de
+recuperación de contraseña salen en `docker compose -f infrastructure/compose.yml logs cognito-local`.
+
+`auth/` usa estas operaciones con `fetch`: `InitiateAuth` (`USER_PASSWORD_AUTH` y
+`REFRESH_TOKEN_AUTH`), `RespondToAuthChallenge`, `ForgotPassword`, `ConfirmForgotPassword`,
+`SignUp`, `ConfirmSignUp` y `RevokeToken`. No usa `GlobalSignOut` (cognito-local no lo tiene).
+La 5.3.0 sí trae `/oauth2`, pero no se usa: el cliente no tiene `CallbackURLs`.
 
 ## Datos
 

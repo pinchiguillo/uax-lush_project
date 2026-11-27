@@ -1,12 +1,23 @@
 import { useState } from "react";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Button } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
-import { useAuth } from "../consumers/auth";
+import { authConsumer, useAuth } from "../consumers/auth";
+import { CognitoError } from "../consumers/cognito";
+import { useHandoff } from "./useHandoff";
 
 export function Mfa() {
   const { security } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { search, deliver } = useHandoff();
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
+
+  // Solo se entra tras un reto de login: sin él no hay nada que verificar.
+  if (location.state?.challenge !== "SOFTWARE_TOKEN_MFA") {
+    return <Navigate to={{ pathname: "/login", search }} replace />;
+  }
 
   return (
     <AuthLayout>
@@ -22,10 +33,13 @@ export function Mfa() {
             setError(`Introduce los ${security.mfaDigits} dígitos numéricos del código.`);
             return;
           }
-          const appUrl =
-            (import.meta as { env?: Record<string, string> }).env?.VITE_APP_URL ||
-            "http://localhost:5190";
-          window.location.href = appUrl;
+          authConsumer.respondChallenge(code).then(deliver, (err) => {
+            // Sin reto en memoria (recarga) o con session caducada hay que volver a empezar.
+            if (err instanceof CognitoError && ["NoChallenge", "NotAuthorizedException"].includes(err.code)) {
+              return navigate({ pathname: "/login", search }, { replace: true });
+            }
+            setError(err instanceof Error ? err.message : "No se ha podido verificar el código.");
+          });
         }}
       >
         {error && <p className="alert mb-4" role="alert">{error}</p>}

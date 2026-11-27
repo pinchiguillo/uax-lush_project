@@ -135,8 +135,10 @@ describe("sessionConsumer", () => {
     const s = await fresh();
     store.set("estiba-active-org", "o1");
     store.set("estiba-session-v1", "{}");
-    vi.stubGlobal("window", { location: { assign: vi.fn() } });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { assign, origin: "http://localhost:5190" });
     s.logout();
     expect(store.size).toBe(0);
+    expect(assign).toHaveBeenCalledWith(expect.stringContaining("/logout?return_to="));
   });
 });

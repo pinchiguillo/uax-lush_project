@@ -48,7 +48,8 @@ describe("Auth application", () => {
     );
     expect(html).toContain("Instrucciones enviadas");
     expect(html).toContain("Revisa tu bandeja");
-    expect(html).toContain("Abrir enlace de demostración");
+    expect(html).not.toContain("demostración");
+    expect(html).toContain("Ya tengo el código");
   });
 
   it("renderiza la pantalla de verificación de correo (/verify-email)", () => {
@@ -59,13 +60,38 @@ describe("Auth application", () => {
     );
     expect(html).toContain("Verificación pendiente");
     expect(html).toContain("Confirma tu correo");
+    expect(html).toContain("Código de activación");
     expect(html).toContain('href="/login"');
     expect(html).not.toContain("/organizations");
   });
 
-  it("renderiza la pantalla de MFA (/mfa)", () => {
+  it("/mfa sin reto no muestra el formulario (redirige a /login)", () => {
     const html = renderToString(
       <MemoryRouter initialEntries={["/mfa"]}>
+        <App />
+      </MemoryRouter>,
+    );
+    expect(html).not.toContain("Escribe tu código");
+  });
+
+  it("existe la ruta /logout", () => {
+    expect(() =>
+      renderToString(
+        <MemoryRouter initialEntries={["/logout"]}>
+          <App />
+        </MemoryRouter>,
+      ),
+    ).not.toThrow();
+    expect(renderToString(
+      <MemoryRouter initialEntries={["/logout"]}>
+        <App />
+      </MemoryRouter>,
+    )).not.toContain("Hola de nuevo");
+  });
+
+  it("renderiza la pantalla de MFA (/mfa) con un reto", () => {
+    const html = renderToString(
+      <MemoryRouter initialEntries={[{ pathname: "/mfa", state: { challenge: "SOFTWARE_TOKEN_MFA" } }]}>
         <App />
       </MemoryRouter>,
     );
@@ -111,20 +137,16 @@ describe("Auth application", () => {
     expect(login).not.toMatch(/<label[^>]*>(?:(?!<\/label>).)*<button/s);
     expect(render("/register")).toContain('autoComplete="new-password"');
     expect(render("/reset-password").match(/autoComplete="new-password"/g)).toHaveLength(2);
-    expect(render("/mfa")).toContain('autoComplete="one-time-code"');
+    expect(
+      renderToString(
+        <MemoryRouter initialEntries={[{ pathname: "/mfa", state: { challenge: "SOFTWARE_TOKEN_MFA" } }]}>
+          <App />
+        </MemoryRouter>,
+      ),
+    ).toContain('autoComplete="one-time-code"');
   });
 
-  it("permite login, logout y persistencia de sesión desde authConsumer", async () => {
-    const snapshotInitial = authConsumer.getSnapshot();
-    expect(snapshotInitial.authenticated).toBe(true);
-
-    await authConsumer.login("test@example.com");
-    expect(authConsumer.getSnapshot().user.email).toBe("test@example.com");
-
-    await authConsumer.logout();
+  it("authConsumer arranca sin sesión", () => {
     expect(authConsumer.getSnapshot().authenticated).toBe(false);
-
-    // Restaurar sesión para otros tests
-    await authConsumer.login();
   });
 });

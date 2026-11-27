@@ -67,7 +67,12 @@ export function createHttp(c: Config) {
 
   function toError(status: number, detail: string, data: unknown) {
     if (status === 401) {
-      c.onUnauthorized();
+      // Sin reintento: onUnauthorized redirige a auth, o lanza si el token es recién llegado para cortar el bucle.
+      try {
+        c.onUnauthorized();
+      } catch (error) {
+        return new ApiError(status, error instanceof Error ? error.message : "No se ha podido validar la sesión", detail);
+      }
       return new ApiError(status, "Tu sesión ha caducado.", detail);
     }
     if (status === 400) {
