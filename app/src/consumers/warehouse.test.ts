@@ -4,7 +4,7 @@ import type { RawData } from "./adapters";
 // El servidor es un mapa de rutas sobre un fetch falso: los tests comprueban la petición exacta y el estado adaptado tras volver a pedir.
 // Los datos de cada organización se sirven por la cabecera X-Organization.
 type Body = Record<string, unknown> | undefined;
-type Call = { method: string; path: string; body: Body; headers: Record<string, string>; form?: FormData };
+type Call = { method: string; path: string; query: string; body: Body; headers: Record<string, string>; form?: FormData };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 const user = { uuid: "u1", username: "lucia", email: "l@x.es", first_name: "Lucía", last_name: "Martín" };
@@ -110,10 +110,10 @@ async function fresh(orgs = ["o1"]) {
   const store = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-    const { pathname } = new URL(url);
+    const { pathname, search } = new URL(url);
     const headers = init.headers as Record<string, string>;
     const call: Call = {
-      method: init.method!, path: pathname, headers, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      method: init.method!, path: pathname, query: search, headers, body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
       form: init.body instanceof FormData ? init.body : undefined,
     };
     calls.push(call);
@@ -159,6 +159,42 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("./session");
+});
+
+describe("analítica", () => {
+  const analytics = { days: 7, since: "2026-01-01T00:00:00Z", rotation_days: null, abc: [], shrinkage: [], warehouses: [{ uuid: "w1", reception_delay_minutes: 10, orders_shipped: 7, shipped_per_day: 1 }] };
+
+  it("pide el periodo y el almacén y publica el resultado adaptado", async () => {
+    const { w } = await fresh();
+    expect(w.getSnapshot().analytics).toBeNull();
+    routes["GET /api/reports/analytics"] = () => analytics;
+    await w.loadAnalytics(7, "w1");
+    expect(sent("GET", "/api/reports/analytics").query).toBe("?days=7&warehouse=w1");
+    expect(w.getSnapshot().analytics).toMatchObject({ days: 7, rotationDays: null, warehouses: { w1: { shippedPerDay: 1 } } });
+    calls = [];
+    await w.loadAnalytics(30);
+    expect(sent("GET", "/api/reports/analytics").query).toBe("?days=30");
+  });
+
+  it("una respuesta vieja no pisa a la nueva", async () => {
+    const { w } = await fresh();
+    routes["GET /api/reports/analytics"] = (_body, call) => ({ ...analytics, days: Number(new URLSearchParams(call.query).get("days")) });
+    let release!: () => void;
+    gate["o1 /api/reports/analytics"] = new Promise((resolve) => { release = resolve; });
+    const slow = w.loadAnalytics(7);
+    gate = {};
+    await w.loadAnalytics(90);
+    release();
+    await slow;
+    expect(w.getSnapshot().analytics?.days).toBe(90);
+  });
+
+  it("un fallo queda en error", async () => {
+    const { w } = await fresh();
+    failing["GET /api/reports/analytics"] = [400, "Must be 7, 30 or 90."];
+    await w.loadAnalytics(7);
+    expect(w.getSnapshot().error).toBeTruthy();
+  });
 });
 
 describe("carga", () => {

@@ -235,17 +235,6 @@ export interface ScheduledExport {
   active: boolean;
 }
 
-export interface WarehouseBenchmark {
-  receptionTime: string;
-  productivity: string;
-}
-
-export interface ReportRecommendation {
-  id: string;
-  title: string;
-  detail: string;
-}
-
 export interface PlanSummary {
   name: string;
   description: string;
@@ -309,6 +298,12 @@ export interface WarehouseSettings {
 export interface VehicleType { name: string; palletCapacity: number | null }
 export interface ReportPeriod { days: number; label: string }
 
-export interface AbcRow { cls: string; skus: string; movementsShare: string; occupancy: string; accuracy: string; note: string }
-export interface ShrinkageRow { reason: string; incidents: number; units: number; value: string; warehouse: string }
+// Analítica de informes: los almacenes van por uuid; el motivo de merma, tal como lo manda la API.
+export interface Analytics {
+  days: number;
+  rotationDays: number | null;
+  abc: { cls: string; products: number; exitLinesPct: number; locations: number; accuracyPct: number | null }[];
+  shrinkage: { reason: string; warehouse: string; incidents: number; units: number; value: number }[];
+  warehouses: Record<string, { receptionDelayMinutes: number | null; shipped: number; shippedPerDay: number }>;
+}
 export interface Person { id: string; name: string; job: string; role: string; wh: string[]; last: string }

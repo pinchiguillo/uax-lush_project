@@ -72,17 +72,32 @@ describe("frontend consumer boundary", () => {
     expect(render(<WarehouseMap />, route)).toContain("Este almacén aún no tiene plano configurado.");
   });
 
-  it("updates report metrics and recommendations after a consumer publication", async () => {
+  it("renders the reports from the analytics slice", async () => {
+    const [{ id, code }] = initial.warehouses;
     await warehouseConsumer.mutate((draft) => {
-      draft.reportRecommendations = [{ id: "new", title: "Recomendación actualizada", detail: "Desde el consumer" }];
-      draft.defaultReportMetrics.serviceLevelNote = "Objetivo actualizado";
-      draft.warehouseBenchmarks = {};
+      draft.analytics = {
+        days: 30, rotationDays: 12.5,
+        abc: [{ cls: "A", products: 7, exitLinesPct: 80, locations: 4, accuracyPct: 97.5 }],
+        shrinkage: [{ reason: "DAMAGE", warehouse: code, incidents: 2, units: 5, value: 12.5 }],
+        warehouses: { [id]: { receptionDelayMinutes: 42, shipped: 6, shippedPerDay: 0.2 } },
+      };
     });
-    const html = render(<Reports />);
-    expect(html).toContain("Recomendación actualizada");
-    expect(html).toContain("Objetivo actualizado");
-    expect(html).toContain("—");
-    expect(html).not.toContain("40 min");
+    const text = (route: string) => render(<Reports />, route).replaceAll("<!-- -->", "");
+    const operations = text("/reports");
+    for (const expected of ["Cobertura de stock (días)", "12,5", "Retraso medio de recepción", "42 min", "Pedidos expedidos/día", "Datos con hasta 2 min de retraso"])
+      expect(operations).toContain(expected);
+    expect(operations).not.toContain("Recomendaciones de optimización");
+    const abc = text("/reports?tab=abc");
+    expect(abc).toContain("Ubicaciones");
+    expect(abc).toContain("97,5 %");
+    expect(abc).not.toContain("Criterio de ubicación");
+    const shrinkage = text("/reports?tab=shrinkage");
+    expect(shrinkage).toContain("Daño");
+    expect(shrinkage).toContain("-5 uds");
+  });
+
+  it("renders the reports without analytics yet", () => {
+    expect(render(<Reports />)).toContain("Cobertura de stock (días)");
   });
 
   it("builds permission columns and operation defaults from a changed catalog", async () => {

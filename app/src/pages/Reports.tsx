@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Badge,
@@ -20,17 +20,14 @@ import { StatusTabs } from "../components";
 
 export function Reports() {
   const {
-    movements,
     items,
     warehouses,
     shipments,
     cycleCounts,
     scheduledExports,
-    abcBreakdown,
+    analytics,
+    shrinkageReasons,
     defaultReportMetrics,
-    reportRotationByPeriod,
-    warehouseBenchmarks,
-    reportRecommendations,
     reportPeriods, reportPolicy, operationalPolicy,
   } = useWarehouse();
   const [params, setParams] = useSearchParams();
@@ -60,21 +57,11 @@ export function Reports() {
   };
 
   const [exportMessage, setExportMessage] = useState("");
-  const [now] = useState(() => new Date());
 
-  const rows = useMemo(() => {
-    const cutoff = new Date(now);
-    cutoff.setHours(0, 0, 0, 0);
-    cutoff.setDate(cutoff.getDate() - period + 1);
-    return movements.filter((m) => {
-      const date = new Date(`${m.date.slice(0, 10)}T00:00:00`);
-      return (
-        (scope === "all" || m.warehouse === scope) &&
-        date >= cutoff &&
-        date <= now
-      );
-    });
-  }, [movements, scope, period, now]);
+  const scopeId = warehouses.find((w) => w.code === scope)?.id;
+  useEffect(() => {
+    void warehouseConsumer.loadAnalytics(period, scopeId);
+  }, [period, scopeId]);
 
   const warehouseRows = useMemo(
     () =>
@@ -90,14 +77,6 @@ export function Reports() {
       const list = map.get(item.warehouse);
       if (list) list.push(item);
       else map.set(item.warehouse, [item]);
-    }
-    return map;
-  }, [items]);
-
-  const itemByWhAndSku = useMemo(() => {
-    const map = new Map<string, (typeof items)[number]>();
-    for (const item of items) {
-      map.set(`${item.warehouse}:${item.sku}`, item);
     }
     return map;
   }, [items]);
@@ -150,43 +129,17 @@ export function Reports() {
         .replace(".", ",") + " %"
     : "—";
 
-  const { shrinkageUnits, shrinkageValue } = useMemo(() => {
-    let units = 0;
-    let value = 0;
-    for (const m of rows) {
-      if (m.type === "Ajuste" && m.qty < 0) {
-        const absQty = Math.abs(m.qty);
-        units += absQty;
-        const it = itemByWhAndSku.get(`${m.warehouse}:${m.sku}`);
-        if (it?.unitCost != null) value += absQty * it.unitCost;
-      }
-    }
-    return { shrinkageUnits: units, shrinkageValue: value };
-  }, [rows, itemByWhAndSku]);
-
-  // Misma fuente que el KPI: ajustes negativos del periodo, por motivo y almacén.
-  const filteredShrinkage = useMemo(() => {
-    const groups = new Map<
-      string,
-      { reason: string; warehouse: string; incidents: number; units: number; value: number }
-    >();
-    for (const m of rows) {
-      if (m.type !== "Ajuste" || m.qty >= 0) continue;
-      const key = `${m.destination}:${m.warehouse}`;
-      const g = groups.get(key) ?? {
-        reason: m.destination,
-        warehouse: m.warehouse,
-        incidents: 0,
-        units: 0,
-        value: 0,
-      };
-      g.incidents += 1;
-      g.units += m.qty;
-      g.value += -m.qty * (itemByWhAndSku.get(`${m.warehouse}:${m.sku}`)?.unitCost ?? 0);
-      groups.set(key, g);
-    }
-    return [...groups.values()];
-  }, [rows, itemByWhAndSku]);
+  const shrinkage = useMemo(
+    () =>
+      (analytics?.shrinkage ?? []).map((s) => ({
+        ...s,
+        label: shrinkageReasons[s.reason] ?? s.reason,
+      })),
+    [analytics, shrinkageReasons],
+  );
+  const shrinkageUnits = shrinkage.reduce((n, s) => n + s.units, 0);
+  const shrinkageValue = shrinkage.reduce((n, s) => n + s.value, 0);
+  const pct = (n: number | null) => (n === null ? "—" : `${n.toLocaleString("es-ES")} %`);
 
   const eur = (n: number) =>
     n.toLocaleString("es-ES", { style: "currency", currency: "EUR" });
@@ -201,17 +154,15 @@ export function Reports() {
             "Clasificación",
             "Catálogo",
             "Peso en picking",
-            "Ocupación",
+            "Ubicaciones",
             "Exactitud",
-            "Criterio",
           ],
-          ...abcBreakdown.map((r) => [
+          ...(analytics?.abc ?? []).map((r) => [
             r.cls,
-            r.skus,
-            r.movementsShare,
-            r.occupancy,
-            r.accuracy,
-            r.note,
+            String(r.products),
+            pct(r.exitLinesPct),
+            String(r.locations),
+            pct(r.accuracyPct),
           ]),
         ],
       };
@@ -228,11 +179,11 @@ export function Reports() {
             "Unidades netas",
             "Impacto económico",
           ],
-          ...filteredShrinkage.map((s) => [
-            s.reason,
+          ...shrinkage.map((s) => [
+            s.label,
             s.warehouse,
             String(s.incidents),
-            String(s.units),
+            String(-s.units),
             eur(s.value),
           ]),
         ],
@@ -266,7 +217,7 @@ export function Reports() {
         }),
       ],
     };
-  }, [tab, filteredShrinkage, warehouseRows, itemsByWh, ordersByWh, abcBreakdown]);
+  }, [tab, analytics, shrinkage, warehouseRows, itemsByWh, ordersByWh]);
 
   return (
     <>
@@ -311,9 +262,9 @@ export function Reports() {
           }
         />
         <Kpi
-          label="Rotación media de stock"
-          value={reportRotationByPeriod[period]}
-          note={defaultReportMetrics.rotationNote}
+          label="Cobertura de stock (días)"
+          value={analytics?.rotationDays == null ? "—" : analytics.rotationDays.toLocaleString("es-ES")}
+          note="Existencias actuales entre la salida media diaria"
         />
         <Kpi
           label="Exactitud de inventario"
@@ -336,6 +287,7 @@ export function Reports() {
           }
         />
       </div>
+      <p className="muted text-sm">Datos con hasta 2 min de retraso</p>
 
       <section className="panel">
         <StatusTabs
@@ -357,8 +309,8 @@ export function Reports() {
                     <th>Almacén</th>
                     <th>Ocupación media</th>
                     <th>Expediciones a tiempo</th>
-                    <th>Tiempo medio de recepción</th>
-                    <th>Líneas / hora por operario</th>
+                    <th>Retraso medio de recepción</th>
+                    <th>Pedidos expedidos/día</th>
                     <th>Roturas de stock</th>
                   </tr>
                 </thead>
@@ -375,7 +327,7 @@ export function Reports() {
                     const outStock = wStock.filter(
                       (i) => stockStatus(i) === "out",
                     ).length;
-                    const benchmark = warehouseBenchmarks[w.code];
+                    const stats = analytics?.warehouses[w.id];
 
                     return (
                       <tr key={w.code}>
@@ -419,12 +371,12 @@ export function Reports() {
                           </small>
                         </td>
                         <td>
-                          <span>{benchmark?.receptionTime ?? "—"}</span>
-                          <small>desde llegada a ubicación</small>
+                          <span>{stats?.receptionDelayMinutes == null ? "—" : `${stats.receptionDelayMinutes.toLocaleString("es-ES")} min`}</span>
+                          <small>sobre la hora prevista</small>
                         </td>
                         <td>
-                          <strong>{benchmark?.productivity ?? "—"}</strong>
-                          <small>líneas por hora</small>
+                          <strong>{stats ? stats.shippedPerDay.toLocaleString("es-ES") : "—"}</strong>
+                          <small>{stats ? `${stats.shipped} en el periodo` : ""}</small>
                         </td>
                         <td>
                           {outStock > 0 ? (
@@ -457,40 +409,33 @@ export function Reports() {
                     <th>Clasificación ABC</th>
                     <th>Catálogo</th>
                     <th>Peso en el picking</th>
-                    <th>Ocupación de zona</th>
+                    <th>Ubicaciones</th>
                     <th>Exactitud ERI</th>
-                    <th>Criterio de ubicación</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {abcBreakdown.map((row) => (
+                  {(analytics?.abc ?? []).map((row) => (
                     <tr key={row.cls}>
                       <td>
                         <strong>{row.cls}</strong>
                       </td>
-                      <td>{row.skus}</td>
-                      <td>{row.movementsShare}</td>
-                      <td>{row.occupancy}</td>
+                      <td>{row.products}</td>
+                      <td>{pct(row.exitLinesPct)}</td>
+                      <td>{row.locations}</td>
                       <td>
-                        <Badge tone="success">{row.accuracy}</Badge>
+                        <Badge tone="success">{pct(row.accuracyPct)}</Badge>
                       </td>
-                      <td className="muted">{row.note}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
-            <div className="table-footer">
-              <span>
-                {reportPolicy.abcSchedule}
-              </span>
             </div>
           </>
         )}
 
         {tab === "shrinkage" && (
           <>
-            {filteredShrinkage.length === 0 ? (
+            {shrinkage.length === 0 ? (
               <Empty
                 title="Sin mermas registradas"
                 detail="No hay ajustes negativos en el periodo y almacén seleccionados."
@@ -508,17 +453,17 @@ export function Reports() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredShrinkage.map((s) => (
-                    <tr key={s.reason}>
+                  {shrinkage.map((s) => (
+                    <tr key={`${s.reason}:${s.warehouse}`}>
                       <td>
-                        <strong>{s.reason}</strong>
+                        <strong>{s.label}</strong>
                       </td>
                       <td>
                         <WarehouseBadge code={s.warehouse} colorIndex={warehouses.find((warehouse) => warehouse.code === s.warehouse)?.n} />
                       </td>
                       <td>{s.incidents}</td>
                       <td className="danger font-mono font-bold">
-                        {s.units} uds
+                        -{s.units} uds
                       </td>
                       <td>
                         <strong>{eur(s.value)}</strong>
@@ -539,19 +484,6 @@ export function Reports() {
       </section>
 
       <div className="split-layout mt-6">
-        <Panel title="Recomendaciones de optimización">
-          <div className="p-5 space-y-4">
-            {reportRecommendations.map((rec, idx) => (
-              <div
-                key={rec.id}
-                className={idx > 0 ? "pt-3 border-t border-line" : ""}
-              >
-                <h3>{rec.title}</h3>
-                <p className="muted text-sm mt-1">{rec.detail}</p>
-              </div>
-            ))}
-          </div>
-        </Panel>
         <Panel title="Exportaciones programadas">
           <div className="p-5 space-y-3 text-sm">
             {scheduledExports.map((exp, idx) => (

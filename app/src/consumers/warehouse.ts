@@ -2,13 +2,13 @@ import { useSyncExternalStore } from "react";
 import * as config from "./config";
 import { ApiError, api } from "./http";
 import { sessionConsumer } from "./sessions";
-import { toWarehouseState, type RawData } from "./adapters";
+import { toAnalytics, toWarehouseState, type RawAnalytics, type RawData } from "./adapters";
 import { validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
 import type { EditableGeneralSettings, GeneralSettings, LegalProfileState } from "./legal";
 export { LegalValidationError } from "./legal";
 export type { FieldErrors, GeneralSettings, EditableGeneralSettings } from "./legal";
 import type {
-  AbcRow,
+  Analytics,
   CycleCount,
   FloorConfig,
   InventoryItem,
@@ -18,13 +18,10 @@ import type {
   PlanSummary,
   Person,
   ReceiptOrder,
-  ReportRecommendation,
   ScheduledExport,
   ShipmentOrder,
-  ShrinkageRow,
   TransferLine,
   TransferRecord,
-  WarehouseBenchmark,
   WarehouseSettings,
   WarehouseSummary,
 } from "../types";
@@ -92,12 +89,9 @@ export const emptyState = () => ({
   operationalPolicy: { ...config.operationalPolicy },
   reportPeriods: structuredClone(config.reportPeriods),
   reportPolicy: { ...config.reportPolicy },
-  abcBreakdown: [] as AbcRow[],
-  shrinkageReasons: [] as ShrinkageRow[],
-  defaultReportMetrics: { serviceLevelTargetPct: config.serviceLevelTargetPct, serviceLevelNote: "", rotationNote: "" },
-  reportRotationByPeriod: {} as Record<number, string>,
-  warehouseBenchmarks: {} as Record<string, WarehouseBenchmark>,
-  reportRecommendations: [] as ReportRecommendation[],
+  shrinkageReasons: { ...config.shrinkageReasons },
+  defaultReportMetrics: { serviceLevelTargetPct: config.serviceLevelTargetPct, serviceLevelNote: "" },
+  analytics: null as Analytics | null,
   legalRequirementsSpec: structuredClone(config.legalRequirementsSpec),
   roleDescriptions: structuredClone(config.roleDescriptions),
   roleLevels: [...config.roleLevels],
@@ -235,6 +229,8 @@ export function canManageGeneralSettings(state: WarehouseState, auth = sessionCo
     && permission?.manageGeneralSettings === true && !permission.readOnlySupport;
 }
 
+let analyticsRequest = 0;
+
 type TransferDraft = { originWh: string; destWh: string; carrier: string; vehicleType: string; pickupDate: string };
 
 export const warehouseConsumer = {
@@ -254,6 +250,18 @@ export const warehouseConsumer = {
     emit(draft);
   },
   refresh,
+  // Informes: su respuesta no entra en `raw`, así que no pasa por refresh. Solo vale la última petición.
+  async loadAnalytics(days: number, warehouse?: string) {
+    const started = sessionConsumer.epoch;
+    const mine = ++analyticsRequest;
+    const current = () => started === sessionConsumer.epoch && mine === analyticsRequest;
+    try {
+      const raw = await api.request<RawAnalytics>("GET", `/api/reports/analytics?days=${days}${warehouse ? `&warehouse=${warehouse}` : ""}`);
+      if (current()) emit({ ...snapshot, analytics: toAnalytics(raw) });
+    } catch (error) {
+      if (current()) emit({ ...snapshot, error: error instanceof Error ? error.message : "No se pudieron cargar los informes." });
+    }
+  },
   async load() {
     const started = sessionConsumer.epoch;
     emit({ ...snapshot, loading: true, error: null });

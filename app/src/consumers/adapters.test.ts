@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultFloorConfig } from "./config";
-import { toSessionState, toWarehouseState, type MeRaw, type RawData } from "./adapters";
+import { toAnalytics, toSessionState, toWarehouseState, type MeRaw, type RawAnalytics, type RawData } from "./adapters";
 
 const now = new Date(2026, 2, 10, 12, 0);
 // Instante relativo a «ahora», en horas.
@@ -218,5 +218,23 @@ describe("toSessionState", () => {
     expect(toSessionState(me({ last_organization: "o2" }), "borrada").activeOrgId).toBe("o2");
     expect(toSessionState(me(), null).activeOrgId).toBe("o1");
     expect(toSessionState(me({ memberships: [] }), "o1").activeOrgId).toBe("");
+  });
+});
+
+describe("toAnalytics", () => {
+  const raw: RawAnalytics = {
+    days: 30, since: "2026-02-08T12:00:00Z", rotation_days: 12.5,
+    abc: [{ abc_class: "A", products: 3, exit_lines: 8, exit_lines_pct: 80, locations: 4, count_accuracy_pct: 97.5 }, { abc_class: "C", products: 1, exit_lines: 0, exit_lines_pct: 0, locations: 1, count_accuracy_pct: null }],
+    shrinkage: [{ reason: "DAMAGE", warehouse: "MAD-01", incidents: 2, units: "5.000", value: "12.50" }],
+    warehouses: [{ uuid: "w1", reception_delay_minutes: -3.5, orders_shipped: 6, shipped_per_day: 0.2 }, { uuid: "w2", reception_delay_minutes: null, orders_shipped: 0, shipped_per_day: 0 }],
+  };
+
+  it("renombra los campos, convierte los decimales y indexa los almacenes por uuid", () => {
+    expect(toAnalytics(raw)).toEqual({
+      days: 30, rotationDays: 12.5,
+      abc: [{ cls: "A", products: 3, exitLinesPct: 80, locations: 4, accuracyPct: 97.5 }, { cls: "C", products: 1, exitLinesPct: 0, locations: 1, accuracyPct: null }],
+      shrinkage: [{ reason: "DAMAGE", warehouse: "MAD-01", incidents: 2, units: 5, value: 12.5 }],
+      warehouses: { w1: { receptionDelayMinutes: -3.5, shipped: 6, shippedPerDay: 0.2 }, w2: { receptionDelayMinutes: null, shipped: 0, shippedPerDay: 0 } },
+    });
   });
 });

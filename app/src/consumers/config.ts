@@ -63,7 +63,11 @@ export const operationalPolicy: OperationalPolicy = {
 export const reportPeriods: ReportPeriod[] = [
   { days: 7, label: "7 días" }, { days: 30, label: "30 días" }, { days: 90, label: "Trimestre" },
 ];
-export const reportPolicy = { defaultPeriodDays: 30, abcSchedule: "La reclasificación ABC se calcula cada lunes según las salidas de las últimas 8 semanas" };
+export const reportPolicy = { defaultPeriodDays: 30 };
+// Motivos de merma tal como los manda la API.
+export const shrinkageReasons: Record<string, string> = {
+  COUNT_ERROR: "Error de recuento", DAMAGE: "Daño", LOSS: "Pérdida", OTHER: "Otro motivo", EXPIRED: "Caducado", COUNT_CORRECTION: "Corrección de recuento",
+};
 export const vehicleCatalog: VehicleType[] = [
   { name: "Lona tautliner (hasta 33 palés)", palletCapacity: 33 },
   { name: "Rígido plataforma (hasta 14 palés)", palletCapacity: 14 },

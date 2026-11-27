@@ -1,5 +1,5 @@
 import type {
-  CountStatus, FloorConfig, InventoryItem, LotRecord, LotStatus, MovementRecord, MovementType,
+  Analytics, CountStatus, FloorConfig, InventoryItem, LotRecord, LotStatus, MovementRecord, MovementType,
   ReceiptStatus, SessionState, ShipmentStatus, TransferRecord,
 } from "../types";
 import { brand, provinceFromApi } from "./config";
@@ -67,6 +67,21 @@ const frequencies = { DAILY: "Diaria", WEEKLY: "Semanal", MONTHLY: "Mensual" };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
 const calendar = (date: Date, year = false) =>
   date.toLocaleDateString("es-ES", { day: "numeric", month: "short", ...(year && { year: "numeric" }) }).replace(".", "");
+
+export interface RawAnalytics {
+  days: number; since: string; rotation_days: number | null;
+  abc: { abc_class: string; products: number; exit_lines: number; exit_lines_pct: number; locations: number; count_accuracy_pct: number | null }[];
+  shrinkage: { reason: string; warehouse: string; incidents: number; units: Dec; value: Dec }[];
+  warehouses: { uuid: Id; reception_delay_minutes: number | null; orders_shipped: number; shipped_per_day: number }[];
+}
+
+export const toAnalytics = (raw: RawAnalytics): Analytics => ({
+  days: raw.days,
+  rotationDays: raw.rotation_days,
+  abc: raw.abc.map((r) => ({ cls: r.abc_class, products: r.products, exitLinesPct: r.exit_lines_pct, locations: r.locations, accuracyPct: r.count_accuracy_pct })),
+  shrinkage: raw.shrinkage.map((r) => ({ ...r, units: Number(r.units), value: Number(r.value) })),
+  warehouses: Object.fromEntries(raw.warehouses.map((w) => [w.uuid, { receptionDelayMinutes: w.reception_delay_minutes, shipped: w.orders_shipped, shippedPerDay: w.shipped_per_day }])),
+});
 
 // Los pallets de una línea son los que hacen falta para su cantidad; sin dato de palé no se cuentan.
 const pallets = (quantity: number, perPallet: number | null) => (perPallet ? Math.ceil(quantity / perPallet) : 0);
