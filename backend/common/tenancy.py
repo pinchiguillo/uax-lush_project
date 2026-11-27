@@ -16,6 +16,7 @@ from organizations.models import (
     WarehouseAccess,
 )
 from receiving.models import Reception, ReceptionLine
+from reports.models import ScheduledExport
 from transfers.models import Transfer
 from warehouses.models import Dock, Location, Warehouse, Zone
 
@@ -66,6 +67,7 @@ SCOPES: dict[type[Model], Scope] = {
     Invitation: Scope("organization"),
     LegalChangeRequest: Scope("organization"),
     OrganizationSettings: Scope("organization"),
+    ScheduledExport: Scope("organization"),
 }
 
 

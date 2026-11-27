@@ -116,6 +116,14 @@ class OrganizationSettings(models.Model):
     picking_policy = models.CharField(max_length=4, choices=PickingPolicy, default=PickingPolicy.FEFO)
     version = models.PositiveIntegerField(default=1)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tax_id"], condition=~Q(tax_id=""), name="settings_tax_id_unique",
+                violation_error_message="An organization with this tax ID already exists.",
+            ),
+        ]
+
 
 class LegalChangeKind(models.TextChoices):
     IDENTITY = "IDENTITY"

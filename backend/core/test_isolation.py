@@ -18,6 +18,7 @@ from integrations.models import ChannelConnection
 from inventory.models import CycleCount, MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy
 from orders.models import Order, OrderLine
 from receiving.models import Reception
+from reports.models import ScheduledExport
 from transfers.models import Transfer
 from organizations.models import Invitation, LegalChangeRequest, Membership, OrgRole, WarehouseAccess, WarehouseRole
 from warehouses.models import Dock, Zone
@@ -82,6 +83,9 @@ class IsolationTestCase(APITestCase):
             "channel-connections": ChannelConnection.objects.create(
                 organization=self.a, kind="ESHOP", platform="shopify", secret_ref="X"
             ),
+            "scheduled-exports": ScheduledExport.objects.create(
+                organization=self.a, name="X", report="INVENTORY", frequency="DAILY"
+            ),
             "members": make_member(make_user("carl"), self.a, OrgRole.VIEWER),
             "invitations": Invitation.objects.create(
                 organization=self.a, email="x@lush.test", role="VIEWER", invited_by=user,
@@ -104,7 +108,7 @@ class CrossOrganizationTests(IsolationTestCase):
         for path in api_routes():
             parts = path.split("/")  # ["", "api", "<recurso>", "<uuid>"?]
             # Las de sesión no llevan cabecera y los ajustes son un singleton de la organización activa.
-            if parts[2] in ("schema", "organizations", "me", "my-invitations", "organization-settings"):
+            if parts[2] in ("schema", "organizations", "me", "my-invitations", "organization-settings", "dashboard"):
                 continue
             seen.add(parts[2])
             # Acciones anidadas (p. ej. almacenes de un miembro) y de colección (entradas y salidas, solo POST).

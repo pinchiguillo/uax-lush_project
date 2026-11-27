@@ -77,9 +77,9 @@ INSTALLED_APPS = [
     'integrations',
     'alerts',
     'audit',
+    'reports',
 ]
 
-# Definido antes de la primera migración: cambiarlo después es muy costoso en Django.
 # Enlace a la app en los correos (invitaciones).
 APP_PUBLIC_URL = os.environ.get('APP_PUBLIC_URL', 'http://localhost:5190')
 
@@ -89,6 +89,7 @@ CORS_ALLOWED_ORIGINS = [o.strip() for o in os.environ.get('CORS_ALLOWED_ORIGINS'
 CORS_ALLOW_CREDENTIALS = False
 CORS_ALLOW_HEADERS = (*default_headers, 'x-organization')
 
+# Definido antes de la primera migración: cambiarlo después es muy costoso en Django.
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
@@ -306,6 +307,8 @@ SPECTACULAR_SETTINGS = {
     'VERSION': APP_VERSION,
     'SERVE_PERMISSIONS': ['rest_framework.permissions.IsAuthenticated'],
     'SCHEMA_PATH_PREFIX': '/api/',
+    'PREPROCESSING_HOOKS': ['common.schema.only_api'],
+    'COMPONENT_SPLIT_REQUEST': True,
     # Los enums que comparten el nombre del campo (rol, status) se nombran para que no choquen.
     'ENUM_NAME_OVERRIDES': {
         'OrgRoleEnum': 'organizations.models.OrgRole',
@@ -313,6 +316,8 @@ SPECTACULAR_SETTINGS = {
         'AdjustmentStatusEnum': 'inventory.models.AdjustmentStatus',
         'StockStatusEnum': 'inventory.models.StockStatus',
         'CountStatusEnum': 'inventory.models.CountStatus',
+        'ConnectionKindEnum': 'integrations.models.ConnectionKind',
+        'LegalChangeKindEnum': 'organizations.models.LegalChangeKind',
     },
 }
 
