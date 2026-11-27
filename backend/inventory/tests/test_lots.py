@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import connection
+from django.test import skipUnlessDBFeature
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
@@ -184,6 +185,7 @@ class BlockWithdrawTests(LotCase):
         self.assertEqual(self.audited("lot.withdraw").count(), 1)
 
 
+@skipUnlessDBFeature("has_select_for_update")
 class ConcurrencyTests(CommittingTestCase):
     def test_concurrent_block_and_wave_do_not_deadlock(self):
         org = make_organization("Acme")
