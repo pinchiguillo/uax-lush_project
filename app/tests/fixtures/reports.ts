@@ -2,7 +2,7 @@ import type {
   ReportRecommendation,
   ScheduledExport,
   WarehouseBenchmark,
-} from "../../types";
+} from "../../src/types";
 
 export const abcBreakdown = [
   {
@@ -69,7 +69,6 @@ export const reportRotationByPeriod: Record<7 | 30 | 90, string> = {
 };
 
 export const defaultReportMetrics = {
-  serviceLevelTargetPct: 97,
   serviceLevelNote: "Objetivo de nivel de servicio: 97,0 %",
   rotationNote: "−1,4 días respecto al periodo anterior",
 };

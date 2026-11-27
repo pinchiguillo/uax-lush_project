@@ -1,15 +1,30 @@
 import { useSyncExternalStore } from "react";
-import * as seed from "./fixtures";
+import * as config from "./config";
 import { sessionConsumer } from "./sessions";
 import { restoreGeneralSettings, validateFiscalIdentity, validateGeneralSettings, validateRequestReason } from "./legal";
-import type { EditableGeneralSettings } from "./legal";
+import type { EditableGeneralSettings, GeneralSettings, LegalProfileState } from "./legal";
 export { LegalValidationError } from "./legal";
 export type { FieldErrors, GeneralSettings, EditableGeneralSettings } from "./legal";
 import type {
+  AbcRow,
+  CycleCount,
   FloorConfig,
   InventoryItem,
+  LotRecord,
+  MovementRecord,
   MovementType,
-  StockStatus,
+  PlanSummary,
+  Person,
+  ReceiptOrder,
+  ReportRecommendation,
+  ScheduledExport,
+  ShipmentOrder,
+  ShrinkageRow,
+  TransferLine,
+  TransferRecord,
+  WarehouseBenchmark,
+  WarehouseSettings,
+  WarehouseSummary,
 } from "../types";
 import {
   actor,
@@ -44,63 +59,28 @@ export {
 
 const key = "estiba-warehouse-v2";
 
-const initial = () => ({
-  items: seed.warehouses.flatMap((w, index) =>
-    seed.items.map((i) => {
-      const disp = index === 0 ? i.disp : i.o[index - 1];
-      const res = index === 0 ? i.res : 0;
-      const st: StockStatus =
-        index === 0
-          ? i.st
-          : disp === 0
-            ? "out"
-            : disp < i.min
-              ? "low"
-              : "ok";
-      return {
-        ...i,
-        warehouse: w.code,
-        disp,
-        res,
-        st,
-      };
-    }),
-  ),
-  warehouses: seed.warehouses.map((w) => ({
-    ...w,
-    active: w.active ?? true,
-  })),
-  movements: seed.movements.map((m) => ({
-    ...m,
-    date: seed.relativeIsoDate(m.date.includes("1 oct") ? -2 : -1),
-  })),
-  lots: seed.lots.map((l) => {
-    const daysLeft = lotDaysLeft(l.expiryDate);
-    return {
-      ...l,
-      daysLeft,
-      status: (l.status === "blocked" || daysLeft < 0
-        ? "blocked"
-        : daysLeft <= 7
-          ? "urgent"
-          : daysLeft <= 30
-            ? "warning"
-            : "ok") as typeof l.status,
-    };
-  }),
-  shipmentLines: structuredClone(seed.initialShipmentLines),
-  receipts: seed.receipts.map((r) => ({
-    ...r,
-    lines: r.lines.map((l) => ({ ...l })),
-  })),
-  shipments: seed.shipments.map((s) => ({ ...s })),
-  cycleCounts: seed.cycleCounts.map((c) => ({
-    ...c,
-    discrepancies: c.discrepancies.map((d) => ({ ...d })),
-  })),
-  people: seed.initialPeople.map((p) => ({ ...p, wh: [...p.wh] })),
+// Estado inicial sin datos de ninguna organización: solo la configuración estática.
+export const emptyState = () => ({
+  items: [] as (InventoryItem & { warehouse: string })[],
+  warehouses: [] as WarehouseSummary[],
+  movements: [] as MovementRecord[],
+  lots: [] as LotRecord[],
+  shipmentLines: {} as Record<string, { sku: string; qty: number }[]>,
+  receipts: [] as ReceiptOrder[],
+  shipments: [] as ShipmentOrder[],
+  cycleCounts: [] as CycleCount[],
+  people: [] as Person[],
   settings: {
-    ...structuredClone(seed.initialGeneralSettings),
+    name: "",
+    legalName: "",
+    taxId: "",
+    fiscalAddress: { line1: "", line2: "", postalCode: "", city: "", provinceCode: "", countryCode: "" },
+    billingEmail: "",
+    billingContactName: "",
+    privacyContactEmail: "",
+    cutoff: "",
+    picking: config.pickingMethods[0].value,
+    fefo: config.pickingMethods[0].fefo,
     occupancyWarningPct: 85,
     occupancyCriticalPct: 95,
     urgentExpiryDays: 7,
@@ -121,99 +101,48 @@ const initial = () => ({
         { label: "Stock bajo mínimo", token: "var(--warning-solid)" },
       ],
     },
-  },
-  legalProfile: structuredClone(seed.initialLegalProfile),
-  defaultFloorConfig: structuredClone(seed.defaultFloorConfig) as FloorConfig,
-  states: structuredClone(seed.states),
-  movementTone: { ...seed.movementTone },
-  receiptTone: { ...seed.receiptTone },
-  shipmentTone: { ...seed.shipmentTone },
-  countTone: { ...seed.countTone },
-  statusMeta: structuredClone(seed.statusMeta),
-  operationalPolicy: { ...seed.operationalPolicy },
-  reportPeriods: structuredClone(seed.reportPeriods),
-  reportPolicy: { ...seed.reportPolicy },
-  abcBreakdown: structuredClone(seed.abcBreakdown),
-  shrinkageReasons: structuredClone(seed.shrinkageReasons),
-  defaultReportMetrics: { ...seed.defaultReportMetrics },
-  reportRotationByPeriod: { ...seed.reportRotationByPeriod } as Record<number, string>,
-  warehouseBenchmarks: structuredClone(seed.warehouseBenchmarks),
-  reportRecommendations: structuredClone(seed.reportRecommendations),
-  legalRequirementsSpec: structuredClone(seed.legalRequirementsSpec),
-  roleDescriptions: structuredClone(seed.roleDescriptions),
-  roleLevels: [...seed.roleLevels],
-  rolePolicy: { ...seed.rolePolicy },
-  movementTypes: [...seed.movementTypes],
-  pickingMethods: structuredClone(seed.pickingMethods),
-  vehicleCatalog: structuredClone(seed.vehicleCatalog),
-  planSummary: { ...seed.initialPlanSummary },
-  scheduledExports: seed.initialScheduledExports.map((e) => ({ ...e })),
-  floorConfigByWarehouse: structuredClone(seed.floorConfigByWarehouse),
-  abcClassBySku: { ...seed.abcClassBySku },
-  carriers: [...seed.carriersList],
-  vehicleTypes: [...seed.vehicleTypesList],
-  transferSeed: seed.transferSeed.map((l) => ({ ...l })),
+  } as GeneralSettings & Omit<WarehouseSettings, keyof GeneralSettings | "address">,
+  legalProfile: { organizationId: "", version: 0, effectiveAt: null, verification: "pending", pendingBillingEmail: null, legacyAddress: null, requests: [], history: [] } as LegalProfileState,
+  defaultFloorConfig: structuredClone(config.defaultFloorConfig) as FloorConfig,
+  states: structuredClone(config.states),
+  movementTone: { ...config.movementTone },
+  receiptTone: { ...config.receiptTone },
+  shipmentTone: { ...config.shipmentTone },
+  countTone: { ...config.countTone },
+  statusMeta: structuredClone(config.statusMeta),
+  operationalPolicy: { ...config.operationalPolicy },
+  reportPeriods: structuredClone(config.reportPeriods),
+  reportPolicy: { ...config.reportPolicy },
+  abcBreakdown: [] as AbcRow[],
+  shrinkageReasons: [] as ShrinkageRow[],
+  defaultReportMetrics: { serviceLevelTargetPct: config.serviceLevelTargetPct, serviceLevelNote: "", rotationNote: "" },
+  reportRotationByPeriod: {} as Record<number, string>,
+  warehouseBenchmarks: {} as Record<string, WarehouseBenchmark>,
+  reportRecommendations: [] as ReportRecommendation[],
+  legalRequirementsSpec: structuredClone(config.legalRequirementsSpec),
+  roleDescriptions: structuredClone(config.roleDescriptions),
+  roleLevels: [...config.roleLevels],
+  rolePolicy: { ...config.rolePolicy },
+  movementTypes: [...config.movementTypes],
+  pickingMethods: structuredClone(config.pickingMethods),
+  vehicleCatalog: structuredClone(config.vehicleCatalog),
+  planSummary: { name: "", description: "", status: "", maxWarehouses: 0, maxPeople: 0, activePeopleCount: 0 } as PlanSummary,
+  scheduledExports: [] as ScheduledExport[],
+  floorConfigByWarehouse: {} as Record<string, FloorConfig>,
+  abcClassBySku: {} as Record<string, "A" | "B" | "C">,
+  carriers: [...config.carriersList],
+  vehicleTypes: [...config.vehicleTypesList],
+  transferSeed: [] as TransferLine[],
   blockedLocations: [] as string[],
-  transfersList: seed.transfersList.map((t) => ({
-    ...t,
-    lines: t.lines?.map((l) => ({ ...l })),
-  })),
+  transfersList: [] as TransferRecord[],
   loading: false,
   error: null as string | null,
   updatedAt: new Date().toISOString(),
 });
 
-export type WarehouseState = ReturnType<typeof initial>;
+export type WarehouseState = ReturnType<typeof emptyState>;
 
-function seedState() {
-  const state = initial();
-  for (const lot of state.lots) {
-    let item = state.items.find(
-      (i) => i.sku === lot.sku && i.warehouse === lot.warehouse,
-    );
-    if (!item) {
-      item = {
-        sku: lot.sku,
-        name: lot.itemName,
-        cat: lot.category,
-        loc: lot.location,
-        warehouse: lot.warehouse,
-        more: 0,
-        disp: lot.qty - lot.reserved,
-        res: lot.reserved,
-        min: 0,
-        max: lot.qty,
-        st: "ok",
-        o: [0, 0, 0],
-        ean: "",
-      };
-      state.items.push(item);
-    }
-    item.disp = Math.max(item.disp, lot.qty - lot.reserved);
-    item.res = Math.max(item.res, lot.reserved);
-    if (lot.status === "blocked" && lot.qty > 0) item.st = "blocked";
-  }
-
-  // Ensure active transfers have reserved stock in the origin warehouse so they can advance.
-  for (const tr of state.transfersList) {
-    if (
-      (tr.status === "En preparación" || tr.status === "Sin recoger") &&
-      tr.lines?.length
-    ) {
-      for (const line of tr.lines) {
-        const originItem = state.items.find(
-          (i) => i.sku === line.sku && i.warehouse === tr.origin,
-        );
-        if (originItem) {
-          originItem.res += line.qty;
-        }
-      }
-    }
-  }
-  return state;
-}
-
-let snapshot = seedState();
+let snapshot = emptyState();
 try {
   const saved =
     typeof localStorage !== "undefined" && localStorage.getItem(key);
@@ -223,7 +152,7 @@ try {
       snapshot = {
         ...snapshot,
         ...parsed,
-        floorConfigByWarehouse: Object.fromEntries(Object.entries({ ...snapshot.floorConfigByWarehouse, ...parsed.floorConfigByWarehouse }).map(([code, config]) => [code, { ...seed.defaultFloorConfig, ...(config as import("../types").FloorConfig) }])),
+        floorConfigByWarehouse: Object.fromEntries(Object.entries({ ...snapshot.floorConfigByWarehouse, ...parsed.floorConfigByWarehouse }).map(([code, floor]) => [code, { ...config.defaultFloorConfig, ...(floor as import("../types").FloorConfig) }])),
         items: Array.isArray(parsed.items) ? parsed.items : snapshot.items,
         warehouses: Array.isArray(parsed.warehouses)
           ? parsed.warehouses
@@ -243,10 +172,10 @@ try {
           : snapshot.cycleCounts,
         people: Array.isArray(parsed.people) ? parsed.people : snapshot.people,
         settings: restoreGeneralSettings(snapshot.settings, parsed.settings),
-        legalRequirementsSpec: structuredClone(seed.legalRequirementsSpec),
-        legalProfile: parsed.legalProfile?.organizationId === seed.initialLegalProfile.organizationId
-          ? { ...structuredClone(seed.initialLegalProfile), ...parsed.legalProfile }
-          : { ...structuredClone(seed.initialLegalProfile), legacyAddress: parsed.settings?.address ?? null },
+        legalRequirementsSpec: structuredClone(config.legalRequirementsSpec),
+        legalProfile: parsed.legalProfile?.organizationId === snapshot.legalProfile.organizationId
+          ? { ...structuredClone(snapshot.legalProfile), ...parsed.legalProfile }
+          : { ...structuredClone(snapshot.legalProfile), legacyAddress: parsed.settings?.address ?? null },
         planSummary: parsed.planSummary
           ? { ...snapshot.planSummary, ...parsed.planSummary }
           : snapshot.planSummary,
@@ -909,7 +838,7 @@ export const warehouseConsumer = {
           p.role === "Administración" ? "Administración" : "Sin acceso",
         ],
       }));
-      d.floorConfigByWarehouse[code] = structuredClone(seed.defaultFloorConfig);
+      d.floorConfigByWarehouse[code] = structuredClone(config.defaultFloorConfig);
     });
   },
 

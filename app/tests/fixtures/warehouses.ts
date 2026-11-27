@@ -1,4 +1,12 @@
-import type { FloorConfig, WarehouseSummary } from "../../types";
+import type { FloorConfig, WarehouseSummary } from "../../src/types";
+import { defaultFloorConfig as baseFloorConfig } from "../../src/consumers/config";
+
+// En la semilla, MAD-01 conserva sus muelles; la configuración por defecto no los trae.
+const defaultFloorConfig: FloorConfig = {
+  ...baseFloorConfig,
+  inboundDocks: ["M-E1", "M-E2", "M-E3", "M-E4", "M-E5"],
+  outboundDocks: ["M-S1", "M-S2", "M-S3", "M-S4"],
+};
 
 export const warehouses: WarehouseSummary[] = [
   {
@@ -71,28 +79,6 @@ export const warehouses: WarehouseSummary[] = [
   },
 ];
 
-export const defaultFloorConfig: FloorConfig = {
-  storageLevel: "C",
-  pickingPrefix: "PK",
-  aislesCount: 8,
-  racksPerAisle: 20,
-  pickingRows: 7,
-  pickingCols: 12,
-  elevationLevels: ["D", "C", "B", "A"],
-  elevationModules: [10, 11, 12, 13],
-  coldChamberCode: "F1",
-  inboundDocks: ["M-E1", "M-E2", "M-E3", "M-E4", "M-E5"],
-  outboundDocks: ["M-S1", "M-S2", "M-S3", "M-S4"],
-  zones: {
-    receptionPct: 56,
-    qualityPct: 25,
-    storagePct: 88,
-    coldPct: 66,
-    pickingPct: 79,
-    expeditionPct: 45,
-  },
-};
-
 export const floorConfigByWarehouse: Record<string, FloorConfig> = {
   "MAD-01": defaultFloorConfig,
   "BCN-02": {
@@ -151,17 +137,3 @@ export const abcClassBySku: Record<string, "A" | "B" | "C"> = {
   "FJ-PP-16": "C",
 };
 
-export const carriersList = [
-  "Rhenus Logistics",
-  "DHL Supply Chain",
-  "Transportes Turia",
-  "Flota propia Norvia",
-  "Seur Industrial",
-  "Andalucía Cargo",
-];
-
-export const vehicleTypesList = [
-  "Lona tautliner (hasta 33 palés)",
-  "Rígido plataforma (hasta 14 palés)",
-  "Frigorífico isotermo",
-];

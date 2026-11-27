@@ -1,4 +1,4 @@
-import type { InventoryItem, LotRecord, MovementRecord } from "../../types";
+import type { InventoryItem, LotRecord, MovementRecord } from "../../src/types";
 
 export const items: InventoryItem[] = [
   {

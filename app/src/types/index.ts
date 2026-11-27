@@ -293,3 +293,7 @@ export interface WarehouseSettings {
 
 export interface VehicleType { name: string; palletCapacity: number | null }
 export interface ReportPeriod { days: number; label: string }
+
+export interface AbcRow { cls: string; skus: string; movementsShare: string; occupancy: string; accuracy: string; note: string }
+export interface ShrinkageRow { reason: string; incidents: number; units: number; value: string; warehouse: string }
+export interface Person { name: string; job: string; role: string; wh: string[]; last: string }

@@ -1,5 +1,8 @@
 import { it, expect, vi, afterEach } from 'vitest';
+import { seedState } from '../../tests/fixtures/state';
 afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+// resetModules deja el módulo vacío: estos tests lo siembran de nuevo.
+const seeded = async () => { const m = await import('./warehouse'); await m.warehouseConsumer.mutate((d) => Object.assign(d, seedState())); return m; };
 const entries = () => Array.from({length: 50}, (_, n) => ({sku: `REGRESSION-${n}`, name:'Regression', cat:'Test', loc:'01-01-A', warehouse:'MAD-01', disp:10, min:0}));
 it('retains inventory on reload after a bulk import', async () => {
   let cache: string | null = null;
@@ -12,7 +15,7 @@ it('retains inventory on reload after a bulk import', async () => {
   expect(reloaded.warehouseConsumer.getSnapshot().items.some(i => i.sku === 'REGRESSION-0')).toBe(true);
 });
 it('rolls back stock when persistence fails after a bulk import', async () => {
-  const { warehouseConsumer: w } = await import('./warehouse');
+  const { warehouseConsumer: w } = await seeded();
   await w.createOrImportItems(entries());
   const item = w.getSnapshot().items.find(i => i.sku === 'REGRESSION-0')!;
   const before = item.disp;
@@ -21,7 +24,7 @@ it('rolls back stock when persistence fails after a bulk import', async () => {
   expect(w.getSnapshot().items.find(i => i.sku === item.sku)!.disp).toBe(before);
 });
 it('rejects transfer receipt into a blocked destination', async () => {
-  const { warehouseConsumer: w, advanceTransfer } = await import('./warehouse');
+  const { warehouseConsumer: w, advanceTransfer } = await seeded();
   const d = structuredClone(w.getSnapshot());
   const origin = d.items.find(i => i.sku === 'CJ-6040-DC' && i.warehouse === 'MAD-01')!;
   const dest = d.items.find(i => i.sku === origin.sku && i.warehouse === 'BCN-02')!;

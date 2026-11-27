@@ -1,12 +1,19 @@
 import { useSyncExternalStore } from "react";
 
 import type { SessionState } from "../types";
-import { initialSessionState } from "./fixtures/session";
+import { brand } from "./config";
 const SESSION_STORAGE_KEY = "estiba-session-v1";
 // El login vive en auth/: al cerrar sesión se vuelve allí.
 const AUTH_URL = import.meta.env.VITE_AUTH_URL || "http://localhost:5192/login";
 
-let sessionSnapshot: SessionState = initialSessionState();
+// Sin sesión hasta que la API entregue la persona y sus organizaciones.
+let sessionSnapshot: SessionState = {
+  organizationPermissions: {},
+  brand,
+  user: { firstName: "", lastName: "", name: "", email: "", role: "", shortRole: "" },
+  activeOrgId: "",
+  organizations: [],
+};
 try {
   const saved =
     typeof localStorage !== "undefined" &&

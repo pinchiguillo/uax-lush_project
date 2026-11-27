@@ -1,4 +1,4 @@
-import type { SessionState } from "../../types";
+import type { SessionState } from "../../src/types";
 
 export const initialSessionState = (): SessionState => ({
   organizationPermissions: {
