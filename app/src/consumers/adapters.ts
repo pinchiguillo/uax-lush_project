@@ -111,7 +111,7 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig, organi
   };
   const person = (userId: Id | null) => {
     const u = memberByUser.get(userId)?.user;
-    return u ? `${u.first_name} ${u.last_name}`.trim() || u.username || u.email : "";
+    return u ? `${u.first_name} ${u.last_name}`.trim() || u.email || u.username : "";
   };
   const day = (iso: string) => {
     const d = new Date(iso);
@@ -255,7 +255,7 @@ export function toWarehouseState(raw: RawData, { now, defaultFloorConfig, organi
 
   const people = [
     ...raw.members.map((m) => ({
-      id: m.uuid, name: `${m.user.first_name} ${m.user.last_name}`.trim() || m.user.username || m.user.email, job: m.job_title, role: roleLabels[m.role],
+      id: m.uuid, name: `${m.user.first_name} ${m.user.last_name}`.trim() || m.user.email || m.user.username, job: m.job_title, role: roleLabels[m.role],
       wh: raw.warehouses.map((w) => roleLabels[m.warehouses.find((r) => r.uuid === w.uuid)?.role ?? "NONE"]),
       last: m.last_access_at ? when(m.last_access_at) : "Nunca",
     })),
@@ -315,7 +315,8 @@ export function toSessionState(me: MeRaw, storedOrgId: string | null): SessionSt
   const ids = me.memberships.map((m) => m.organization.uuid);
   const activeOrgId = [storedOrgId, me.last_organization, ids[0]].find((id) => id && ids.includes(id)) ?? "";
   const active = me.memberships.find((m) => m.organization.uuid === activeOrgId);
-  const name = `${me.first_name} ${me.last_name}`.trim();
+  // Sin nombre en Cognito, el username es el sub: el correo se entiende mejor.
+  const name = `${me.first_name} ${me.last_name}`.trim() || me.email;
   const role = active ? roleLabels[active.role] : "";
   return {
     organizations: me.memberships.map((m) => ({

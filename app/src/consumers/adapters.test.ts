@@ -221,6 +221,17 @@ describe("toSessionState", () => {
   });
 });
 
+describe("nombre visible sin nombre en Cognito", () => {
+  it("usa el correo y no el username (que es el sub)", () => {
+    const s = toSessionState({ uuid: "u9", username: "c1a0de00-sub", email: "c@x.es", first_name: "", last_name: "",
+      last_organization: null, memberships: [], pending_invitations: [] } as MeRaw, null);
+    expect(s.user.name).toBe("c@x.es");
+    const raw = base();
+    raw.members = [{ ...raw.members[0]!, user: { uuid: "u9", username: "c1a0de00-sub", email: "c@x.es", first_name: "", last_name: "" } }];
+    expect(run(raw).people?.[0]?.name).toBe("c@x.es");
+  });
+});
+
 describe("toAnalytics", () => {
   const raw: RawAnalytics = {
     days: 30, since: "2026-02-08T12:00:00Z", rotation_days: 12.5,

@@ -15,7 +15,7 @@ export function OrganizationChooser() {
     // Ya va dentro del Shell: sin cabecera, main ni pie propios.
     <div className="max-w-2xl mx-auto w-full py-8">
         <div className="panel p-8 bg-surface-raised border border-border rounded-xl shadow-sm">
-          <h1 className="text-2xl font-bold tracking-tight">Hola, {user.firstName}</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Hola, {user.firstName || user.name}</h1>
           <p className="muted mt-2 mb-6 text-sm">
             Elige la organización con la que vas a trabajar. Podrás cambiarla
             cuando quieras desde la barra superior. Selecciona una organización
