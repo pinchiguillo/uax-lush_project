@@ -165,6 +165,72 @@ y del id token configuradas en el pool (la API acepta los dos), más los 30 s de
   curl -s http://localhost:8100/api/categories -H "Authorization: Bearer $TOKEN"
   ```
 
+## API de la app
+
+La API vive en `/api/` (a través del gateway, `http://localhost:8100/api/` en desarrollo). El contrato
+completo es el esquema OpenAPI que genera drf-spectacular en `/api/schema` (hace falta sesión);
+`manage.py spectacular --validate --fail-on-warn` lo comprueba y lo ejecuta `make tests`.
+
+### Cabecera y 404
+
+Cada petición lleva el token de Cognito (`Authorization: Bearer`) y la organización activa en
+`X-Organization` (su uuid):
+
+```sh
+curl -H "Authorization: Bearer <access_token>" \
+     -H "X-Organization: <uuid-de-la-organización>" \
+     http://localhost:8100/api/warehouses
+```
+
+Si la cabecera falta, está mal formada o es de una organización de la que no se es miembro, la
+respuesta es siempre un 404, para no revelar qué organizaciones existen. Lo mismo pasa con un
+recurso de otra organización o de un almacén que la persona no ve. Sin sesión es un 401. Solo
+`/api/me` y las invitaciones propias van sin cabecera.
+
+### Roles
+
+Hay un rol en la organización y otro por almacén. El del almacén nunca supera al de la
+organización, y el administrador de la organización actúa en todos los almacenes. Orden:
+`VIEWER` < `OPERATOR` < `MANAGER` < `ADMINISTRATOR`.
+
+| Recurso | Leer | Escribir |
+|---|---|---|
+| Organización, ajustes generales, integraciones, miembros, invitaciones, exportaciones programadas, alta y baja o activar almacén | miembro (`VIEWER`) | `ADMINISTRATOR` de la organización |
+| Catálogo (categorías, proveedores, productos, lotes, foto) | miembro | `MANAGER` o más en la organización |
+| Distribución (zonas, ubicaciones, muelles, `layout`, umbrales del almacén), políticas de stock, aprobar ajustes y recuentos, traspasos | `VIEWER` en el almacén | `MANAGER` en el almacén |
+| Entradas, salidas, reubicar, bloquear (ubicación, stock o lote), proponer ajuste, recuentos, recepciones, pedidos y picking | `VIEWER` en el almacén | `OPERATOR` en el almacén |
+| Stock, movimientos, alertas, auditoría, panel (`/api/dashboard`) | `VIEWER` en el almacén (las filas sin almacén las ve cualquier miembro) | solo lectura |
+
+Crear un traspaso exige ver también el almacén de destino. `/api/users` se sustituyó por
+`/api/members`.
+
+### Imágenes
+
+El logo de la organización y la foto de un producto se suben como `multipart/form-data` (campo
+`file`). Se aceptan PNG, JPEG y WEBP, hasta 2 MB y 4096 px por lado; el formato se decide por el
+contenido, no por el nombre ni el `Content-Type`. La API devuelve una URL firmada que caduca
+(1 hora). En desarrollo, `minio-init` deja el bucket con lectura pública (solo `s3:GetObject`):
+cualquiera que conozca la clave de un objeto lo puede leer sin firma, así que no subas ahí nada
+que no sea público.
+
+### Variables
+
+| Variable | Para qué |
+|---|---|
+| `CORS_ALLOWED_ORIGINS` | Orígenes de los front que pueden llamar a la API, separados por comas. Vacía = ninguno. Sin credenciales: la API usa Bearer. |
+| `APP_PUBLIC_URL` | URL pública de la app, para el enlace de los correos de invitación. |
+
+En desarrollo las fija `infrastructure/compose.yml`; la plantilla de las demás está en `backend/example.env`.
+
+### Primer administrador
+
+Los datos migrados caen en la «Organización por defecto» y nadie la administra. Para hacer
+administrador a un usuario que ya existe:
+
+```sh
+python manage.py grant_org_admin <usuario> [--organization <uuid>]
+```
+
 ## Publicación: `make build`, `audit`, `push`, `publish`
 
 - **`make build`**: construye la etapa `prod` de cada proyecto como `lush-<servicio>:RELEASE`.
