@@ -88,7 +88,11 @@ class CreateTests(OrganizationTestCase):
                 "start": "ACTIVE", "account_manager": str(self.staff.uuid), "admin_email": "Ana@Nueva.es", **change}
 
     def test_admin_creates_the_organization_its_account_and_the_admin_invitation(self):
-        response = self.client.post(BASE, self.body(), format="json")
+        from django.core import mail
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(BASE, self.body(), format="json")
+        self.captured_mail = mail.outbox
         self.assertEqual(response.status_code, 201, response.content)
         body = response.json()
         self.assertEqual((body["name"], body["plan"], body["status"], body["trial_ends_on"]),
@@ -97,8 +101,9 @@ class CreateTests(OrganizationTestCase):
         self.assertEqual((body["settings"]["tax_id"], body["settings"]["province"]), ("B12345678", "Madrid"))
         invitation = Invitation.objects.get()
         self.assertEqual((invitation.email, invitation.role, invitation.invited_by), ("ana@nueva.es", "ADMINISTRATOR", self.staff))
-        self.assertEqual(self.actions(), [("account.organization_created", body["code"], "")])
-        self.assertEqual(AuditLog.objects.get().organization.uuid.hex, body["uuid"].replace("-", ""))
+        self.assertEqual([a[0] for a in self.actions()], ["invitation.create", "account.organization_created"])
+        self.assertEqual(str(AuditLog.objects.last().organization.uuid), body["uuid"])
+        self.assertEqual(len(self.captured_mail), 1)
 
     def test_each_field_is_validated(self):
         OrganizationSettings.objects.create(organization=make_organization("Old"), tax_id="B12345678")

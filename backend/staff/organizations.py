@@ -24,7 +24,8 @@ from common.errors import Conflict
 from common.permissions import STAFF_ROLES, HasStaffRole
 from common.storage import signed_url
 from common.tenancy import SCOPES
-from organizations.models import Invitation, Membership, Organization, OrganizationSettings, OrgRole
+from organizations.models import Membership, Organization, OrganizationSettings, OrgRole
+from organizations.services import AccessSvc
 from warehouses.models import Location, Warehouse
 
 from . import plans
@@ -32,7 +33,6 @@ from .api import ANY_STAFF, BackofficeViewSet, ReasonSerializer, StaffUserSerial
 from .models import OrganizationAccount, OrganizationNote, OrganizationStatus
 
 CIF = re.compile(r"^[A-Z]\d{7}[A-Z0-9]$")
-INVITATION_DAYS = 7
 
 
 def staff_users():
@@ -339,11 +339,9 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
             if data["start"] != OrganizationStatus.TRIAL:
                 account.trial_ends_on = None
             account.save()
-            # Quien administra la organización entra por la invitación de la app (#59).
-            Invitation.objects.create(
-                organization=organization, email=data["admin_email"], role=OrgRole.ADMINISTRATOR,
-                invited_by=request.user, expires_at=timezone.now() + timedelta(days=INVITATION_DAYS),
-            )
+            # Quien administra la organización entra por la invitación de la app (#59), que envía el correo.
+            AccessSvc().create_invitation(organization, request.user, email=data["admin_email"],
+                                          role=OrgRole.ADMINISTRATOR)
             record(request, "account.organization_created", account.code, organization)
         return self.detail_response(organization.pk, status.HTTP_201_CREATED)
 
