@@ -245,7 +245,8 @@ async function fetchResource(key: string): Promise<Patch> {
     }
     case "organizations": {
       // shortcut: carga la lista completa; pasar a filtros de servidor cuando haya más de unas 1000 filas.
-      const list = await apiAll<ApiOrganization>("organizations");
+      // Orden fijo: el de por defecto (último acceso) cambia entre páginas y saltaría filas.
+      const list = await apiAll<ApiOrganization>("organizations", { ordering: "code" });
       const organizations = list.map((o) => adaptOrganization(o, now));
       return () => ({ organizations, organizationTotals: totalsOf(organizations) });
     }
@@ -278,7 +279,7 @@ async function fetchResource(key: string): Promise<Patch> {
       const [detail, notes, events] = await Promise.all([
         api<ApiOrganizationDetail>(`organizations/${id}`),
         api<ApiNote[]>(`organizations/${id}/notes`),
-        api<Page<ApiAuditEvent>>("audit-events", { query: { organization: id, limit: 20 } }),
+        api<Page<ApiAuditEvent>>("audit-events", { query: { organization: id, staff: 1, limit: 20 } }),
       ]);
       return (s) => ({
         ...withOrganization(s, detail, now),
@@ -305,10 +306,13 @@ async function fetchResource(key: string): Promise<Patch> {
     }
     case "audit": {
       const days = Number(id);
+      const since = sinceOf(days, now);
       const page = await api<Page<ApiAuditEvent>>("audit-events", {
-        query: { staff: 1, since: sinceOf(days, now), limit: AUDIT_PAGE },
+        query: { staff: 1, since, limit: AUDIT_PAGE },
       });
-      return (s) => ({
+      return (s) => {
+        auditCursor = { days, since, seq: page.results.at(-1)?.seq ?? 0 };
+        return {
         events: page.results.map((e) => adaptAuditEvent(e, now)),
         eventsCount: page.count,
         eventsPeriod: days,
@@ -316,7 +320,8 @@ async function fetchResource(key: string): Promise<Patch> {
         status: Object.fromEntries(
           Object.entries(s.status).filter(([k]) => !k.startsWith("audit:") || k === key),
         ),
-      });
+        };
+      };
     }
     case "support": {
       // El id viene de la URL: sin validar, ?session=../x pediría otras rutas de la API.
@@ -343,7 +348,15 @@ async function fetchResource(key: string): Promise<Patch> {
   }
 }
 
+/* Desde dónde sigue «Cargar más»: el mismo since y por seq, porque lo nuevo entra por la cabeza. */
+let auditCursor = { days: 0, since: "", seq: 0 };
+
 const inflight = new Map<string, Promise<void>>();
+/* Recursos invalidados mientras se cargaban: lo que llega es de antes de la mutación. */
+const dirty = new Set<string>();
+
+const matches = (key: string, keys: string[]) =>
+  keys.some((p) => (p.endsWith("*") ? key.startsWith(p.slice(0, -1)) : key === p));
 
 function load(key: string): Promise<void> {
   const running = inflight.get(key);
@@ -353,7 +366,7 @@ function load(key: string): Promise<void> {
     .then(
       (patch) => {
         set(patch);
-        setStatus(key, { loaded: true, loading: false, stale: false, error: null });
+        setStatus(key, { loaded: true, loading: false, stale: dirty.has(key), error: null });
       },
       (error) => {
         // Un fallo que no es de la API (un adaptador ante un dato inesperado) no es un fallo de red.
@@ -366,23 +379,26 @@ function load(key: string): Promise<void> {
         });
       },
     )
-    .finally(() => inflight.delete(key));
+    .finally(() => {
+      inflight.delete(key);
+      dirty.delete(key);
+    });
   inflight.set(key, run);
   return run;
 }
 
 /* Marca como caducado lo ya cargado; `audit:*` vale para todos los periodos. */
-const markStale = (keys: string[]) =>
+const markStale = (keys: string[]) => {
+  for (const k of inflight.keys()) if (matches(k, keys)) dirty.add(k);
   set((s) => ({
     status: Object.fromEntries(
       Object.entries(s.status).map(([k, v]) => [
         k,
-        v.loaded && keys.some((p) => (p.endsWith("*") ? k.startsWith(p.slice(0, -1)) : k === p))
-          ? { ...v, stale: true, error: null }
-          : v,
+        v.loaded && matches(k, keys) ? { ...v, stale: true, error: null } : v,
       ]),
     ),
   }));
+};
 
 /* Tras una mutación auditada: Inicio, Auditoría y la ficha vuelven a pedirse al verse. */
 const auditedChange = (orgIds: string[] = []) =>
@@ -492,13 +508,18 @@ export const backofficeConsumer = {
 
   async loadMoreEvents() {
     const now = new Date();
-    const { events, eventsPeriod } = snapshot;
+    const cursor = auditCursor;
+    if (cursor.days !== snapshot.eventsPeriod || !cursor.seq) return;
     const page = await api<Page<ApiAuditEvent>>("audit-events", {
-      query: { staff: 1, since: sinceOf(eventsPeriod, now), limit: AUDIT_PAGE, offset: events.length },
+      query: { staff: 1, since: cursor.since, before: cursor.seq, limit: AUDIT_PAGE },
     });
+    // Si mientras tanto se cambió de periodo o se recargó, esta página ya no casa.
+    if (auditCursor !== cursor) return;
+    auditCursor = { ...cursor, seq: page.results.at(-1)?.seq ?? cursor.seq };
     set((s) => ({
       events: [...s.events, ...page.results.map((e) => adaptAuditEvent(e, now))],
-      eventsCount: page.count,
+      // count es lo que queda por debajo del cursor.
+      eventsCount: s.events.length + page.count,
     }));
   },
 
@@ -541,6 +562,8 @@ export const backofficeConsumer = {
       },
     }).catch((e) => failWith(e, ORGANIZATION_FIELDS, OrganizationFieldError));
     set((s) => withOrganization(s, detail, new Date()));
+    // El alta invita a la persona administradora: aparece en Personas.
+    markStale(["people"]);
     auditedChange();
     return findOrganization(detail.uuid);
   },
@@ -668,6 +691,8 @@ export const backofficeConsumer = {
       const updated = await api<ApiPerson>(`people/${personId}/${ACTION_PATHS[kind]}`, {
         method: "POST",
         body: { reason: reason.trim(), ...(kind === "block" && { email: typedEmail }) },
+        // Cognito ya ha cambiado antes del fallo: repetirla daría un error engañoso.
+        retry: false,
       }).catch((e) => failWith(e, PERSON_FIELDS, PersonFieldError));
       // La respuesta no trae Cognito: se conserva el MFA hasta recargar el detalle.
       const row = { ...adaptPerson(updated, now), mfa: person.mfa, alert };
@@ -732,8 +757,8 @@ export const backofficeConsumer = {
     try {
       await api(`support-sessions/${id}/end`, { method: "POST" });
     } catch (e) {
-      // Un 409 es que ya había terminado: el resultado es el que se quería.
-      if (!(e instanceof ApiError && e.status === 409)) throw e;
+      // Ya había terminado: el resultado es el que se quería. Otro 409 (una colisión) sí es un fallo.
+      if (!(e instanceof ApiError && e.serverDetail === "The support session is already over.")) throw e;
     }
     set((s) => {
       const view = s.supportViews[id];

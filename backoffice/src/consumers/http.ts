@@ -20,6 +20,7 @@ const KNOWN: [RegExp, string][] = [
   [/^The person is not blocked\.$/, "La persona no está bloqueada."],
   [/^This person has no account in the user pool\.$/, "Esta persona no tiene cuenta en Cognito."],
   [/^This invoice has no automatic retries left\.$/, "Esta factura ya no tiene reintentos automáticos."],
+  [/^The support session is over\.$/, "La sesión de soporte ha terminado."],
   [/^The billing details changed meanwhile/, "Otra persona ha cambiado estos datos mientras tanto. Recárgalos y vuelve a intentarlo."],
 ];
 
@@ -39,6 +40,8 @@ export class ApiError extends Error {
   status: number;
   /* Mensaje en castellano. */
   detail: string;
+  /* El texto original del servidor, para distinguir un 409 de otro. */
+  serverDetail: string;
   /* Errores por campo, tal como los manda el servidor (snake_case, en inglés). */
   fields: Record<string, string[]>;
 
@@ -54,6 +57,7 @@ export class ApiError extends Error {
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
+    this.serverDetail = serverDetail;
     this.fields = fields;
   }
 }
@@ -77,6 +81,8 @@ interface Options {
   method?: string;
   body?: unknown;
   query?: Record<string, string | number | undefined>;
+  /* false si la petición tiene efectos fuera de la transacción (Cognito): no se repite sola. */
+  retry?: boolean;
 }
 
 /* Cuerpo de error del servidor: `detail` o campos (o, a veces, una lista de mensajes). */
@@ -95,8 +101,13 @@ async function readBody(res: Response) {
   return { detail: typeof detail === "string" ? detail : "", fields };
 }
 
-async function send(path: string, { method = "GET", body, query = {} }: Options) {
-  const token = await getAccessToken();
+/* Los errores de session.ts (su guard de bucle) se muestran como sesión caducada, no como un 500. */
+const sessionFailed = () => new ApiError(401);
+
+async function send(path: string, { method = "GET", body, query = {}, retry = true }: Options) {
+  const token = await getAccessToken().catch(() => {
+    throw sessionFailed();
+  });
   const qs = new URLSearchParams(
     Object.entries(query).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
   ).toString();
@@ -118,9 +129,15 @@ async function send(path: string, { method = "GET", body, query = {} }: Options)
     if (res.ok) return res;
     // 409 de interbloqueo: se reintenta una vez. Cualquier otro 409 es del negocio.
     const { detail, fields } = await readBody(res);
-    if (res.status === 409 && attempt === 0 && detail === COLLISION) continue;
+    if (retry && res.status === 409 && attempt === 0 && detail === COLLISION) continue;
     // Solo el 401 cierra la sesión: un 503 es de Cognito y no invalida el token.
-    if (res.status === 401) onUnauthorized();
+    if (res.status === 401) {
+      try {
+        onUnauthorized();
+      } catch {
+        throw sessionFailed();
+      }
+    }
     throw new ApiError(res.status, detail, fields);
   }
 }

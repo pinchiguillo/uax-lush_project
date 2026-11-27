@@ -16,6 +16,7 @@ import {
   adaptProfile,
   adaptTeamAction,
   attention,
+  buildDashboard,
   dateLabel,
   dayHeading,
   dayLabel,
@@ -165,6 +166,7 @@ describe("adaptProfile", () => {
   };
   const event: ApiAuditEvent = {
     uuid: "e-1",
+    seq: 1,
     occurred_at: at(10, 26, 12, 8),
     actor: { uuid: "s-1", name: "Irene Campos" },
     organization: "o-1",
@@ -330,6 +332,7 @@ describe("adaptInvoice", () => {
 describe("auditoría", () => {
   const event = (extra: Partial<ApiAuditEvent>): ApiAuditEvent => ({
     uuid: "e-1",
+    seq: 1,
     occurred_at: at(10, 23, 17, 15),
     actor: { uuid: "s-1", name: "Sara Llorente" },
     organization: "o-1",
@@ -490,5 +493,13 @@ describe("attention", () => {
     ]);
     expect(items[0]).toMatchObject({ detail: "Sin motivo indicado. Va 1 intento.", to: "/billing" });
     expect(items[2]).toMatchObject({ detail: "Quedan 4 días. Lleva la cuenta Óscar Pita.", to: "/organizations/c" });
+  });
+
+  it("las demos activas de Inicio no incluyen pruebas ya vencidas", () => {
+    const orgs = [
+      record({ uuid: "e", name: "Prueba vencida", status: "TRIAL", trial_ends_on: "2026-10-20" }),
+      record({ uuid: "c", name: "Prueba corta", status: "TRIAL", trial_ends_on: "2026-10-30" }),
+    ];
+    expect(buildDashboard(orgs, [], now).trials.map((t) => t.orgId)).toEqual(["c"]);
   });
 });

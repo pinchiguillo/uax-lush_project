@@ -128,6 +128,7 @@ export interface ApiInvoice {
 
 export interface ApiAuditEvent {
   uuid: string;
+  seq: number;
   occurred_at: string;
   actor: { uuid: string; name: string } | null;
   organization: string | null;
@@ -660,13 +661,11 @@ export function buildDashboard(
   invoices: InvoiceRecord[],
   now: Date,
 ): DashboardFixture {
+  // Ninguna prueba cambia de estado al caducar: las vencidas no cuentan como demos activas.
   const trials = orgs
-    .filter((o) => o.status === "En prueba" && o.trialEndsOn)
+    .filter((o) => o.status === "En prueba" && o.trialEndsOn && daysBetween(now, parse(o.trialEndsOn)) >= 0)
     .sort((a, b) => a.trialEndsOn!.localeCompare(b.trialEndsOn!));
-  const week = trials.filter((o) => {
-    const left = daysBetween(now, parse(o.trialEndsOn!));
-    return left >= 0 && left <= 7;
-  }).length;
+  const week = trials.filter((o) => daysBetween(now, parse(o.trialEndsOn!)) <= 7).length;
   const failed = invoices.filter((i) => i.status === "Fallida" || i.status === "Reintentando");
   return {
     dateLabel: dayHeading(now.toISOString(), now).replace(/^Hoy, (.)/, (_, c) => c.toUpperCase()),
