@@ -1,9 +1,11 @@
 """Límites del plan: almacenes y personas, y el endpoint que los muestra."""
 import threading
+import time
 
-from django.db import connection
+from django.db import connection, transaction
 from django.test import skipUnlessDBFeature
 
+from audit.models import AuditHead, AuditLog
 from common.errors import DomainError
 from common.testing import CommittingTestCase, make_member, make_organization, make_user, set_plan
 from organizations.models import Invitation, OrgRole
@@ -109,3 +111,37 @@ class ConcurrentLimitTests(CommittingTestCase):
         # Quedaban 2 plazas de 5.
         self.assertEqual(sorted(results), ["ok", "ok", "refused", "refused", "refused", "refused"])
         self.assertEqual(Invitation.objects.filter(organization=org).count(), 2)
+
+    def test_audit_writer_and_invitation_do_not_deadlock(self):
+        # A tiene AuditHead y luego inserta un AuditLog de la organización (KEY SHARE sobre ella);
+        # B tiene el bloqueo de la organización y espera a AuditHead. Con FOR UPDATE se interbloqueaban.
+        org = make_organization("Acme")
+        admin = make_user("admin")
+        make_member(admin, org, ADMIN)
+        head_locked, errors = threading.Event(), []
+
+        def writer():
+            try:
+                with transaction.atomic():
+                    AuditHead.objects.select_for_update().get_or_create(pk=1)
+                    head_locked.set()
+                    time.sleep(1)  # B coge el bloqueo de la organización y queda esperando a AuditHead
+                    AuditLog.append(action="probe", target_ref="x", organization_id=org.pk)
+            except Exception as e:
+                errors.append(("writer", str(e)))
+            finally:
+                connection.close()
+
+        def inviter():
+            try:
+                head_locked.wait()
+                AccessSvc().create_invitation(org, admin, email="p@lush.test", role=OrgRole.VIEWER)
+            except Exception as e:
+                errors.append(("inviter", str(e)))
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=writer), threading.Thread(target=inviter)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(errors, [])

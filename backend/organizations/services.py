@@ -52,7 +52,9 @@ def _grant_errors(role, grants):
 
 def lock_organization(org_pk) -> Organization:
     """Primer bloqueo de toda operación con límites del plan: las serializa por organización."""
-    return Organization.objects.select_for_update(of=("self",)).get(pk=org_pk)
+    # no_key: un FOR UPDATE normal choca con el KEY SHARE de cualquier INSERT hijo (p. ej. AuditLog)
+    # y provoca un interbloqueo con AuditHead.
+    return Organization.objects.select_for_update(no_key=True, of=("self",)).get(pk=org_pk)
 
 
 def live_invitations(org):
