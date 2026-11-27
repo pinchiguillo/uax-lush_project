@@ -62,7 +62,7 @@ TF_STATE_BUCKET ?=
 TF_DIR := infrastructure/terraform
 TF := terraform -chdir=$(TF_DIR)
 
-.PHONY: install up down clear update urls health tests build audit push publish deploy check-images tf-init check-state-bucket infra-env
+.PHONY: install up down clear update urls health tests build audit push publish deploy check-images tf-init check-state-bucket infra-env seed
 
 # Contraseñas de infrastructure/.env que se generan solas si faltan o están vacías.
 # POSTGRES_PASSWORD no: Postgres solo la lee al crear el volumen, y cambiarla dejaría
@@ -234,6 +234,10 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 	[ $$status -ne 0 ] || $(COMPOSE_NOSECRET) exec -T api python manage.py test accounts.test_cognito_live --noinput || status=1; \
 	if [ -n "$$started" ]; then $(MAKE) --no-print-directory down; fi; \
 	exit $$status
+
+seed: ## Crea la organización de demostración en la API que está levantada: make seed EMAIL=tu@correo
+	@[ -n "$(EMAIL)" ] || { echo "Falta EMAIL: make seed EMAIL=tu@correo"; exit 1; }
+	@$(COMPOSE_NOSECRET) exec -T api python manage.py seed_demo --email "$(EMAIL)"
 
 check-state-bucket:
 	@[ -n "$(TF_STATE_BUCKET)" ] || { echo "Falta TF_STATE_BUCKET (bucket S3 del estado de Terraform)"; exit 1; }
