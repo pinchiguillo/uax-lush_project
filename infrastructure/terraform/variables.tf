@@ -172,9 +172,9 @@ variable "redis_node_type" {
 }
 
 variable "redis_multi_az" {
-  description = "Réplica en otra zona con failover automático. Doble coste del nodo; en prod, activado."
+  description = "Réplica en otra zona con failover automático. Doble coste del nodo; desactivada por defecto (cara para un proyecto de clase). Ponla a true para activarla."
   type        = bool
-  default     = true
+  default     = false
 }
 
 # --- Ficheros (Cloudflare R2, API compatible con S3) ---

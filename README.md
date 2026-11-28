@@ -500,8 +500,9 @@ antes del primer `make up`.
   Multi-AZ, protección contra borrado y conexiones SSL obligatorias. La contraseña la
   genera y guarda RDS en Secrets Manager.
 - **Caché**: ElastiCache con Valkey 8 en subredes privadas, modo clúster desactivado (la
-  caché de Django no habla Redis Cluster), TLS, token de autenticación y réplica en otra zona
-  con failover automático (`redis_multi_az`). Sin snapshots: es solo caché.
+  caché de Django no habla Redis Cluster), TLS y token de autenticación. La réplica en otra
+  zona con failover automático (`redis_multi_az`) está desactivada por defecto (cara para un
+  proyecto de clase); se activa poniéndola a true. Sin snapshots: es solo caché.
 - **Ficheros**: Cloudflare R2 por su API S3. El bucket no lo gestiona Terraform; la tarea
   recibe su endpoint, nombre y URL pública (`S3_*`), y el token como secreto.
 - **Front**: la API recibe los orígenes de los front para CORS (`CORS_ALLOWED_ORIGINS`) y la
