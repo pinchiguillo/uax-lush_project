@@ -1,10 +1,11 @@
 """Recepciones: líneas anidadas, confirmar con entradas de stock e incidencias."""
+from datetime import date
 from decimal import Decimal
 
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
-from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from common.testing import make_location, make_lot, make_member, make_organization, make_product, make_user, make_warehouse
 from inventory.models import MovementType, StockItem, StockMovement
 from organizations.models import OrgRole
 from receiving.models import Reception, ReceptionStatus
@@ -150,6 +151,19 @@ class ReceptionTests(ReceptionCase):
         url = f"/api/receptions/{reception.uuid}"
         self.assertEqual(self.client.post(f"{url}/confirm", self.confirm_body(reception), format="json").status_code, 403)
         self.assertEqual(self.client.post(f"{url}/incident", {"reason": "x"}, format="json").status_code, 403)
+
+
+class ReceptionLotExpiryTests(ReceptionCase):
+    def test_confirming_an_existing_lot_with_another_expiry_is_400_and_changes_nothing(self):
+        make_lot(self.p1, "L1", date(2026, 6, 1))
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        response = self.client.post(
+            f"/api/receptions/{reception.uuid}/confirm", self.confirm_body(reception, "10", "5"), format="json"
+        )
+        self.assertEqual(response.status_code, 400, response.content)
+        reception.refresh_from_db()
+        self.assertEqual(reception.status, ReceptionStatus.EXPECTED)
+        self.assertFalse(StockItem.objects.exists())
 
 
 class ReceptionImmutabilityTests(ReceptionCase):
