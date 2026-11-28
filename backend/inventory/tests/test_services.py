@@ -141,8 +141,9 @@ class StockServiceTests(TestCase):
         self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
         item = StockItem.objects.get(location=self.a1)
         self.svc.block_location(location=self.a1, reason="Damaged rack", actor=self.user)
-        with self.assertRaises(InsufficientStock):
+        with self.assertRaisesMessage(InsufficientStock, "requested 5, available 2"):
             self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("5"), actor=self.user)
+        self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("2"), actor=self.user)
 
     def test_relocation_into_a_blocked_location_is_still_refused(self):
         self.enter("10")
@@ -300,6 +301,37 @@ class ConcurrencyTests(CommittingTestCase):
         wh = make_warehouse()
         locs = [make_location(wh, "WH1-A-01"), make_location(wh, "WH1-A-02")]
         make_product()
+        expiries = [date(2030, 1, 1), date(2031, 1, 1)]
+        results, barrier = [], threading.Barrier(2)
+
+        def enter(loc, expires):
+            try:
+                barrier.wait(5)
+                StockSvc().register_entry(
+                    warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc, actor=user,
+                    lot_code="L1", expires_at=expires,
+                )
+                results.append(expires)
+            except LotExpiryMismatch:
+                results.append("refused")
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=enter, args=(l, e)) for l, e in zip(locs, expiries)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        winner = next(r for r in results if r != "refused")
+        self.assertEqual(sorted(map(str, results)), sorted([str(winner), "refused"]))
+        self.assertEqual(Lot.objects.get(lot_code="L1").expires_at, winner)
+        self.assertEqual(StockMovement.objects.count(), 1)
+
+    def test_concurrent_entries_of_an_existing_lot_without_expiry_with_different_expiries(self):
+        import threading
+
+        user = make_user()
+        wh = make_warehouse()
+        locs = [make_location(wh, "WH1-A-01"), make_location(wh, "WH1-A-02")]
+        make_lot(make_product(), "L1")
         expiries = [date(2030, 1, 1), date(2031, 1, 1)]
         results, barrier = [], threading.Barrier(2)
 

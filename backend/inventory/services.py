@@ -54,9 +54,12 @@ class StockSvc:
             lot, _ = Lot.objects.get_or_create(
                 product=product, lot_code=lot_code, defaults={"expires_at": expires_at}
             )
-            if expires_at:
-                # Después de la ubicación, nunca antes. no_key: el lote solo se lee y se rellena, y así no
-                # frena las filas de stock que lo referencian con clave ajena.
+            if expires_at and lot.expires_at != expires_at:
+                if lot.expires_at:
+                    raise LotExpiryMismatch(f"Lot {lot_code} expires on {lot.expires_at}, not on {expires_at}")
+                # Solo se bloquea el lote si hay que rellenarlo (y después de la ubicación, nunca antes): así
+                # las entradas que no lo modifican no retienen su bloqueo hasta el commit. no_key: no frena
+                # las filas de stock que lo referencian con clave ajena.
                 lot = Lot.objects.select_for_update(of=("self",), no_key=True).get(pk=lot.pk)
                 if not lot.expires_at:
                     lot.expires_at = expires_at
