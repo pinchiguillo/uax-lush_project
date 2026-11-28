@@ -172,6 +172,14 @@ class StockServiceTests(TestCase):
         self.assertEqual(StockItem.objects.get(location=self.a2).on_hand, D("10"))
         self.assertTrue(Location.objects.get(pk=self.a1.pk).is_blocked)
 
+    def test_an_expired_lot_can_still_be_relocated(self):
+        # No se puede vender, pero sí apartar: relocate no mira la caducidad.
+        self.enter("6", lot_code="OLD", expires_at=timezone.localdate() - timedelta(days=1))
+        item = StockItem.objects.get(location=self.a1)
+        self.assertEqual(item.available, D("0"))
+        self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("6"), actor=self.user)
+        self.assertEqual(StockItem.objects.get(location=self.a2).on_hand, D("6"))
+
     def test_relocation_from_a_blocked_location_cannot_move_reserved_units(self):
         self.enter("10")
         self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
