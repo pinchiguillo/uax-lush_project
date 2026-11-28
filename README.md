@@ -384,6 +384,7 @@ antes del primer despliegue, y estas variables, que el Makefile no pasa y van co
 | `TF_VAR_s3_credentials_secret_arn` | ARN completo del secreto con el token de R2 (abajo). |
 | `TF_VAR_cors_allowed_origins` | Orígenes de los front separados por comas: `https://app.ejemplo.com,https://backoffice.ejemplo.com`. |
 | `TF_VAR_app_public_url` | URL pública de la app, la del enlace de los correos de invitación. |
+| `TF_VAR_allowed_hosts` | Dominios públicos de la API separados por comas (`ALLOWED_HOSTS`), sin esquema ni ruta: `api.ejemplo.com`. 127.0.0.1 y el DNS del ALB se añaden solos. |
 | `TF_VAR_certificate_arn` | En `prod`, el ARN del certificado ACM. |
 
 ```sh
@@ -396,6 +397,7 @@ TF_VAR_s3_public_url=https://<dominio-público-del-bucket> \
 TF_VAR_s3_credentials_secret_arn=<arn-del-secreto> \
 TF_VAR_cors_allowed_origins=https://<app>,https://<backoffice>,https://<auth> \
 TF_VAR_app_public_url=https://<app> \
+TF_VAR_allowed_hosts=<dominio-público-de-la-api> \
 TF_VAR_certificate_arn=<arn-del-certificado> \
 make deploy TF_STATE_BUCKET=mi-bucket-de-estado PUBLISH_REGISTRY=<cuenta>.dkr.ecr.eu-west-1.amazonaws.com
 ```

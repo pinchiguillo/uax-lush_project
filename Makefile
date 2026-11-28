@@ -300,7 +300,7 @@ check-images:
 	@# Antes del push (tag inmutable): sin ellas, terraform apply las pediría por pantalla.
 	@for v in TF_VAR_cognito_issuer TF_VAR_cognito_app_client_id TF_VAR_cognito_jwks_url \
 		TF_VAR_s3_endpoint_url TF_VAR_s3_bucket TF_VAR_s3_public_url TF_VAR_s3_credentials_secret_arn \
-		TF_VAR_cors_allowed_origins TF_VAR_app_public_url; do \
+		TF_VAR_cors_allowed_origins TF_VAR_app_public_url TF_VAR_allowed_hosts; do \
 		[ -n "$$(printenv $$v)" ] || { echo "make deploy necesita $$v (ver Despliegue en el README)."; exit 1; }; done
 
 deploy: check-images push tf-init ## Sube la imagen ya construida y aplica Terraform en producción (pide confirmación)

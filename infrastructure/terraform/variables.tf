@@ -44,9 +44,15 @@ variable "vpc_cidr" {
 }
 
 variable "allowed_hosts" {
-  description = "Hosts extra que acepta Django (dominio público). El DNS del ALB se añade solo."
-  type        = list(string)
-  default     = []
+  description = "Dominios públicos de la API que acepta Django (ALLOWED_HOSTS), separados por comas. 127.0.0.1 y el DNS del ALB se añaden solos."
+  # Cadena y no lista, como cors_allowed_origins: es el formato de Django y se escribe sin comillas en TF_VAR_*.
+  type = string
+
+  validation {
+    # Solo host (puerto opcional), sin esquema ni ruta: es lo que Django compara con el Host de la petición.
+    condition     = alltrue([for h in split(",", var.allowed_hosts) : can(regex("^[A-Za-z0-9.-]+(:[0-9]+)?$", trimspace(h)))])
+    error_message = "allowed_hosts es obligatoria: dominios separados por comas, sin esquema ni ruta."
+  }
 }
 
 variable "certificate_arn" {

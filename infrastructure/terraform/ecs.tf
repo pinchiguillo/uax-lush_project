@@ -143,8 +143,8 @@ resource "aws_ecs_task_definition" "backend" {
 
     environment = [
       { name = "DJANGO_DEBUG", value = "0" },
-      # 127.0.0.1 hace falta para el healthcheck de la imagen.
-      { name = "DJANGO_ALLOWED_HOSTS", value = join(",", concat(["127.0.0.1", aws_lb.main.dns_name], var.allowed_hosts)) },
+      # 127.0.0.1 hace falta para el healthcheck de la imagen; el dominio público llega en allowed_hosts (obligatoria).
+      { name = "DJANGO_ALLOWED_HOSTS", value = "127.0.0.1,${aws_lb.main.dns_name},${var.allowed_hosts}" },
       { name = "POSTGRES_HOST", value = aws_db_instance.postgres.address },
       { name = "POSTGRES_PORT", value = tostring(aws_db_instance.postgres.port) },
       { name = "POSTGRES_DB", value = var.db_name },
