@@ -1,16 +1,17 @@
 import time
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import connection, transaction
 from django.test import TestCase, skipUnlessDBFeature
+from django.utils import timezone
 
 from common.errors import DomainError
 from common.events import EventBus
 from common.testing import CommittingTestCase, make_location, make_lot, make_product, make_user, make_warehouse
 from inventory.events import StockMovementRecorded
 from inventory.models import MovementType, StockItem, StockMovement, StockStatus
-from inventory.services import InsufficientStock, LocationBlocked, StockSvc
+from inventory.services import InsufficientStock, LocationBlocked, NoSingleLocation, StockSvc
 from warehouses.models import Location
 
 D = Decimal
@@ -98,6 +99,62 @@ class StockServiceTests(TestCase):
         item = StockItem.objects.get(location=self.a1)
         with self.assertRaises(InsufficientStock):
             self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("5"), actor=self.user)
+
+    def expired_and_fresh(self):
+        today = timezone.localdate()
+        make_lot(self.product, "L-OLD", today - timedelta(days=1))
+        make_lot(self.product, "L-NEW", today + timedelta(days=30))
+        self.enter("5", location=self.a1, lot_code="L-OLD")
+        self.enter("5", location=self.a2, lot_code="L-NEW")
+
+    def test_exit_skips_expired_lots(self):
+        self.expired_and_fresh()
+        movements = self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("3"), actor=self.user)
+        self.assertEqual([m.lot.lot_code for m in movements], ["L-NEW"])
+        with self.assertRaises(InsufficientStock):
+            self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("3"), actor=self.user)
+
+    def test_a_lot_expiring_today_is_still_sellable(self):
+        make_lot(self.product, "L-TODAY", timezone.localdate())
+        self.enter("5", lot_code="L-TODAY")
+        movements = self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("2"), actor=self.user)
+        self.assertEqual([m.lot.lot_code for m in movements], ["L-TODAY"])
+
+    def test_reserve_skips_expired_lots(self):
+        self.expired_and_fresh()
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+        self.assertEqual(item.lot.lot_code, "L-NEW")
+        with self.assertRaises(InsufficientStock):
+            self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+
+    def test_available_total_and_item_available_ignore_expired_lots(self):
+        self.expired_and_fresh()
+        qs = StockItem.objects.in_warehouse(self.wh.pk).filter(product=self.product)
+        self.assertEqual(qs.available_total(), D("5"))
+        old = qs.select_related("lot", "location").get(lot__lot_code="L-OLD")
+        self.assertEqual(old.available, D("0"))
+
+    def test_a_reservation_made_before_expiry_can_still_be_consumed(self):
+        lot = make_lot(self.product, "L-SOON", timezone.localdate() + timedelta(days=1))
+        self.enter("5", lot_code="L-SOON")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+        lot.expires_at = timezone.localdate() - timedelta(days=1)
+        lot.save()
+        self.svc.consume_reserved(item=item, quantity=D("3"), actor=self.user)
+        item.refresh_from_db()
+        self.assertEqual((item.on_hand, item.reserved), (D("2"), D("0")))
+
+    def test_reserve_reports_no_single_location_when_the_total_would_cover_it(self):
+        self.enter("4", location=self.a1)
+        self.enter("3", location=self.a2)
+        with self.assertRaisesMessage(NoSingleLocation, "SKU-1: no single location has 6; the largest has 4"):
+            self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("6"))
+
+    def test_reserve_reports_the_total_when_it_does_not_cover_it(self):
+        self.enter("4", location=self.a1)
+        self.enter("3", location=self.a2)
+        with self.assertRaisesMessage(InsufficientStock, "SKU-1: requested 8, available 7"):
+            self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
 
     def test_reservation_lowers_the_available_quantity_but_not_the_stock(self):
         self.enter("10")

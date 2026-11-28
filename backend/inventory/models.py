@@ -23,7 +23,10 @@ class StockStatus(models.TextChoices):
 class StockItemQuerySet(models.QuerySet):
     def sellable(self):
         """Stock que se puede prometer a un pedido."""
-        return self.filter(status=StockStatus.AVAILABLE, location__status="AVAILABLE")
+        # Un lote caducado no se vende; el que caduca hoy todavía sí.
+        return self.filter(status=StockStatus.AVAILABLE, location__status="AVAILABLE").exclude(
+            lot__expires_at__lt=timezone.localdate()
+        )
 
     def in_warehouse(self, warehouse_id):
         return self.filter(location__zone__warehouse_id=warehouse_id)
@@ -68,6 +71,9 @@ class StockItem(models.Model):
     @property
     def available(self) -> Decimal:
         if self.status != StockStatus.AVAILABLE or self.location.is_blocked:
+            return ZERO
+        # Igual que sellable(): así la API, el reserve del modelo y las salidas dicen lo mismo.
+        if self.lot_id and self.lot.expires_at and self.lot.expires_at < timezone.localdate():
             return ZERO
         return self.on_hand - self.reserved
 

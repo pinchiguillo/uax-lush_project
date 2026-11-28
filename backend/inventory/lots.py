@@ -3,10 +3,8 @@
 Orden de bloqueo: retenciones, después ubicaciones, después filas de stock (por pk), después las
 filas nuevas y, la última, la auditoría. Es el mismo que usa la ola de picking.
 """
-from datetime import date
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from catalog.models import Lot
@@ -102,11 +100,7 @@ class LotSvc:
 
     # -------------------------------------------------------------- auxiliares
     def _hold(self, candidates, action, actor, pick=lambda rows: rows) -> list[LotAssignment]:
-        today = date.today()
-        candidates = candidates.sellable().filter(
-            Q(lot__expires_at__isnull=True) | Q(lot__expires_at__gte=today)
-        )
-        locked = self._lock_items(candidates)
+        locked = self._lock_items(candidates.sellable())
         # Se mira con las filas ya bloqueadas: una retención creada por otra petición ya está confirmada.
         held = set(LotAssignment.objects.filter(
             stock_item__in=locked, released_at__isnull=True).values_list("stock_item_id", flat=True))

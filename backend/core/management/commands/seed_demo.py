@@ -141,8 +141,9 @@ class Command(BaseCommand):
         for warehouse in warehouses:
             storage = list(Location.objects.filter(zone__warehouse=warehouse, zone__zone_type=ZoneType.STORAGE).order_by("code"))
             for i, (sku, *_rest) in enumerate(PRODUCTS):
-                # Dos productos con lote caducado y con lote que caduca pronto, para las alertas.
-                expires = {0: today - timedelta(days=5), 1: today + timedelta(days=10)}.get(i, today + timedelta(days=180))
+                # Un producto con lote caducado y otro que caduca pronto, para las alertas. El caducado no lo pide
+                # ningún pedido: un lote caducado ya no se reserva.
+                expires = {7: today - timedelta(days=5), 1: today + timedelta(days=10)}.get(i, today + timedelta(days=180))
                 svc.register_entry(
                     warehouse=warehouse, sku=sku, quantity=Decimal(120 + 30 * i), location=storage[i % len(storage)],
                     actor=actor, lot_code=f"L{warehouse.code[:3]}-{i + 1:02}", expires_at=expires, reference="CARGA-INICIAL",

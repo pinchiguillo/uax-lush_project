@@ -18,6 +18,11 @@ class InsufficientStock(DomainError):
         super().__init__(f"{sku}: requested {requested}, available {available}")
 
 
+class NoSingleLocation(DomainError):
+    def __init__(self, sku: str, requested: Decimal, largest: Decimal):
+        super().__init__(f"{sku}: no single location has {requested}; the largest has {largest}")
+
+
 class LocationBlocked(DomainError):
     pass
 
@@ -124,13 +129,18 @@ class StockSvc:
     def reserve(self, *, warehouse: Warehouse, product: Product, quantity: Decimal) -> StockItem:
         """Reserva la cantidad en una sola ubicación, empezando por la caducidad más próxima."""
         self._check_positive(quantity)
-        for item in self._sellable_items(warehouse, product):
+        items = self._sellable_items(warehouse, product)
+        for item in items:
             if item.available >= quantity:
                 item.reserve(quantity)
                 item.save(update_fields=["reserved"])
                 return item
-        total = StockItem.objects.in_warehouse(warehouse.pk).filter(product=product).available_total()
-        raise InsufficientStock(product.sku, quantity, total)
+        # El total sale de las filas ya bloqueadas, no de otra consulta que otra petición pueda cambiar.
+        amounts = [item.available for item in items]
+        total = sum(amounts, Decimal("0"))
+        if total < quantity:
+            raise InsufficientStock(product.sku, quantity, total)
+        raise NoSingleLocation(product.sku, quantity, max(amounts))
 
     @transaction.atomic
     def release(self, *, item: StockItem, quantity: Decimal) -> None:
