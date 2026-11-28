@@ -374,8 +374,8 @@ lo que construye este equipo.
 pide confirmación antes de cambiar nada.
 
 Hace falta `TF_STATE_BUCKET`, un bucket S3 para el estado remoto que tiene que existir
-antes del primer despliegue, y estas variables, que el Makefile no pasa y van como `TF_VAR_*`
-(`make deploy` se niega a empezar si falta alguna):
+antes del primer despliegue, y estas variables, que el Makefile no pasa y van como `TF_VAR_*`.
+Salvo el certificado (la última, ver abajo), `make deploy` se niega a empezar si falta alguna:
 
 | Variable | Qué es |
 |---|---|
@@ -385,7 +385,7 @@ antes del primer despliegue, y estas variables, que el Makefile no pasa y van co
 | `TF_VAR_cors_allowed_origins` | Orígenes de los front separados por comas: `https://app.ejemplo.com,https://backoffice.ejemplo.com`. |
 | `TF_VAR_app_public_url` | URL pública de la app, la del enlace de los correos de invitación. |
 | `TF_VAR_allowed_hosts` | Dominios públicos de la API separados por comas (`ALLOWED_HOSTS`), sin esquema ni ruta: `api.ejemplo.com`. 127.0.0.1 y el DNS del ALB se añaden solos. |
-| `TF_VAR_certificate_arn` | En `prod`, el ARN del certificado ACM. |
+| `TF_VAR_certificate_arn` | ARN de un certificado ACM. Opcional para `make deploy` (no lo comprueba), pero necesario para servir HTTPS: con él el ALB sirve HTTPS y redirige HTTP. En `prod` es obligatorio, pero lo exige Terraform (precondición del ALB, falla en el `apply`), no `make deploy`. |
 
 ```sh
 TF_VAR_cognito_issuer=https://cognito-idp.eu-west-1.amazonaws.com/<pool> \
