@@ -101,6 +101,42 @@ class StockServiceTests(TestCase):
         with self.assertRaises(InsufficientStock):
             self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("5"), actor=self.user)
 
+    def test_release_returns_the_quantity_to_available(self):
+        self.enter("10")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
+        self.svc.release(item=item, quantity=D("3"))
+        item.refresh_from_db()
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("5")))
+        self.assertEqual(item.available, D("5"))
+
+    def test_release_more_than_reserved_is_refused_and_changes_nothing(self):
+        self.enter("10")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("2"))
+        with self.assertRaisesMessage(DomainError, "Cannot release more than the reserved quantity"):
+            self.svc.release(item=item, quantity=D("3"))
+        item.refresh_from_db()
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("2")))
+
+    def test_exit_publishes_one_event_per_movement(self):
+        make_lot(self.product, "L-JAN", date(2027, 1, 31))
+        make_lot(self.product, "L-MAR", date(2027, 3, 31))
+        self.enter("5", location=self.a1, lot_code="L-MAR")
+        self.enter("5", location=self.a2, lot_code="L-JAN")
+        self.events.clear()
+        movements = self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("7"), actor=self.user)
+        self.assertEqual(len(movements), 2)
+        self.assertEqual(
+            self.events,
+            [StockMovementRecorded(m.pk, self.wh.pk, self.product.pk, "EXIT") for m in movements],
+        )
+
+    def test_relocation_publishes_its_event(self):
+        self.enter("10")
+        item = StockItem.objects.get(location=self.a1)
+        self.events.clear()
+        movement = self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("4"), actor=self.user)
+        self.assertEqual(self.events, [StockMovementRecorded(movement.pk, self.wh.pk, self.product.pk, "RELOCATION")])
+
     def test_entry_fills_an_empty_expiry_of_an_existing_lot(self):
         lot = make_lot(self.product, "L1")
         self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
