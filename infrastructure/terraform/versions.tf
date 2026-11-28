@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.10.0" # 1.10+ para el locking nativo de S3
+  required_version = ">= 1.11.0" # 1.11+ para los argumentos write-only (contraseña fuera del estado)
 
   required_providers {
     aws = {

@@ -44,9 +44,11 @@ resource "aws_db_instance" "postgres" {
   storage_type          = "gp3"
   storage_encrypted     = true
 
-  db_name                     = var.db_name
-  username                    = var.db_username
-  manage_master_user_password = true
+  db_name  = var.db_name
+  username = var.db_username
+  # Contraseña write-only desde Secrets Manager (secrets.tf): fija, sin rotación y fuera del estado.
+  password_wo         = ephemeral.random_password.postgres_password.result
+  password_wo_version = local.postgres_password_version
 
   multi_az               = var.db_multi_az
   db_subnet_group_name   = aws_db_subnet_group.postgres.name

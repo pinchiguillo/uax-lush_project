@@ -63,7 +63,7 @@ data "aws_iam_policy_document" "task_execution_secrets" {
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
       aws_secretsmanager_secret.django_secret_key.arn,
-      aws_db_instance.postgres.master_user_secret[0].secret_arn,
+      aws_secretsmanager_secret.postgres_password.arn,
     ]
   }
 }
@@ -158,8 +158,8 @@ resource "aws_ecs_task_definition" "backend" {
 
     secrets = [
       { name = "DJANGO_SECRET_KEY", valueFrom = aws_secretsmanager_secret.django_secret_key.arn },
-      # Campo "password" del JSON que guarda RDS.
-      { name = "POSTGRES_PASSWORD", valueFrom = "${aws_db_instance.postgres.master_user_secret[0].secret_arn}:password::" },
+      # Secreto con la contraseña en texto plano (secrets.tf), no un JSON.
+      { name = "POSTGRES_PASSWORD", valueFrom = aws_secretsmanager_secret.postgres_password.arn },
     ]
 
     logConfiguration = {
@@ -205,20 +205,29 @@ resource "aws_ecs_service" "backend" {
   # (y el circuit breaker vuelve a la revisión anterior) en vez de dar éxito a ciegas.
   wait_for_steady_state = true
 
+  # Las tareas leen la contraseña de Postgres al arrancar y la task definition solo lleva el ARN
+  # del secreto: si se rota (nueva versión del secreto), esto fuerza un despliegue para que la relean.
+  force_new_deployment = true
+  triggers = {
+    postgres_password = aws_secretsmanager_secret_version.postgres_password.version_id
+  }
+
   # El número de tareas lo manda el autoescalado, no Terraform.
   lifecycle {
     ignore_changes = [desired_count]
   }
 
   # Sin estas dependencias, el servicio puede crearse antes de que exista el listener
-  # HTTPS (con certificado), de que el rol pueda leer los secretos o de que la API tenga
-  # permiso sobre Cognito (sin él, las acciones del backoffice darían 503 al estrenar el rol).
+  # HTTPS (con certificado), de que el rol pueda leer los secretos, de que la API tenga permiso
+  # sobre Cognito (sin él, las acciones del backoffice darían 503 al estrenar el rol) o de que
+  # exista la versión del secreto con la contraseña (las tareas arrancarían sin poder leerla).
   depends_on = [
     aws_lb_listener.http,
     aws_lb_listener.https,
     aws_iam_role_policy_attachment.task_execution_base,
     aws_iam_role_policy.task_execution_secrets,
     aws_iam_role_policy.task_cognito_admin,
+    aws_secretsmanager_secret_version.postgres_password,
   ]
 }
 
