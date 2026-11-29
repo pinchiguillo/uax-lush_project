@@ -470,7 +470,7 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
     def suspend(self, request, uuid=None):
         account = self.locked_account()
         if account.status in (OrganizationStatus.SUSPENDED, OrganizationStatus.CLOSED):
-            raise Conflict(f"La organización ya está {account.status.lower()}.")
+            raise Conflict("La organización ya está suspendida." if account.status == OrganizationStatus.SUSPENDED else "La organización está cerrada.")
         data = self.validated(BackofficeReasonSerializer, request.data)
         account.status = OrganizationStatus.SUSPENDED
         account.save(update_fields=["status"])

@@ -2,7 +2,7 @@
 from django.db import transaction
 from rest_framework import serializers
 
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from inventory.models import MovementType, StockItem, StockPolicy
 from inventory.services import StockSvc
 from organizations.services import audit
@@ -80,7 +80,7 @@ class TransferSvc:
     def cancel(self, transfer: Transfer, actor) -> Transfer:
         locked = Transfer.objects.select_for_update(of=("self",)).select_related("source_warehouse").get(pk=transfer.pk)
         if locked.status not in (TransferStatus.DRAFT, TransferStatus.CONFIRMED):
-            raise DomainError(f"El traspaso está {locked.status} y no se puede cancelar")
+            raise DomainError(f"El traspaso está en estado {status_label(locked.status)} y no se puede cancelar")
         if locked.status == TransferStatus.CONFIRMED:
             self._lock_reserved(locked)
             for line in locked.lines.select_related("reserved_item").order_by("pk"):
@@ -105,7 +105,7 @@ class TransferSvc:
             .select_related("source_warehouse", "target_warehouse").get(pk=transfer.pk)
         )
         if locked.status != expected:
-            raise DomainError(f"El traspaso está {locked.status}, no {expected}")
+            raise DomainError(f"El traspaso está en estado {status_label(locked.status)}, no {status_label(expected)}")
         return locked
 
     @staticmethod

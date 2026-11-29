@@ -155,7 +155,8 @@ const LISTS: Partial<Record<Group, Partial<Record<keyof RawData, string>>>> = {
 };
 
 // Histórico que la app no necesita entero: la API devuelve los abiertos y lo de los últimos 90 días (?since).
-// Los informes van aparte (/api/reports/analytics) y sus periodos no pasan de 90 días.
+// Los informes van aparte (/api/reports/analytics) y sus periodos no pasan de 90 días; las cifras del
+// panel que cuentan pedidos o recepciones lo dicen en su etiqueta.
 const HISTORY_DAYS = 90;
 const WINDOWED = new Set<Group>(["orders", "receptions", "transfers", "counts", "movements"]);
 
@@ -192,13 +193,14 @@ function publish() {
 // Pide los grupos en paralelo. Si la organización cambia mientras tanto, la respuesta es de otra y se descarta.
 async function refresh(groups: readonly Group[]) {
   const started = sessionConsumer.epoch;
-  const next: RawData = Object.assign({ ...raw }, ...(await Promise.all(groups.map(fetchGroup))));
+  // Solo lo descargado: el resto de `raw` puede haberlo actualizado otro refresco mientras tanto.
+  const fetched: Partial<RawData> = Object.assign({}, ...(await Promise.all(groups.map(fetchGroup))));
   // El stock apunta a productos, lotes y ubicaciones: si trae alguno que no conocemos (un lote recién
   // recibido), se piden también catálogo o almacenes, para que el adaptador no encuentre huérfanos.
-  const extra = groups.includes("stock") ? missingGroups(next).filter((group) => !groups.includes(group)) : [];
-  if (extra.length) Object.assign(next, ...(await Promise.all(extra.map(fetchGroup))));
+  const extra = groups.includes("stock") ? missingGroups({ ...raw, ...fetched }).filter((group) => !groups.includes(group)) : [];
+  if (extra.length) Object.assign(fetched, ...(await Promise.all(extra.map(fetchGroup))));
   if (started !== sessionConsumer.epoch) return;
-  Object.assign(raw, next);
+  Object.assign(raw, fetched);
   publish();
 }
 

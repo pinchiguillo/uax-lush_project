@@ -5,7 +5,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 
 from catalog.models import Lot, Product
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from common.events import EventBus, bus as default_bus
 from warehouses.models import Location, LocationStatus, Warehouse
 
@@ -132,7 +132,7 @@ class StockSvc:
         # retendría en silencio unidades que estaban disponibles.
         if destination.status != source.status:
             raise DomainError(
-                f"Las existencias de {to_location.code} están {destination.status}; no pueden recibir existencias {source.status}"
+                f"Las existencias de {to_location.code} están en estado {status_label(destination.status)}; no pueden recibir existencias en estado {status_label(source.status)}"
             )
         source.decrease(quantity)
         destination.increase(quantity)
@@ -178,7 +178,7 @@ class StockSvc:
         if locked.location.is_blocked:
             raise LocationBlocked(f"La ubicación {locked.location.code} está bloqueada: {locked.location.block_reason}")
         if locked.status != StockStatus.AVAILABLE:
-            raise DomainError(f"Las existencias están {locked.status} y no pueden salir")
+            raise DomainError(f"Las existencias están en estado {status_label(locked.status)} y no pueden salir")
         locked.release(quantity)
         locked.decrease(quantity)
         locked.save(update_fields=["reserved", "on_hand"])

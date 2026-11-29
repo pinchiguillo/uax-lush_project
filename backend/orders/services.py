@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from inventory.lots import LotSvc
 from inventory.models import StockItem
 from inventory.services import StockSvc
@@ -104,7 +104,7 @@ class OrderService:
             Order.objects.select_for_update(of=("self",)).select_related("warehouse", "organization").get(pk=order.pk)
         )
         if locked.status not in expected:
-            raise DomainError(f"El pedido está {locked.status}, no {' o '.join(expected)}")
+            raise DomainError(f"El pedido está en estado {status_label(locked.status)}, no {' o '.join(map(status_label, expected))}")
         return locked
 
     @staticmethod

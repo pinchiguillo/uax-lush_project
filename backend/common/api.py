@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import exception_handler as drf_exception_handler
 
-from .errors import DomainError
+from .errors import DomainError, status_label
 from .permissions import OrganizationMember, require_role
 from .tenancy import scope_of, scoped
 
@@ -33,11 +33,12 @@ class Pagination(LimitOffsetPagination):
 class RecentMixin:
     """`?since=<fecha ISO>` en el listado: los abiertos siempre, y los cerrados desde esa fecha.
 
-    Así la app no se descarga el histórico entero. `recent_field` es la fecha que decide si un
-    cerrado es reciente; `open_q`, qué filas siguen abiertas (None: todas son histórico).
+    Así la app no se descarga el histórico entero. `recent_fields` son las fechas que deciden si un
+    cerrado es reciente (basta una: la de alta o la de cierre); `open_q`, qué filas siguen abiertas
+    (None: todas son histórico).
     """
 
-    recent_field: str
+    recent_fields: tuple[str, ...]
     open_q: Q | None = None
 
     def get_queryset(self):
@@ -49,8 +50,12 @@ class RecentMixin:
             since = serializers.DateTimeField().run_validation(raw)
         except serializers.ValidationError as error:
             raise serializers.ValidationError({"since": error.detail})
-        recent = Q(**{f"{self.recent_field}__gte": since})
-        return qs.filter(recent | self.open_q if self.open_q is not None else recent)
+        keep = Q()
+        for field in self.recent_fields:
+            keep |= Q(**{f"{field}__gte": since})
+        if self.open_q is not None:
+            keep |= self.open_q
+        return qs.filter(keep)
 
 
 class UuidRelatedField(serializers.SlugRelatedField):
@@ -161,7 +166,7 @@ class DocumentSerializer(UuidSerializer):
         else:
             return attrs
         errors = [
-            {self.location_field: ["The location is not in the warehouse of the document."]}
+            {self.location_field: ["La ubicación no está en el almacén del documento."]}
             if loc and loc.zone.warehouse_id != warehouse.pk else {}
             for loc in locations
         ]
@@ -175,7 +180,7 @@ class DocumentSerializer(UuidSerializer):
         # Fuera de su estado editable el documento es inmutable: lo cambian solo las acciones.
         if document.status != self.editable_status:
             raise serializers.ValidationError(
-                {"non_field_errors": [f"El documento solo se puede editar mientras esté {self.editable_status}."]}
+                {"non_field_errors": [f"El documento solo se puede editar en estado {status_label(self.editable_status)}."]}
             )
 
     @transaction.atomic

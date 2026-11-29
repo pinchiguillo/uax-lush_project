@@ -73,8 +73,8 @@ class IncidentSerializer(serializers.Serializer):
 
 class ReceptionViewSet(RecentMixin, OrgViewSet):
     write_role = OrgRole.OPERATOR
-    # ?since: las pendientes y con incidencia, y las previstas desde esa fecha.
-    recent_field = "expected_at"
+    # ?since: las pendientes y con incidencia, y las previstas o recibidas desde esa fecha.
+    recent_fields = ("expected_at", "received_at")
     open_q = ~Q(status=ReceptionStatus.RECEIVED)
     queryset = Reception.objects.select_related("warehouse", "dock").prefetch_related("lines").order_by("-id")
     serializer_class = ReceptionSerializer

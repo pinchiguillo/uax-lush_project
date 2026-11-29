@@ -157,7 +157,7 @@ class StockPolicyViewSet(OrgViewSet):
 class StockMovementViewSet(RecentMixin, OrgReadOnlyViewSet):
     write_role = OrgRole.OPERATOR
     # ?since: los movimientos desde esa fecha. Todos son histórico.
-    recent_field = "occurred_at"
+    recent_fields = ("occurred_at",)
     queryset = StockMovement.objects.select_related(
         "warehouse", "product", "lot", "from_location", "to_location", "actor"
     ).order_by("-occurred_at", "-id")
@@ -294,7 +294,7 @@ class SubmitCountSerializer(serializers.Serializer):
 
 class CycleCountViewSet(RecentMixin, OrgViewSet):
     # ?since: los recuentos sin resolver y los empezados desde esa fecha.
-    recent_field = "created_at"
+    recent_fields = ("created_at",)
     open_q = Q(status__in=[CountStatus.OPEN, CountStatus.PENDING_APPROVAL])
     # Las líneas salen de la foto y el estado lo cambian las acciones: no se edita ni se borra.
     http_method_names = ["get", "post", "head", "options"]

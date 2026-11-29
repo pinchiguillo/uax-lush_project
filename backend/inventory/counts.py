@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 
 from alerts.models import Alert, AlertType, Severity
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from organizations.services import audit
 from warehouses.models import Location
 
@@ -120,7 +120,7 @@ class CountSvc:
             .select_related("warehouse__organization", "zone").get(pk=count.pk)
         )
         if locked.status != expected:
-            raise DomainError(f"El recuento está {locked.status}, no {expected}")
+            raise DomainError(f"El recuento está en estado {status_label(locked.status)}, no {status_label(expected)}")
         return locked
 
     @staticmethod

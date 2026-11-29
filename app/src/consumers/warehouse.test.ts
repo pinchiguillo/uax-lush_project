@@ -101,7 +101,7 @@ let data: Record<string, RawData>;
 let routes: Record<string, (body: Body, call: Call) => unknown>;
 let gate: Record<string, Promise<void>>;
 // Rutas que responden con un error en lugar de sus datos.
-let failing: Record<string, [number, string]>;
+let failing: Record<string, [number, string, unknown?]>;
 
 async function fresh(orgs = ["o1"]) {
   vi.resetModules();
@@ -119,7 +119,7 @@ async function fresh(orgs = ["o1"]) {
     calls.push(call);
     const key = `${call.method} ${pathname}`;
     await gate[`${headers["X-Organization"]} ${pathname}`];
-    if (failing[key]) return json({ detail: failing[key][1] }, failing[key][0]);
+    if (failing[key]) return json(failing[key][2] ?? { detail: failing[key][1] }, failing[key][0]);
     if (routes[key]) return json(routes[key](call.body, call));
     if (call.method === "GET" && pathname === "/api/me") return json(me(orgs));
     const raw = data[headers["X-Organization"]];
@@ -191,7 +191,7 @@ describe("analítica", () => {
 
   it("un fallo queda en el error de los informes, no en el global", async () => {
     const { w } = await fresh();
-    failing["GET /api/reports/analytics"] = [400, "Must be 7, 30 or 90."];
+    failing["GET /api/reports/analytics"] = [400, "Tiene que ser 7, 30 o 90."];
     await w.loadAnalytics(7);
     expect(w.getSnapshot()).toMatchObject({ error: null, analyticsLoading: false });
     expect(w.getSnapshot().analyticsError).toBeTruthy();
@@ -255,6 +255,18 @@ describe("carga", () => {
     await w.refresh(["stock"]);
     expect(w.getSnapshot().lots.map((l) => l.lot)).toContain("LT-3");
     expect(fetched()).toContain("/api/lots");
+  });
+
+  it("un refresco lento no devuelve a su estado anterior lo que otro ya ha actualizado", async () => {
+    const { w } = await fresh();
+    let release!: () => void;
+    gate["o1 /api/stock-items"] = new Promise((resolve) => { release = resolve; });
+    const slow = w.refresh(["stock"]);
+    data.o1.counts = data.o1.counts.map((c) => ({ ...c, status: "APPROVED" as const }));
+    await w.refresh(["counts"]);
+    release();
+    await slow;
+    expect(w.getSnapshot().cycleCounts.map((c) => c.status)).toEqual(["Aprobado", "Aprobado"]);
   });
 
   it("un refresco de stock sin referencias nuevas no vuelve a pedir catálogo ni almacenes", async () => {
@@ -361,7 +373,8 @@ describe("inventario", () => {
     await expect(w.createOrImportItems([null as never])).rejects.toThrow("Cada artículo debe ser un objeto.");
     await expect(w.createOrImportItems([])).rejects.toThrow("Introduce una lista de artículos.");
     expect(writes()).toEqual([]);
-    failing["POST /api/stock-items/import"] = [400, "Artículo 2: el SKU CJ-1 ya existe en MAD-01."];
+    // La forma real del 400: {items: ["Artículo N: …"]}.
+    failing["POST /api/stock-items/import"] = [400, "", { items: ["Artículo 2: el SKU CJ-1 ya existe en MAD-01."] }];
     const item = { sku: "CJ-1", name: "Caja", cat: "Embalaje", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 };
     await expect(w.createOrImportItems([item, item])).rejects.toThrow("Artículo 2: el SKU CJ-1 ya existe en MAD-01.");
   });

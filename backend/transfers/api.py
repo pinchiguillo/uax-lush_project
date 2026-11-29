@@ -56,8 +56,8 @@ class IssueSerializer(serializers.Serializer):
 
 
 class TransferViewSet(RecentMixin, OrgViewSet):
-    # ?since: los traspasos sin cerrar y los creados desde esa fecha.
-    recent_field = "created_at"
+    # ?since: los traspasos sin cerrar y los creados o recogidos desde esa fecha (no guardan la de llegada).
+    recent_fields = ("created_at", "pickup_at")
     open_q = ~Q(status__in=[TransferStatus.RECEIVED, TransferStatus.CANCELLED])
     # Crear y editar piden MANAGER en origen (lo comprueba el recurso); cada acción pide el suyo.
     write_role = OrgRole.MANAGER

@@ -372,16 +372,16 @@ class InvitationSerializer(serializers.ModelSerializer):
         for grant in grants:
             error = {}
             if not isinstance(grant, dict):
-                error["non_field_errors"] = ["Expected an object."]
+                error["non_field_errors"] = ["Se esperaba un objeto."]
             else:
                 try:
                     warehouse = str(UUID(str(grant.get("warehouse"))))
                 except ValueError:
                     warehouse = None
                 if warehouse not in known or warehouse in seen:
-                    error["warehouse"] = ["Unknown or repeated warehouse."]
+                    error["warehouse"] = ["Almacén desconocido o repetido."]
                 if grant.get("role") not in WarehouseRole.values:
-                    error["role"] = ["Invalid role."]
+                    error["role"] = ["Rol no válido."]
                 seen.add(warehouse)
                 clean.append({"warehouse": warehouse, "role": grant.get("role")})
             errors.append(error)
@@ -496,9 +496,9 @@ class LegalChangeRequestSerializer(UuidSerializer):
             raise serializers.ValidationError({"proposed": "Envía exactamente legal_name y tax_id."})
         legal_name, tax_id = proposed["legal_name"], proposed["tax_id"]
         if not isinstance(legal_name, str) or not legal_name.strip() or len(legal_name.strip()) > 160:
-            errors["legal_name"] = "Enter a legal name of up to 160 characters."
+            errors["legal_name"] = "Indica una razón social de hasta 160 caracteres."
         if not isinstance(tax_id, str) or len(tax_id) > 30:
-            errors["tax_id"] = "Enter a tax ID of up to 30 characters."
+            errors["tax_id"] = "Indica un NIF de hasta 30 caracteres."
         elif error := nif_error(tax_id):
             errors["tax_id"] = error
         if errors:

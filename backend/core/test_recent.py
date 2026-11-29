@@ -33,27 +33,30 @@ class RecentListTests(APITestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return sorted(row[field] for row in response.json()["results"])
 
-    def order(self, code, status, created_at):
+    def order(self, code, status, created_at, shipped_at=None):
         order = Order.objects.create(warehouse=self.wh, code=code, status=status, cutoff_at=self.now,
-                                     destination_address="Calle 1", created_at=created_at)
+                                     destination_address="Calle 1", created_at=created_at, shipped_at=shipped_at)
         OrderLine.objects.create(order=order, product=self.product, quantity=Decimal("1"))
         return order
 
     def test_orders_and_their_lines_keep_the_open_ones_and_the_recent_closed_ones(self):
         self.order("OLD-OPEN", OrderStatus.PENDING, self.old)
-        self.order("OLD-SHIPPED", OrderStatus.SHIPPED, self.old)
+        self.order("OLD-SHIPPED", OrderStatus.SHIPPED, self.old, shipped_at=self.old)
         self.order("NEW-SHIPPED", OrderStatus.SHIPPED, self.now)
-        self.assertEqual(self.codes("/api/orders"), ["NEW-SHIPPED", "OLD-OPEN"])
-        self.assertEqual(self.client.get("/api/order-lines", {"since": self.since}).json()["count"], 2)
+        # Creado hace 120 días y expedido hoy: lo cerrado hace poco también cuenta.
+        self.order("OLD-SHIPPED-TODAY", OrderStatus.SHIPPED, self.old, shipped_at=self.now)
+        self.assertEqual(self.codes("/api/orders"), ["NEW-SHIPPED", "OLD-OPEN", "OLD-SHIPPED-TODAY"])
+        self.assertEqual(self.client.get("/api/order-lines", {"since": self.since}).json()["count"], 3)
         # Sin ?since, todo, como antes.
-        self.assertEqual(self.client.get("/api/orders").json()["count"], 3)
+        self.assertEqual(self.client.get("/api/orders").json()["count"], 4)
 
     def test_receptions_transfers_and_counts(self):
-        for code, status, when in [("OLD-EXP", ReceptionStatus.EXPECTED, self.old),
-                                   ("OLD-REC", ReceptionStatus.RECEIVED, self.old),
-                                   ("NEW-REC", ReceptionStatus.RECEIVED, self.now)]:
-            Reception.objects.create(warehouse=self.wh, code=code, status=status, expected_at=when)
-        self.assertEqual(self.codes("/api/receptions"), ["NEW-REC", "OLD-EXP"])
+        for code, status, when, received in [("OLD-EXP", ReceptionStatus.EXPECTED, self.old, None),
+                                             ("OLD-REC", ReceptionStatus.RECEIVED, self.old, self.old),
+                                             ("OLD-REC-TODAY", ReceptionStatus.RECEIVED, self.old, self.now),
+                                             ("NEW-REC", ReceptionStatus.RECEIVED, self.now, self.now)]:
+            Reception.objects.create(warehouse=self.wh, code=code, status=status, expected_at=when, received_at=received)
+        self.assertEqual(self.codes("/api/receptions"), ["NEW-REC", "OLD-EXP", "OLD-REC-TODAY"])
         for code, status, when in [("OLD-DRAFT", TransferStatus.DRAFT, self.old),
                                    ("OLD-DONE", TransferStatus.RECEIVED, self.old)]:
             Transfer.objects.create(organization=self.org, code=code, status=status, created_at=when,

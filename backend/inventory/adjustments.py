@@ -5,7 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from alerts.models import Alert, AlertType, Severity
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from organizations.services import audit
 
 from .models import AdjustmentStatus, StockAdjustment, StockItem
@@ -63,7 +63,7 @@ class AdjustmentSvc:
             .select_related("stock_item__location__zone__warehouse").get(pk=adjustment.pk)
         )
         if locked.status != AdjustmentStatus.PROPOSED:
-            raise DomainError(f"El ajuste ya está {locked.status}")
+            raise DomainError(f"El ajuste ya está en estado {status_label(locked.status)}")
         return locked
 
     def _apply(self, adjustment: StockAdjustment, actor, organization, proposed: bool = False) -> StockAdjustment:

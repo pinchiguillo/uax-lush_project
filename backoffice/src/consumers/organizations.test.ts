@@ -272,12 +272,12 @@ describe("alta de organización", () => {
   });
 
   it("un 403 no se convierte en error de campo", async () => {
-    fetchMock.mockResolvedValue(json({ detail: "Usted no tiene permiso para realizar esta acción." }, 403));
+    fetchMock.mockResolvedValue(json({ detail: "No tienes permiso para hacer esto con tu rol." }, 403));
     const error = await c.createOrganization(valid).catch((e) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({
       status: 403,
-      message: "Usted no tiene permiso para realizar esta acción.",
+      message: "No tienes permiso para hacer esto con tu rol.",
     });
   });
 });

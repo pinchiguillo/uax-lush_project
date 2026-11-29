@@ -266,24 +266,26 @@ class EditOnlyWhilePendingTests(OrderCase):
 
 @skipUnlessDBFeature("has_select_for_update")
 class OrderConcurrencyTests(CommittingTestCase):
-    def test_ship_against_cancel_of_a_packed_order(self):
-        # Solo PACKED admite ship y solo PENDING o PICKING admiten cancel: ningún estado permite las dos, así que
-        # aquí cancel debe perder siempre y la reserva se consume una sola vez.
+    def test_cancel_against_a_picking_wave_leaves_no_orphan_reservation(self):
+        # En cualquier orden acaba cancelado: si la ola gana, cancel libera su reserva; si gana cancel, la ola
+        # ya no lo ve pendiente. Sin el bloqueo del pedido, la ola reservaría para un pedido ya cancelado.
         org = make_organization("Acme")
         wh = make_warehouse("WH", org)
         product = make_product("SKU-1", org)
-        item = StockItem.objects.create(location=make_location(wh, "WH-A-01"), product=product, on_hand=D("10"), reserved=D("4"))
+        item = StockItem.objects.create(location=make_location(wh, "WH-A-01"), product=product, on_hand=D("10"))
         order = Order.objects.create(
             warehouse=wh, code="O-1", cutoff_at="2026-12-01T10:00:00Z", destination_address="Street 1",
-            status=OrderStatus.PACKED,
         )
-        OrderLine.objects.create(order=order, product=product, quantity=D("4"), reserved_item=item, packed=True)
+        line = OrderLine.objects.create(order=order, product=product, quantity=D("4"))
         user = make_user()
-        results = run_race(lambda: OrderService().ship(order, "TRK", user), lambda: OrderService().cancel(order, user))
-        self.assertNotIsInstance(results[0], Exception)
-        self.assertIsInstance(results[1], DomainError)
+        results = run_race(lambda: OrderService().launch_picking_wave(wh, [order.uuid], user),
+                           lambda: OrderService().cancel(order, user))
+        for result in results:
+            if isinstance(result, Exception):
+                self.assertIsInstance(result, DomainError)
+        self.assertNotIsInstance(results[1], Exception)
         order.refresh_from_db()
         item.refresh_from_db()
-        self.assertEqual(order.status, OrderStatus.SHIPPED)
-        self.assertEqual((item.on_hand, item.reserved), (D("6"), D("0")))
-        self.assertEqual(StockMovement.objects.filter(movement_type=MovementType.EXIT).count(), 1)
+        line.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.CANCELLED)
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("0")))

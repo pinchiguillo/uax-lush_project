@@ -208,12 +208,15 @@ class ImportTests(StockApiCase):
             (self.row("NU-1"), "Artículo 3: el SKU NU-1 está repetido para W1."),
             (self.row("NU-3", name=""), "Artículo 3: el SKU NU-3 es nuevo y necesita nombre y categoría."),
             (self.row("NU-3", warehouse="W9"), "Artículo 3: no existe el almacén W9."),
+            (self.row("NU-3", location="W1-A-02"), "Artículo 3: la ubicación W1-A-02 está bloqueada."),
         ]:
+            if not self.loc2.is_blocked:
+                self.loc2.block("Inventario", self.manager)
             response = self.post(self.row("NU-1"), self.row("NU-2"), bad)
             self.assertEqual((response.status_code, response.json()), (400, {"items": [message]}))
         response = self.post(self.row("NU-1"), self.row("NU-2", quantity="-1"))
         self.assertEqual(response.status_code, 400)
-        self.assertTrue(response.json()["items"][0].startswith("Artículo 2: quantity: "), response.content)
+        self.assertTrue(response.json()["items"][0].startswith("Artículo 2: cantidad: "), response.content)
         self.assertEqual(self.post().status_code, 400)
         self.assertFalse(Product.objects.filter(sku__startswith="NU-").exists())
         self.assertFalse(StockMovement.objects.exists())

@@ -3,13 +3,18 @@ from django.db import transaction
 from rest_framework import serializers
 
 from catalog.models import Category, Product
+from common.errors import DomainError
 from organizations.services import audit
 from warehouses.models import Location, Warehouse
 
 from .models import StockPolicy
 from .services import StockSvc
 
-MAX_ITEMS = 500
+# Tope por petición: la validación hace unas pocas consultas por fila.
+MAX_ITEMS = 1000
+# Los nombres de las columnas tal como se ven en la app, para los errores de formato.
+FIELD_LABELS = {"sku": "SKU", "name": "nombre", "category": "categoría", "warehouse": "almacén",
+                "location": "ubicación", "quantity": "cantidad", "min_qty": "mínimo", "unit_cost": "coste unitario"}
 
 
 class ImportItemSerializer(serializers.Serializer):
@@ -55,7 +60,7 @@ class ImportSvc:
         errors = body.errors.get("items")
         if isinstance(errors, dict) and errors and all(isinstance(i, int) for i in errors):
             raise serializers.ValidationError({"items": [
-                f"Artículo {i + 1}: {field}: {_first_message(messages)}"
+                f"Artículo {i + 1}: {FIELD_LABELS.get(field, field)}: {_first_message(messages)}"
                 for i, row in sorted(errors.items()) for field, messages in row.items()
             ]})
         raise serializers.ValidationError(body.errors)
@@ -76,6 +81,9 @@ class ImportSvc:
             location = Location.objects.filter(zone__warehouse=warehouse, code=item["location"].strip()).first()
             if location is None:
                 errors.append(f"Artículo {n}: la ubicación {item['location']} no está en {warehouse.code}.")
+                continue
+            if item["quantity"] > 0 and location.is_blocked:
+                errors.append(f"Artículo {n}: la ubicación {location.code} está bloqueada.")
                 continue
             if (warehouse.pk, sku) in seen:
                 errors.append(f"Artículo {n}: el SKU {sku} está repetido para {warehouse.code}.")
@@ -122,13 +130,16 @@ class ImportSvc:
         # Las entradas, como en una recepción: todas las ubicaciones de golpe y después en su orden.
         entries = sorted((r for r in rows if r["quantity"] > 0), key=lambda r: r["location"].pk)
         self._stock._lock_locations([r["location"].pk for r in entries])
-        movements = [
-            self._stock.register_entry(
-                warehouse=r["warehouse"], sku=r["sku"], quantity=r["quantity"], location=r["location"],
-                actor=actor, reference="Alta de artículo",
-            )
-            for r in entries
-        ]
+        movements = []
+        for r in entries:
+            try:
+                movements.append(self._stock.register_entry(
+                    warehouse=r["warehouse"], sku=r["sku"], quantity=r["quantity"], location=r["location"],
+                    actor=actor, reference="Alta de artículo",
+                ))
+            except DomainError as error:
+                # Lo que cambie entre la validación y el bloqueo (una ubicación bloqueada justo ahora).
+                raise serializers.ValidationError({"items": [f"Artículo {r['n']}: {error}"]})
         # La auditoría bloquea AuditHead: va al final, después de todas las filas de stock.
         for movement in movements:
             audit("stock.entry", movement, actor, self._organization, warehouse_id=movement.warehouse_id)

@@ -96,5 +96,6 @@ def run_race(*actions, timeout: int = 30) -> list:
     threads = [threading.Thread(target=run, args=(i, a)) for i, a in enumerate(actions)]
     [t.start() for t in threads]
     [t.join(timeout) for t in threads]
-    assert not any(t.is_alive() for t in threads), "Hilo bloqueado: posible interbloqueo"
+    # Un interbloqueo que detecta Postgres llega como excepción en `results`; esto es para el que no detecta.
+    assert not any(t.is_alive() for t in threads), f"Un hilo sigue esperando pasados {timeout} s"
     return results

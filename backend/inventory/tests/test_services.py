@@ -487,6 +487,8 @@ class StockRaceTests(CommittingTestCase):
             return StockSvc().relocate(stock_item_id=self.item.pk, to_location=self.a2, quantity=D("6"), actor=self.user)
 
         results = run_race(relocate, self.exit())
+        # Pueden ganar las dos (la salida tira de la fila nueva), pero nunca perder las dos.
+        self.assertTrue(any(not isinstance(r, Exception) for r in results), results)
         for result in results:
             if isinstance(result, Exception):
                 self.assertIsInstance(result, DomainError)
