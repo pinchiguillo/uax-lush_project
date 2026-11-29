@@ -92,6 +92,9 @@ export const emptyState = () => ({
   shrinkageReasons: { ...config.shrinkageReasons },
   defaultReportMetrics: { serviceLevelTargetPct: config.serviceLevelTargetPct, serviceLevelNote: "" },
   analytics: null as Analytics | null,
+  // Informes llevan su propia carga y error: un fallo de la analítica no debe tapar el resto de la app.
+  analyticsLoading: false,
+  analyticsError: null as string | null,
   legalRequirementsSpec: structuredClone(config.legalRequirementsSpec),
   roleDescriptions: structuredClone(config.roleDescriptions),
   roleLevels: [...config.roleLevels],
@@ -220,6 +223,12 @@ const stockItemAt = (warehouse: string, sku: string, location: string) => {
   return need(stockOf(productBySku(sku).uuid, w.uuid, locationAt(warehouse, location).uuid), `Las existencias de ${sku} en ${location}`);
 };
 const post = <T = unknown>(path: string, body?: unknown) => api.request<T>("POST", path, body ?? {});
+// La API rechaza un ajuste sin justificación con un 400 en inglés: se pide antes, en español.
+const justification = (note?: string) => {
+  const text = note?.trim() ?? "";
+  if (!text) throw Error("Indica el motivo del ajuste.");
+  return text;
+};
 const newCode = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 
 export function canManageGeneralSettings(state: WarehouseState, auth = sessionConsumer.getSnapshot()) {
@@ -255,11 +264,13 @@ export const warehouseConsumer = {
     const started = sessionConsumer.epoch;
     const mine = ++analyticsRequest;
     const current = () => started === sessionConsumer.epoch && mine === analyticsRequest;
+    // Se vacía al pedir: si no, se verían las cifras del periodo anterior como si fueran del nuevo.
+    emit({ ...snapshot, analytics: null, analyticsLoading: true, analyticsError: null });
     try {
       const raw = await api.request<RawAnalytics>("GET", `/api/reports/analytics?days=${days}${warehouse ? `&warehouse=${warehouse}` : ""}`);
-      if (current()) emit({ ...snapshot, analytics: toAnalytics(raw) });
+      if (current()) emit({ ...snapshot, analytics: toAnalytics(raw), analyticsLoading: false });
     } catch (error) {
-      if (current()) emit({ ...snapshot, error: error instanceof Error ? error.message : "No se pudieron cargar los informes." });
+      if (current()) emit({ ...snapshot, analyticsLoading: false, analyticsError: error instanceof Error ? error.message : "No se pudieron cargar los informes." });
     }
   },
   async load() {
@@ -284,7 +295,7 @@ export const warehouseConsumer = {
     note: string;
   }) {
     const item = stockItemAt(input.warehouse, input.sku, input.location);
-    await post("/api/stock-adjustments", { stock_item: item.uuid, delta: input.qty, reason: "OTHER", justification: input.note });
+    await post("/api/stock-adjustments", { stock_item: item.uuid, delta: input.qty, reason: "OTHER", justification: justification(input.note) });
     await refresh(["stock", "movements"]);
   },
 
@@ -303,26 +314,49 @@ export const warehouseConsumer = {
   ) {
     if (!Array.isArray(entries) || !entries.length) throw Error("Introduce una lista de artículos.");
     if (entries.some((entry) => typeof entry !== "object" || entry === null)) throw Error("Cada artículo debe ser un objeto.");
+    // Todo se valida antes del primer POST: así un error previsible no deja la importación a medias.
+    const seen = new Set<string>();
+    const checked = entries.map((entry, i) => {
+      const row = `Artículo ${i + 1}`;
+      if (typeof entry.sku !== "string" || !entry.sku.trim()) throw Error(`${row}: falta el SKU.`);
+      if (typeof entry.loc !== "string" || typeof entry.cat !== "string" || typeof entry.name !== "string")
+        throw Error(`${row}: necesita nombre, categoría y ubicación.`);
+      if (![entry.disp, entry.min].every((v) => Number.isFinite(v) && v >= 0)) throw Error(`${row}: las cantidades deben ser números de 0 o más.`);
+      const warehouse = warehouseByCode(entry.warehouse);
+      const location = locationAt(entry.warehouse, entry.loc.trim());
+      const sku = entry.sku.trim();
+      const key = `${warehouse.uuid}:${sku}`;
+      if (seen.has(key)) throw Error(`El SKU ${sku} está repetido para ${entry.warehouse}.`);
+      seen.add(key);
+      const existing = raw.products.find((p) => p.sku === sku);
+      if (existing && raw.stockPolicies.some((p) => p.product === existing.uuid && p.warehouse === warehouse.uuid))
+        throw Error(`El SKU ${sku} ya existe en ${entry.warehouse}.`);
+      return { entry, warehouse, location, sku };
+    });
+    // X-Organization se lee en cada petición: si se cambia de organización a mitad, el resto iría a la nueva.
+    const started = sessionConsumer.epoch;
+    let done = 0;
+    const step = <T = unknown>(path: string, body: unknown) => {
+      if (started !== sessionConsumer.epoch)
+        throw Error(`Has cambiado de organización: la importación se ha detenido tras ${done} artículo${done === 1 ? "" : "s"}.`);
+      return post<T>(path, body);
+    };
     try {
-      for (const entry of entries) {
-        const warehouse = warehouseByCode(entry.warehouse);
-        const location = locationAt(entry.warehouse, entry.loc.trim());
-        const sku = entry.sku.trim();
+      for (const { entry, warehouse, location, sku } of checked) {
         let product = raw.products.find((p) => p.sku === sku);
-        if (product && raw.stockPolicies.some((p) => p.product === product!.uuid && p.warehouse === warehouse.uuid))
-          throw Error(`El SKU ${sku} ya existe en ${entry.warehouse}.`);
         if (!product) {
           const name = entry.cat.trim();
           const category = raw.categories.find((c) => c.name.toLowerCase() === name.toLowerCase())
-            ?? await post<RawData["categories"][number]>("/api/categories", { name });
+            ?? await step<RawData["categories"][number]>("/api/categories", { name });
           if (!raw.categories.includes(category)) raw.categories.push(category);
-          product = await post<RawData["products"][number]>("/api/products", {
+          product = await step<RawData["products"][number]>("/api/products", {
             sku, name: entry.name.trim(), category: category.uuid, ...(entry.unitCost !== undefined && { unit_cost: entry.unitCost }),
           });
           raw.products.push(product);
         }
-        await post("/api/stock-policies", { product: product.uuid, warehouse: warehouse.uuid, min_qty: entry.min, max_qty: Math.max(entry.min, entry.disp) });
-        if (entry.disp > 0) await post("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku, quantity: entry.disp, location: location.uuid, reference: "Alta de artículo" });
+        await step("/api/stock-policies", { product: product.uuid, warehouse: warehouse.uuid, min_qty: entry.min, max_qty: Math.max(entry.min, entry.disp) });
+        if (entry.disp > 0) await step("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku, quantity: entry.disp, location: location.uuid, reference: "Alta de artículo" });
+        done++;
       }
     } finally {
       await refresh(["catalog", "stock", "movements"]);
@@ -339,6 +373,7 @@ export const warehouseConsumer = {
     note?: string;
   }) {
     if (input.type === "Traspaso") throw Error("Crea el traspaso desde el formulario de origen y destino.");
+    if (input.type === "Ajuste") justification(input.note);
     const warehouse = warehouseByCode(input.warehouse);
     const reference = (input.note ?? "").slice(0, 60);
     if (input.type === "Recepción")
@@ -346,7 +381,7 @@ export const warehouseConsumer = {
     else if (input.type === "Expedición")
       await post("/api/stock-movements/exits", { warehouse: warehouse.uuid, sku: input.sku, quantity: Math.abs(input.qty), reference });
     else if (input.type === "Ajuste")
-      await post("/api/stock-adjustments", { stock_item: stockItemAt(input.warehouse, input.sku, input.origin).uuid, delta: input.qty, reason: "OTHER", justification: input.note ?? "" });
+      await post("/api/stock-adjustments", { stock_item: stockItemAt(input.warehouse, input.sku, input.origin).uuid, delta: input.qty, reason: "OTHER", justification: justification(input.note) });
     else
       await post(`/api/stock-items/${stockItemAt(input.warehouse, input.sku, input.origin).uuid}/relocate`, { to_location: locationAt(input.warehouse, input.destination).uuid, quantity: Math.abs(input.qty) });
     await refresh(["stock", "movements"]);
@@ -475,14 +510,16 @@ export const warehouseConsumer = {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.pickupDate)) throw Error("Indica una fecha de recogida válida.");
     const origin = warehouseByCode(input.originWh);
     const destination = warehouseByCode(input.destWh);
+    // Si el destino aún no tiene el SKU no hay ubicación sugerida, y la API exige una por línea.
+    const targets = input.lines.map((l) => {
+      if (!l.dest.trim()) throw Error(`Elige la ubicación de destino de ${l.sku} en ${input.destWh}.`);
+      return locationAt(input.destWh, l.dest.trim()).uuid;
+    });
     const created = await post<{ uuid: string }>("/api/transfers", {
       code: newCode("TR"), source_warehouse: origin.uuid, target_warehouse: destination.uuid,
       pickup_at: new Date(`${input.pickupDate}T00:00`).toISOString(), inbound_dock: dockId(destination.uuid, input.dock),
       carrier: input.carrier, vehicle_type: input.vehicleType, instructions: input.instructions,
-      lines: input.lines.map((l) => ({
-        product: productBySku(l.sku).uuid, quantity: l.qty,
-        target_location: raw.locations.find((loc) => loc.code === `${input.destWh}-${l.dest}`)?.uuid ?? null,
-      })),
+      lines: input.lines.map((l, i) => ({ product: productBySku(l.sku).uuid, quantity: l.qty, target_location: targets[i] })),
     });
     try {
       // Confirmar reserva el stock de origen; si no hay existencias, el borrador no debe quedarse en el servidor.

@@ -69,6 +69,19 @@ describe("sessionConsumer", () => {
     expect(listener).toHaveBeenCalled();
   });
 
+  it("la primera carga entra en la organización restaurada una sola vez, y un fallo no la impide", async () => {
+    const s = await fresh();
+    store.set("estiba-active-org", "o2");
+    request.mockImplementation(async (method: string) => {
+      if (method === "POST") throw Error("caído");
+      return me([{ id: "o1", name: "Norvia" }, { id: "o2", name: "Ariza" }]);
+    });
+    await s.load();
+    expect(s.getSnapshot().activeOrgId).toBe("o2");
+    await s.load();
+    expect(request.mock.calls.filter(([method]) => method === "POST")).toEqual([["POST", "/api/organizations/o2/enter"]]);
+  });
+
   it("sin membresías queda cargada y sin organización activa", async () => {
     const s = await fresh();
     request.mockResolvedValue(me([], { pending_invitations: [{ uuid: "i1", organization: { uuid: "o9", name: "Lumen", logo_url: null }, role: "VIEWER" }] }));
