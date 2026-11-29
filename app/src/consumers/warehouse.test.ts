@@ -337,6 +337,16 @@ describe("inventario", () => {
     expect(writes()).toEqual([]);
   });
 
+  it("un SKU que ya existe no necesita nombre ni categoría, y las cantidades pueden venir como texto", async () => {
+    const { w } = await fresh();
+    routes["POST /api/stock-policies"] = () => ({});
+    routes["POST /api/stock-movements/entries"] = () => ({});
+    await w.createOrImportItems([{ sku: "CJ-1", loc: "B01-1", warehouse: "BCN-02", disp: "3", min: "1" } as never]);
+    expect(writes()).toEqual(["POST /api/stock-policies", "POST /api/stock-movements/entries"]);
+    expect(sent("POST", "/api/stock-policies").body).toEqual({ product: "p1", warehouse: "w2", min_qty: 1, max_qty: 3 });
+    await expect(w.createOrImportItems([{ sku: "NU-9", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 } as never])).rejects.toThrow("es nuevo y necesita nombre y categoría");
+  });
+
   it("si se cambia de organización a mitad, la importación se detiene sin escribir en la nueva", async () => {
     const { w, session } = await fresh(["o1", "o2"]);
     data.o2 = otherOrganization();

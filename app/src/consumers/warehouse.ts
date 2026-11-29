@@ -316,12 +316,14 @@ export const warehouseConsumer = {
     if (entries.some((entry) => typeof entry !== "object" || entry === null)) throw Error("Cada artículo debe ser un objeto.");
     // Todo se valida antes del primer POST: así un error previsible no deja la importación a medias.
     const seen = new Set<string>();
+    const newSkus = new Set<string>();
     const checked = entries.map((entry, i) => {
       const row = `Artículo ${i + 1}`;
       if (typeof entry.sku !== "string" || !entry.sku.trim()) throw Error(`${row}: falta el SKU.`);
-      if (typeof entry.loc !== "string" || typeof entry.cat !== "string" || typeof entry.name !== "string")
-        throw Error(`${row}: necesita nombre, categoría y ubicación.`);
-      if (![entry.disp, entry.min].every((v) => Number.isFinite(v) && v >= 0)) throw Error(`${row}: las cantidades deben ser números de 0 o más.`);
+      if (typeof entry.loc !== "string") throw Error(`${row}: falta la ubicación.`);
+      // El JSON puede traer las cantidades como texto ("5"): la API también las acepta así.
+      const disp = Number(entry.disp), min = Number(entry.min);
+      if (![disp, min].every((v) => Number.isFinite(v) && v >= 0)) throw Error(`${row}: las cantidades deben ser números de 0 o más.`);
       const warehouse = warehouseByCode(entry.warehouse);
       const location = locationAt(entry.warehouse, entry.loc.trim());
       const sku = entry.sku.trim();
@@ -331,18 +333,30 @@ export const warehouseConsumer = {
       const existing = raw.products.find((p) => p.sku === sku);
       if (existing && raw.stockPolicies.some((p) => p.product === existing.uuid && p.warehouse === warehouse.uuid))
         throw Error(`El SKU ${sku} ya existe en ${entry.warehouse}.`);
-      return { entry, warehouse, location, sku };
+      // Nombre y categoría solo hacen falta si hay que crear el producto (la primera vez que sale su SKU).
+      if (!existing && !newSkus.has(sku)) {
+        if (typeof entry.name !== "string" || !entry.name.trim() || typeof entry.cat !== "string" || !entry.cat.trim())
+          throw Error(`${row}: el SKU ${sku} es nuevo y necesita nombre y categoría.`);
+        newSkus.add(sku);
+      }
+      return { entry, warehouse, location, sku, disp, min };
     });
     // X-Organization se lee en cada petición: si se cambia de organización a mitad, el resto iría a la nueva.
     const started = sessionConsumer.epoch;
     let done = 0;
-    const step = <T = unknown>(path: string, body: unknown) => {
+    const checkOrganization = () => {
       if (started !== sessionConsumer.epoch)
         throw Error(`Has cambiado de organización: la importación se ha detenido tras ${done} artículo${done === 1 ? "" : "s"}.`);
-      return post<T>(path, body);
+    };
+    // Antes de enviar y al volver: una respuesta de la organización anterior no debe entrar en `raw`.
+    const step = async <T = unknown>(path: string, body: unknown) => {
+      checkOrganization();
+      const result = await post<T>(path, body);
+      checkOrganization();
+      return result;
     };
     try {
-      for (const { entry, warehouse, location, sku } of checked) {
+      for (const { entry, warehouse, location, sku, disp, min } of checked) {
         let product = raw.products.find((p) => p.sku === sku);
         if (!product) {
           const name = entry.cat.trim();
@@ -354,8 +368,8 @@ export const warehouseConsumer = {
           });
           raw.products.push(product);
         }
-        await step("/api/stock-policies", { product: product.uuid, warehouse: warehouse.uuid, min_qty: entry.min, max_qty: Math.max(entry.min, entry.disp) });
-        if (entry.disp > 0) await step("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku, quantity: entry.disp, location: location.uuid, reference: "Alta de artículo" });
+        await step("/api/stock-policies", { product: product.uuid, warehouse: warehouse.uuid, min_qty: min, max_qty: Math.max(min, disp) });
+        if (disp > 0) await step("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku, quantity: disp, location: location.uuid, reference: "Alta de artículo" });
         done++;
       }
     } finally {

@@ -101,7 +101,8 @@ class Command(BaseCommand):
         """Quien pide la demo entra como administrador: membresía si ya existe, invitación viva si no."""
         user = User.objects.filter(email__iexact=email).first()
         if user:
-            Membership.objects.get_or_create(user=user, organization=org, defaults={"role": OrgRole.ADMINISTRATOR})
+            # update_or_create: si ya era miembro con otro rol, también pasa a administrador.
+            Membership.objects.update_or_create(user=user, organization=org, defaults={"role": OrgRole.ADMINISTRATOR})
             return
         pending = Invitation.objects.filter(organization=org, email__iexact=email, status=InvitationStatus.PENDING).first()
         if pending and pending.expires_at > timezone.now():

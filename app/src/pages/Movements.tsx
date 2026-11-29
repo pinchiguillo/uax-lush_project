@@ -70,7 +70,8 @@ export function Movements() {
   const adjustModal = localAdjustModal || requestedAction === "adjust";
   const setAdjustModal = (next: boolean) => {
     setLocalAdjustModal(next);
-    if (!next) setFormError("");
+    // Al reabrir, el formulario empieza de cero (antes lo hacía el defaultValue del select).
+    if (!next) { setFormError(""); setMovementType(movementTypes[0] ?? ""); }
     if (!next && params.has("action")) {
       const nextParams = new URLSearchParams(params);
       nextParams.delete("action");

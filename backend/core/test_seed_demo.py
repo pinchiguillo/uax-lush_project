@@ -47,6 +47,12 @@ class SeedDemoTests(TestCase):
         self.assertEqual({k: after[k] - first[k] for k in after if after[k] != first[k]}, {"Invitation": 1})
         user = User.objects.create(username="ana", email="ana@example.com")
         seed()
+        membership = Membership.objects.get(user=user)
+        self.assertEqual(membership.role, OrgRole.ADMINISTRATOR)
+        # Un miembro con otro rol también pasa a administrador al repetirlo.
+        membership.role = OrgRole.VIEWER
+        membership.save(update_fields=["role"])
+        seed()
         self.assertEqual(Membership.objects.get(user=user).role, OrgRole.ADMINISTRATOR)
 
     def test_a_second_run_renews_an_expired_invitation(self):
