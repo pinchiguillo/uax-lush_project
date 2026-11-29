@@ -41,10 +41,10 @@ class Transfer(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["organization", "code"], name="transfer_code_unique_per_org",
-                violation_error_message="A transfer with this code already exists in the organization."),
+                violation_error_message="Ya existe un traspaso con este código en la organización."),
             models.CheckConstraint(
                 condition=~Q(source_warehouse=F("target_warehouse")), name="transfer_warehouses_differ",
-                violation_error_message="The source and the target warehouse must be different.",
+                violation_error_message="El almacén de origen y el de destino deben ser distintos.",
             ),
         ]
 

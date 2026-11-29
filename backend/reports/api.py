@@ -270,7 +270,7 @@ class AnalyticsView(APIView):
         except ValueError:
             days = 0
         if days not in ANALYTICS_DAYS:
-            raise ValidationError({"days": "Must be 7, 30 or 90."})
+            raise ValidationError({"days": "Tiene que ser 7, 30 o 90."})
         _, warehouses, _, key = _visible(request)
         return Response(cache.get_or_set(
             f"analytics:{key}:{days}", lambda: _analytics(warehouses, days, timezone.now()), 120))

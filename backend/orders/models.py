@@ -42,13 +42,13 @@ class Order(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "code"], name="order_code_unique_per_warehouse",
-                violation_error_message="An order with this code already exists in the warehouse."),
+                violation_error_message="Ya existe un pedido con este código en el almacén."),
             # Un webhook entregado dos veces no puede crear dos pedidos.
             models.UniqueConstraint(
                 fields=["organization", "channel", "external_id"],
                 condition=~Q(external_id=""),
                 name="order_external_id_unique_per_org_channel",
-                violation_error_message="An order with this external id already exists in this channel.",
+                violation_error_message="Ya existe un pedido con este id externo en este canal.",
             ),
         ]
         indexes = [models.Index(fields=["warehouse", "status"], name="order_warehouse_status")]
@@ -88,15 +88,15 @@ class OrderLine(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["order", "product"], name="orderline_one_per_product",
-                violation_error_message="The order already has a line for this product."),
+                violation_error_message="El pedido ya tiene una línea para este producto."),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="orderline_quantity_positive",
-                violation_error_message="The quantity must be greater than zero."),
+                violation_error_message="La cantidad debe ser mayor que cero."),
             models.CheckConstraint(condition=Q(weight_kg__gte=0), name="orderline_weight_not_negative",
-                violation_error_message="The weight cannot be negative."),
+                violation_error_message="El peso no puede ser negativo."),
             models.CheckConstraint(
                 condition=Q(picked_qty__gte=0) & Q(picked_qty__lte=F("quantity")),
                 name="orderline_picked_within_quantity",
-                violation_error_message="The picked quantity must be between zero and the ordered quantity.",
+                violation_error_message="La cantidad preparada debe estar entre cero y la cantidad pedida.",
             ),
         ]
 

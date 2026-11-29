@@ -21,7 +21,7 @@ class ReceptionSvc:
         for entry in lines:
             line = entry["line"]
             if line.reception_id != locked.pk or line.pk in seen:
-                raise DomainError("Every line must belong to the reception, once")
+                raise DomainError("Cada línea debe pertenecer a la recepción, una sola vez")
             seen.add(line.pk)
         # Todas las ubicaciones de golpe y antes que cualquier lote: register_entry puede bloquear el
         # lote, y no debe hacerlo mientras quede sin bloquear la ubicación de una línea posterior.
@@ -61,5 +61,5 @@ class ReceptionSvc:
     def _expected(reception: Reception) -> Reception:
         locked = Reception.objects.select_for_update(of=("self",)).select_related("warehouse").get(pk=reception.pk)
         if locked.status != ReceptionStatus.EXPECTED:
-            raise DomainError(f"The reception is already {locked.status}")
+            raise DomainError(f"La recepción ya está {locked.status}")
         return locked

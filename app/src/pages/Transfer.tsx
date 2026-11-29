@@ -79,6 +79,8 @@ export function Transfer() {
   const pickupValid = pickupDate >= today();
   const defaultInstructions = `Cargar en muelle de salida de ${originWh}. Descarga concertada en ${destWh} (${selectedDock}).`;
   const canContinue = !!originWh && !!destWh && !!selectedDock && pickupValid;
+  // Sin stock del SKU en el destino no hay ubicación sugerida: hay que elegirla con «Editar».
+  const missingDest = currentLines.filter((line) => !line.dest.trim()).map((line) => line.sku);
   // transferSeed hace de catálogo (palé y peso por SKU): solo se pueden añadir artículos con esos datos.
   const addableLines = transferSeed.filter((seed) =>
     !lines.some((l) => l.sku === seed.sku) &&
@@ -418,17 +420,22 @@ export function Transfer() {
                         <td>
                           <strong>{l.qty} uds</strong>
                         </td>
-                        <td className="font-mono">{l.dest}</td>
+                        <td className="font-mono">{l.dest || <span className="danger">Sin ubicación</span>}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
+              {missingDest.length > 0 && (
+                <p className="alert" role="alert">
+                  Elige la ubicación de destino de {missingDest.join(", ")} en {destWh}: vuelve a artículos y pulsa «Editar».
+                </p>
+              )}
               <div className="flex justify-between">
                 <Button onClick={() => setStep(1)}>Volver a artículos</Button>
                 <Button
                   variant="primary"
-                  disabled={totals.invalid || submitting || !canContinue || overCapacity || !originWh || !destWh || originWh === destWh || !selectedDock || !carrier || !vehicleType}
+                  disabled={totals.invalid || submitting || !canContinue || overCapacity || missingDest.length > 0 || !originWh || !destWh || originWh === destWh || !selectedDock || !carrier || !vehicleType}
                   onClick={() => {
                     if (submitting) return;
                     setSubmitting(true);
@@ -603,7 +610,7 @@ export function Transfer() {
                             )}
                           </td>
                           <td>
-                            <code>{l.dest}</code>
+                            {l.dest ? <code>{l.dest}</code> : <small className="danger">Sin ubicación: pulsa «Editar».</small>}
                             <small>
                               {l.destStock} → {l.destStock + l.qty} uds (mín.{" "}
                               {l.destMin})

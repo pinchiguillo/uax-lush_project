@@ -9,7 +9,7 @@ class ServiceUnavailable(exceptions.APIException):
     """503: fallo de infraestructura (el JWKS no se pudo cargar), no un token inválido."""
 
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    default_detail = "The authentication service is temporarily unavailable."
+    default_detail = "El servicio de autenticación no está disponible por ahora."
     default_code = "service_unavailable"
 
 
@@ -28,9 +28,9 @@ class CognitoAuthentication(authentication.BaseAuthentication):
         if not parts or parts[0].lower() != self.keyword.lower():
             return None
         if len(parts) == 1:
-            raise exceptions.AuthenticationFailed("No token found after Bearer.")
+            raise exceptions.AuthenticationFailed("No hay token después de Bearer.")
         if len(parts) > 2:
-            raise exceptions.AuthenticationFailed("The Bearer token must not contain spaces.")
+            raise exceptions.AuthenticationFailed("El token Bearer no puede contener espacios.")
 
         try:
             claims = cognito.validate_token(parts[1])
@@ -42,7 +42,7 @@ class CognitoAuthentication(authentication.BaseAuthentication):
 
         user = cognito.get_or_link_user(claims)
         if not user.is_active:
-            raise exceptions.AuthenticationFailed("The user is inactive.")
+            raise exceptions.AuthenticationFailed("El usuario está inactivo.")
         return (user, parts[1])
 
     def authenticate_header(self, request):

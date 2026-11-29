@@ -51,7 +51,7 @@ class InvoiceTests(APITestCase):
         retryable, spent = invoice(self.org, "F-1"), invoice(self.org, "F-2", next_attempt=None)
         response = self.client.post(f"/api/backoffice/invoices/{retryable.uuid}/retry")
         self.assertEqual(response.status_code, 501)
-        self.assertIn("no charge was made", response.json()["detail"])
+        self.assertIn("no se ha cobrado nada", response.json()["detail"])
         self.assertEqual(self.client.post(f"/api/backoffice/invoices/{spent.uuid}/retry").status_code, 409)
         self.assertEqual(AuditLog.objects.count(), 0)
 

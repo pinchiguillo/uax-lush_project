@@ -12,6 +12,10 @@ from .tenancy import Access
 HEADER = "X-Organization"
 
 
+# El 403 de DRF dice «Usted no tiene permiso…»: el de la API habla como los frontends.
+ROLE_DENIED = "No tienes permiso para hacer esto con tu rol."
+
+
 class OrganizationMember(BasePermission):
     """Resuelve `X-Organization` y deja `request.access`.
 
@@ -54,7 +58,7 @@ def require_role(request, role: str, warehouse=None) -> None:
     """403 si el nivel efectivo (de la organización o del almacén) queda por debajo de `role`."""
     warehouse_id = getattr(warehouse, "pk", warehouse)
     if request.access.level(warehouse_id) < ROLE_LEVEL[role]:
-        raise PermissionDenied()
+        raise PermissionDenied(ROLE_DENIED)
 
 
 # Roles del staff de Estiba: grupos de Django, que da `manage.py grant_staff`.
@@ -73,6 +77,8 @@ def staff_roles(user) -> set[str]:
 class IsStaff(BasePermission):
     """Cualquier staff, solo lectura. Cada escritura declara su rol con HasStaffRole: cerrado por defecto."""
 
+    message = ROLE_DENIED
+
     def has_permission(self, request, view):
         return request.method in SAFE_METHODS and bool(staff_roles(request.user))
 
@@ -84,6 +90,8 @@ def HasStaffRole(*roles: str) -> type[BasePermission]:  # noqa: N802 (se usa com
     assert not unknown, f"Unknown staff roles: {unknown}"
 
     class _HasStaffRole(BasePermission):
+        message = ROLE_DENIED
+
         def has_permission(self, request, view):
             return bool(staff_roles(request.user) & allowed)
 

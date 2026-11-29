@@ -49,7 +49,7 @@ class TenancyApiTests(APITestCase):
             with self.subTest(extra=extra):
                 response = self.client.get("/api/warehouses", **extra)
                 self.assertEqual(response.status_code, 404)
-                self.assertEqual(response.json(), {"detail": "Not found."})
+                self.assertEqual(response.json(), {"detail": "No encontrado."})
 
     def test_unauthenticated_is_401_and_not_404(self):
         self.assertIn(self.client.get("/api/warehouses").status_code, (401, 403))

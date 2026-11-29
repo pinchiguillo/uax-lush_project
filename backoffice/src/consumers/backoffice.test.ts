@@ -365,7 +365,7 @@ describe("ficha y soporte", () => {
     };
     routes({
       "POST support-sessions": () => json(session, 201),
-      "POST support-sessions/s1/end": () => json({ detail: "The support session is already over." }, 409),
+      "POST support-sessions/s1/end": () => json({ detail: "La sesión de soporte ya ha terminado." }, 409),
     });
     const id = await c.startSupportSession("o1", { id: "p1", name: "Ana Soler" }, " SOP-1: ayuda ", 30);
     expect(id).toBe("s1");
@@ -386,7 +386,7 @@ describe("ficha y soporte", () => {
     });
     routes({
       "POST support-sessions/s1/end": () =>
-        json({ detail: "The operation collided with another one; retry it." }, 409),
+        json({ detail: "La operación ha chocado con otra; vuelve a intentarla." }, 409),
     });
     await expect(c.endSupportSession("s1")).rejects.toMatchObject({ status: 409 });
     expect(c.getSnapshot().supportViews.s1.session.active).toBe(true);

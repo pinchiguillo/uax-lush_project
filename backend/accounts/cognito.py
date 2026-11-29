@@ -107,21 +107,21 @@ def validate_token(token: str, jwks_client: jwt.PyJWKClient | None = None) -> di
         client = jwks_client or _get_jwks_client()
     except jwt.PyJWKClientError as error:
         # COGNITO_JWKS_URL vacía (DEBUG sin Cognito) o sin http(s)://: configuración, no token.
-        raise CognitoUnavailable("The Cognito signing keys are not configured.") from error
+        raise CognitoUnavailable("Las claves de firma de Cognito no están configuradas.") from error
     try:
         kid = jwt.get_unverified_header(token).get("kid")
     except jwt.InvalidTokenError as error:
-        raise CognitoError("The token is malformed.") from error
+        raise CognitoError("El token está mal formado.") from error
     if not kid:
-        raise CognitoError("The token has no key id.")
+        raise CognitoError("El token no tiene identificador de clave.")
 
     try:
         signing_key = client.get_signing_key(kid)
     except jwt.PyJWKClientConnectionError as error:
         # Fallo de red hacia el JWKS: no es culpa del token, así que no es un 401.
-        raise CognitoUnavailable("Unable to load the Cognito signing keys.") from error
+        raise CognitoUnavailable("No se han podido cargar las claves de firma de Cognito.") from error
     except jwt.PyJWKClientError as error:
-        raise CognitoError("Signing key not found for the token.") from error
+        raise CognitoError("No se ha encontrado la clave de firma del token.") from error
 
     try:
         claims = jwt.decode(
@@ -134,17 +134,17 @@ def validate_token(token: str, jwks_client: jwt.PyJWKClient | None = None) -> di
             options={"require": ["exp", "iat", "iss", "sub"], "verify_aud": False},
         )
     except jwt.ExpiredSignatureError as error:
-        raise CognitoError("The token has expired.") from error
+        raise CognitoError("El token ha caducado.") from error
     except jwt.InvalidIssuerError as error:
-        raise CognitoError("The token is from another issuer.") from error
+        raise CognitoError("El token es de otro emisor.") from error
     except jwt.InvalidTokenError as error:
-        raise CognitoError("The token is not valid.") from error
+        raise CognitoError("El token no es válido.") from error
 
     claim = _CLIENT_CLAIM.get(claims.get("token_use"))
     if claim is None:
-        raise CognitoError("The token_use is not accepted.")
+        raise CognitoError("El token_use no se admite.")
     if claims.get(claim) != conf["APP_CLIENT_ID"]:
-        raise CognitoError("The token is for another app client.")
+        raise CognitoError("El token es de otro cliente de la aplicación.")
     return claims
 
 
@@ -178,7 +178,7 @@ def get_or_link_user(claims: dict) -> User:
             if identity is not None:
                 return identity.user
     # Inalcanzable en la práctica: los sufijos aleatorios agotados sin encontrar hueco.
-    raise CognitoError("Could not assign a username to the identity.")
+    raise CognitoError("No se ha podido asignar un nombre de usuario a la identidad.")
 
 
 def _sync_profile(user: User, claims: dict) -> None:

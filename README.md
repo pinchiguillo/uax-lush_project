@@ -43,7 +43,7 @@ Los `.env` reales no van al repo; `make install` los crea desde las plantillas.
 | `make urls` | Lista las URLs de los servicios. |
 | `make health` | Comprueba la salud del stack: el healthcheck de Docker de cada servicio (y que `minio-init` acabó bien) y una petición a cada URL publicada. Sale con error si algo falla. |
 | `make update` | Para el stack, actualiza (git pull si es repo, `npm update` si no) y lo vuelve a levantar si estaba levantado. |
-| `make seed EMAIL=<correo>` | Crea en el stack levantado una organización de demostración (plan Profesional, 2 almacenes, 8 productos con lotes, pedidos, recepciones, un traspaso y un recuento). `EMAIL` entra como administrador: si ya existe ese usuario, al instante; si no, con una invitación que se acepta en su primer acceso. Es idempotente: si la demo ya existe, no hace nada. |
+| `make seed EMAIL=<correo>` | Crea en el stack levantado una organización de demostración (plan Profesional, 2 almacenes, 8 productos con lotes, pedidos, recepciones, un traspaso y un recuento). `EMAIL` entra como administrador: si ya existe ese usuario, al instante; si no, con una invitación que se acepta en su primer acceso. Es idempotente: si la demo ya existe, no vuelve a sembrar datos, pero da acceso a `EMAIL` o le renueva la invitación si ha caducado (30 días). |
 | `make tests` | Tests en contenedores (ver abajo). |
 
 `make up` comprueba antes de arrancar que ningún puerto esté ocupado, y se niega

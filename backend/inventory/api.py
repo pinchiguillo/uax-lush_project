@@ -6,6 +6,7 @@ movimiento, y esos movimientos los registran los servicios de stock desde las ac
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, serializers
 from rest_framework.decorators import action
@@ -13,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
 from catalog.models import Product
-from common.api import OrgReadOnlyViewSet, OrgViewSet, UuidRelatedField, UuidSerializer
+from common.api import OrgReadOnlyViewSet, OrgViewSet, RecentMixin, UuidRelatedField, UuidSerializer
 from common.permissions import require_role
 from organizations.models import ROLE_LEVEL, OrgRole
 from organizations.services import audit
@@ -21,8 +22,9 @@ from warehouses.models import Location, Warehouse
 
 from .adjustments import AdjustmentSvc
 from .counts import CountSvc
+from .imports import ImportSerializer, ImportSvc
 from .lots import LotSvc
-from .models import CountLine, CycleCount, LotAssignment, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
+from .models import CountLine, CountStatus, CycleCount, LotAssignment, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
 from .services import StockSvc
 
 QUANTITY = {"max_digits": 14, "decimal_places": 3, "min_value": Decimal("0.001")}
@@ -75,7 +77,7 @@ class _MovementBody(serializers.Serializer):
         # Sin esto un SKU desconocido sería un Product.DoesNotExist (500) dentro del servicio.
         organization = self.context["request"].access.organization
         if not Product.objects.filter(organization=organization, sku=sku).exists():
-            raise serializers.ValidationError("Unknown SKU.")
+            raise serializers.ValidationError("SKU desconocido.")
         return sku
 
 
@@ -120,6 +122,18 @@ class StockItemViewSet(OrgReadOnlyViewSet):
                   warehouse_id=movement.warehouse_id)
         return Response(StockMovementSerializer(movement, context=self.get_serializer_context()).data, status=201)
 
+    @extend_schema(request=ImportSerializer, responses={201: None})
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_items(self, request):
+        """Alta de artículos en bloque: categoría, producto, política y entrada. Si una fila falla, no se guarda ninguna."""
+        # Como el catálogo y las políticas: MANAGER en la organización y en cada almacén.
+        require_role(request, OrgRole.MANAGER)
+        svc = ImportSvc(self.get_serializer_context())
+        rows = svc.check(svc.parse(request.data))
+        for warehouse in {row["warehouse"] for row in rows}:
+            require_role(request, OrgRole.MANAGER, warehouse)
+        return Response({"created": svc.import_items(rows, request.user)}, status=201)
+
     @extend_schema(request=ItemStatusSerializer, responses={200: StockItemSerializer})
     @action(detail=True, methods=["post"], url_path="status")
     def set_status(self, request, uuid=None):
@@ -140,8 +154,10 @@ class StockPolicyViewSet(OrgViewSet):
     serializer_class = StockPolicySerializer
 
 
-class StockMovementViewSet(OrgReadOnlyViewSet):
+class StockMovementViewSet(RecentMixin, OrgReadOnlyViewSet):
     write_role = OrgRole.OPERATOR
+    # ?since: los movimientos desde esa fecha. Todos son histórico.
+    recent_fields = ("occurred_at",)
     queryset = StockMovement.objects.select_related(
         "warehouse", "product", "lot", "from_location", "to_location", "actor"
     ).order_by("-occurred_at", "-id")
@@ -276,7 +292,10 @@ class SubmitCountSerializer(serializers.Serializer):
     quantities = serializers.DictField(child=serializers.DecimalField(max_digits=14, decimal_places=3, min_value=0))
 
 
-class CycleCountViewSet(OrgViewSet):
+class CycleCountViewSet(RecentMixin, OrgViewSet):
+    # ?since: los recuentos sin resolver y los empezados desde esa fecha.
+    recent_fields = ("created_at",)
+    open_q = Q(status__in=[CountStatus.OPEN, CountStatus.PENDING_APPROVAL])
     # Las líneas salen de la foto y el estado lo cambian las acciones: no se edita ni se borra.
     http_method_names = ["get", "post", "head", "options"]
     write_role = OrgRole.OPERATOR

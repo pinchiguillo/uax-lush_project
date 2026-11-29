@@ -54,7 +54,7 @@ describe("http", () => {
 
   it("retries_collision_409_three_times", async () => {
     vi.useFakeTimers();
-    const collision = () => json({ detail: "The operation collided with another one; retry it." }, 409);
+    const collision = () => json({ detail: "La operación ha chocado con otra; vuelve a intentarla." }, 409);
     const { http, fetch } = setup(collision(), collision(), json({ ok: 1 }));
     const result = http.request("GET", "/x/");
     await vi.runAllTimersAsync();
@@ -70,13 +70,13 @@ describe("http", () => {
   });
 
   it("settings_409_not_retried", async () => {
-    const { http, fetch } = setup(json({ detail: "The settings changed since they were loaded." }, 409));
+    const { http, fetch } = setup(json({ detail: "Los ajustes han cambiado desde que se cargaron." }, 409));
     await expect(http.request("PATCH", "/x/", {})).rejects.toThrow("Los datos han cambiado. Recarga antes de guardar.");
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("protected_409_message", async () => {
-    const { http } = setup(json({ detail: "The row is still used by other data." }, 409));
+    const { http } = setup(json({ detail: "Otros datos todavía usan esta fila." }, 409));
     await expect(http.request("DELETE", "/x/")).rejects.toThrow("No se puede borrar: otros datos lo usan.");
   });
 
@@ -94,20 +94,34 @@ describe("http", () => {
     await expect(a.http.request("GET", "/x/")).rejects.toThrow("No existe o no pertenece a esta organización.");
   });
 
-  it("lists_all_pages_and_stops_with_until", async () => {
-    const { http, fetch } = setup(
-      json({ count: 3, results: [{ id: 1 }, { id: 2 }] }),
-      json({ count: 3, results: [{ id: 3 }] }),
+  it("lists_all_pages_in_order_asking_the_rest_in_parallel", async () => {
+    // El servidor da 2 filas por página: el paso es el que devuelve, no el pedido.
+    const page = (ids: number[]) => json({ count: 11, results: ids.map((id) => ({ id })) });
+    const { http, fetch } = setup(page([1, 2]), page([3, 4]), page([5, 6]), page([7, 8]), page([9, 10]), page([11]));
+    expect((await http.list<{ id: number }>("/x/?a=1")).map((r) => r.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    expect(fetch.mock.calls.map((call) => (call as unknown as [string])[0])).toEqual(
+      [0, 2, 4, 6, 8, 10].map((offset) => `http://api/x/?a=1&limit=200&offset=${offset}`),
     );
-    expect(await http.list("/x/")).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
-    expect(sent(fetch)[0]).toBe("http://api/x/?limit=200&offset=0");
-    expect(sent(fetch, 1)[0]).toBe("http://api/x/?limit=200&offset=2");
 
-    const early = setup(json({ count: 400, results: [{ id: 1 }, { id: 2 }] }));
-    const rows = await early.http.list<{ id: number }>("/x/?a=1", { until: (r) => r.id === 2 });
-    expect(rows).toHaveLength(2);
-    expect(early.fetch).toHaveBeenCalledTimes(1);
-    expect(sent(early.fetch)[0]).toBe("http://api/x/?a=1&limit=200&offset=0");
+    const empty = setup(json({ count: 5, results: [] }));
+    expect(await empty.http.list("/x/")).toEqual([]);
+    expect(empty.fetch).toHaveBeenCalledTimes(1);
+    expect(sent(empty.fetch)[0]).toBe("http://api/x/?limit=200&offset=0");
+  });
+
+  it("asks_at_most_four_pages_at_a_time", async () => {
+    let inFlight = 0, peak = 0;
+    const fetch = vi.fn(async (url: string) => {
+      inFlight++;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      inFlight--;
+      const offset = Number(new URL(url).searchParams.get("offset"));
+      return json({ count: 20, results: [{ id: offset }] });
+    });
+    const http = createHttp({ baseUrl: "http://api", getToken: async () => "tok", onUnauthorized: vi.fn(), fetch: fetch as unknown as typeof globalThis.fetch });
+    expect(await http.list("/x/")).toHaveLength(20);
+    expect(peak).toBe(4);
   });
 
   it("upload_sends_formdata_file", async () => {

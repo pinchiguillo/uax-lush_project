@@ -1,12 +1,17 @@
 """Pedidos: ola de picking, picking, empaquetado, envío, cancelación y edición solo en PENDING."""
 from decimal import Decimal
 
+from django.test import skipUnlessDBFeature
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
-from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from common.errors import DomainError
+from common.testing import (
+    CommittingTestCase, make_location, make_member, make_organization, make_product, make_user, make_warehouse, run_race,
+)
 from inventory.models import MovementType, StockItem, StockMovement
 from orders.models import Order, OrderLine, OrderStatus
+from orders.services import OrderService
 from organizations.models import OrgRole
 from warehouses.models import Dock, DockDirection
 
@@ -257,3 +262,30 @@ class EditOnlyWhilePendingTests(OrderCase):
         with mock.patch.object(OrderLineViewSet, "get_object", original):
             self.assertEqual(self.client.delete(url).status_code, 400)
         self.assertTrue(OrderLine.objects.filter(pk=line.pk).exists())
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class OrderConcurrencyTests(CommittingTestCase):
+    def test_cancel_against_a_picking_wave_leaves_no_orphan_reservation(self):
+        # En cualquier orden acaba cancelado: si la ola gana, cancel libera su reserva; si gana cancel, la ola
+        # ya no lo ve pendiente. Sin el bloqueo del pedido, la ola reservaría para un pedido ya cancelado.
+        org = make_organization("Acme")
+        wh = make_warehouse("WH", org)
+        product = make_product("SKU-1", org)
+        item = StockItem.objects.create(location=make_location(wh, "WH-A-01"), product=product, on_hand=D("10"))
+        order = Order.objects.create(
+            warehouse=wh, code="O-1", cutoff_at="2026-12-01T10:00:00Z", destination_address="Street 1",
+        )
+        line = OrderLine.objects.create(order=order, product=product, quantity=D("4"))
+        user = make_user()
+        results = run_race(lambda: OrderService().launch_picking_wave(wh, [order.uuid], user),
+                           lambda: OrderService().cancel(order, user))
+        for result in results:
+            if isinstance(result, Exception):
+                self.assertIsInstance(result, DomainError)
+        self.assertNotIsInstance(results[1], Exception)
+        order.refresh_from_db()
+        item.refresh_from_db()
+        line.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.CANCELLED)
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("0")))

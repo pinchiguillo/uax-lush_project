@@ -19,7 +19,7 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 from rest_framework.views import exception_handler as drf_exception_handler
 
-from .errors import DomainError
+from .errors import DomainError, status_label
 from .permissions import OrganizationMember, require_role
 from .tenancy import scope_of, scoped
 
@@ -28,6 +28,34 @@ class Pagination(LimitOffsetPagination):
     # Sin tope, un solo GET de los movimientos o de la auditoría devolvería todas las filas.
     default_limit = 50
     max_limit = 200
+
+
+class RecentMixin:
+    """`?since=<fecha ISO>` en el listado: los abiertos siempre, y los cerrados desde esa fecha.
+
+    Así la app no se descarga el histórico entero. `recent_fields` son las fechas que deciden si un
+    cerrado es reciente (basta una: la de alta o la de cierre); `open_q`, qué filas siguen abiertas
+    (None: todas son histórico).
+    """
+
+    recent_fields: tuple[str, ...]
+    open_q: Q | None = None
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        raw = self.request.query_params.get("since") if getattr(self, "action", None) == "list" else None
+        if raw is None:
+            return qs
+        try:
+            since = serializers.DateTimeField().run_validation(raw)
+        except serializers.ValidationError as error:
+            raise serializers.ValidationError({"since": error.detail})
+        keep = Q()
+        for field in self.recent_fields:
+            keep |= Q(**{f"{field}__gte": since})
+        if self.open_q is not None:
+            keep |= self.open_q
+        return qs.filter(keep)
 
 
 class UuidRelatedField(serializers.SlugRelatedField):
@@ -138,7 +166,7 @@ class DocumentSerializer(UuidSerializer):
         else:
             return attrs
         errors = [
-            {self.location_field: ["The location is not in the warehouse of the document."]}
+            {self.location_field: ["La ubicación no está en el almacén del documento."]}
             if loc and loc.zone.warehouse_id != warehouse.pk else {}
             for loc in locations
         ]
@@ -152,7 +180,7 @@ class DocumentSerializer(UuidSerializer):
         # Fuera de su estado editable el documento es inmutable: lo cambian solo las acciones.
         if document.status != self.editable_status:
             raise serializers.ValidationError(
-                {"non_field_errors": [f"The document can only be edited while {self.editable_status}."]}
+                {"non_field_errors": [f"El documento solo se puede editar en estado {status_label(self.editable_status)}."]}
             )
 
     @transaction.atomic
@@ -304,9 +332,9 @@ def exception_handler(exc, context):
     if isinstance(exc, DomainError):
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     if isinstance(exc, (ProtectedError, RestrictedError)):
-        return Response({"detail": "The row is still used by other data."}, status=status.HTTP_409_CONFLICT)
+        return Response({"detail": "Otros datos todavía usan esta fila."}, status=status.HTTP_409_CONFLICT)
     if isinstance(exc, OperationalError) and _sqlstate(exc) in RETRYABLE_SQLSTATES:
-        return Response({"detail": "The operation collided with another one; retry it."}, status=status.HTTP_409_CONFLICT)
+        return Response({"detail": "La operación ha chocado con otra; vuelve a intentarla."}, status=status.HTTP_409_CONFLICT)
     if isinstance(exc, IntegrityError):
-        return Response({"detail": "The data breaks a rule of the database."}, status=status.HTTP_409_CONFLICT)
+        return Response({"detail": "Los datos incumplen una regla de la base de datos."}, status=status.HTTP_409_CONFLICT)
     return None

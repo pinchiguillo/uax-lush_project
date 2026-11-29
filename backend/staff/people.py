@@ -134,9 +134,9 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
             person = User.objects.select_for_update(no_key=True).get(pk=self.get_object().pk)
             if staff_roles(person):
                 # Las cuentas del staff se gestionan con grant_staff, no desde el soporte a clientes.
-                raise Conflict("This person is Estiba staff; their access is not managed here.")
+                raise Conflict("Esta persona es del equipo de Estiba: su acceso no se gestiona aquí.")
             if blocked is not None and (not person.is_active) != blocked:
-                raise Conflict("The person is blocked." if not person.is_active else "The person is not blocked.")
+                raise Conflict("La persona ya está bloqueada." if not person.is_active else "La persona no está bloqueada.")
             serializer = serializer_class(data=request.data, context={"person": person})
             serializer.is_valid(raise_exception=True)
             if change:
@@ -153,7 +153,7 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
         def require_mfa(person, data):
             # Como el frontend: restablecer solo tiene sentido si la tiene activa.
             if not cognito_admin.call("admin_get_user", person).get("UserMFASettingList"):
-                raise Conflict("The person has no two-step verification enabled.")
+                raise Conflict("No tiene la verificación en dos pasos activa.")
 
         off = {"Enabled": False, "PreferredMfa": False}
         return self.act(request, "security.mfa_reset", [
@@ -180,7 +180,7 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
     def block(self, request, uuid=None):
         def check_and_block(person, data):
             if data["email"].strip().lower() != (person.email or person.username).lower():
-                raise serializers.ValidationError({"email": ["Type the email of the person as shown."]})
+                raise serializers.ValidationError({"email": ["Escribe el correo de la persona tal como se muestra."]})
             person.is_active = False  # authentication.py rechaza ya su token: el bloqueo es inmediato
             person.save(update_fields=["is_active"])
 
@@ -264,7 +264,7 @@ class LegalChangeRequestViewSet(mixins.ListModelMixin, BackofficeViewSet):
         with transaction.atomic():
             change = LegalChangeRequest.objects.select_for_update().get(pk=self.get_object().pk)
             if change.status != LegalChangeStatus.PENDING:
-                raise Conflict("The request is already decided.")
+                raise Conflict("La solicitud ya está resuelta.")
             change.status, change.decided_by, change.decided_at = status, request.user, timezone.now()
             change.decision_reason = data.validated_data["reason"]
             change.save()

@@ -15,7 +15,7 @@ class CollisionTests(SimpleTestCase):
         for attrs in ({"sqlstate": "40P01"}, {"pgcode": "40001"}):
             response = self.handle(**attrs)
             self.assertEqual(response.status_code, 409)
-            self.assertEqual(response.data, {"detail": "The operation collided with another one; retry it."})
+            self.assertEqual(response.data, {"detail": "La operación ha chocado con otra; vuelve a intentarla."})
 
     def test_other_operational_errors_keep_the_default(self):
         self.assertIsNone(self.handle(sqlstate="57014"))

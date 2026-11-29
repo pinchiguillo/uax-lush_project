@@ -18,7 +18,7 @@ from inventory.models import StockPolicy
 from inventory.services import StockSvc
 from orders.models import Order, OrderLine
 from orders.services import OrderService
-from organizations.models import Invitation, Membership, Organization, OrganizationSettings, OrgRole
+from organizations.models import Invitation, InvitationStatus, Membership, Organization, OrganizationSettings, OrgRole
 from receiving.models import Reception, ReceptionLine
 from receiving.services import ReceptionSvc
 from reports.models import Frequency, Report, ScheduledExport
@@ -59,12 +59,16 @@ class Command(BaseCommand):
         parser.add_argument("--email", required=True, help="correo de quien administrará la demo")
 
     def handle(self, *args, email, **options):
-        if Organization.objects.filter(uuid=DEMO_ORGANIZATION_UUID).exists():
-            self.stdout.write("La organización de demostración ya existe; no se hace nada.")
-            return
         with transaction.atomic():
+            existing = Organization.objects.filter(uuid=DEMO_ORGANIZATION_UUID).first()
+            if existing:
+                # Los datos no se vuelven a sembrar, pero el acceso sí: la invitación caduca a los 30 días.
+                self._access(existing, email, self._actor())
+                self.stdout.write(f"La organización de demostración ya existe; acceso de administrador asegurado para {email}.")
+                return
             org = self._organization()
-            actor = self._access(org, email)
+            actor = self._actor()
+            self._access(org, email, actor)
             warehouses = [self._warehouse(org, *spec) for spec in WAREHOUSES]
             products = self._catalog(org, warehouses)
             self._stock(warehouses, actor)
@@ -82,23 +86,36 @@ class Command(BaseCommand):
         return org
 
     @staticmethod
-    def _access(org, email):
-        """Devuelve el usuario que firma los movimientos; quien pide la demo entra como administrador."""
-        # Usuario técnico: las invitaciones y los movimientos necesitan alguien que los firme.
-        actor = User(username="demo-seed", first_name="Equipo", last_name="Demo")
-        actor.set_unusable_password()
-        actor.save()
-        Membership.objects.create(user=actor, organization=org, role=OrgRole.ADMINISTRATOR)
+    def _actor():
+        """Usuario técnico que firma las invitaciones y los movimientos de la demo."""
+        actor, created = User.objects.get_or_create(username="demo-seed", defaults={"first_name": "Equipo", "last_name": "Demo"})
+        if created:
+            actor.set_unusable_password()
+            actor.save(update_fields=["password"])
+        # No es una persona: no debe salir en Personas ni ocupar plaza del plan (las demos antiguas lo tenían).
+        Membership.objects.filter(user=actor).delete()
+        return actor
+
+    @staticmethod
+    def _access(org, email, actor):
+        """Quien pide la demo entra como administrador: membresía si ya existe, invitación viva si no."""
         user = User.objects.filter(email__iexact=email).first()
         if user:
-            Membership.objects.create(user=user, organization=org, role=OrgRole.ADMINISTRATOR)
-        else:
-            # Se acepta sola en el primer acceso con ese correo.
-            Invitation.objects.create(
-                organization=org, email=email, role=OrgRole.ADMINISTRATOR, invited_by=actor,
-                expires_at=timezone.now() + timedelta(days=30),
-            )
-        return actor
+            # update_or_create: si ya era miembro con otro rol, también pasa a administrador.
+            Membership.objects.update_or_create(user=user, organization=org, defaults={"role": OrgRole.ADMINISTRATOR})
+            return
+        pending = Invitation.objects.filter(organization=org, email__iexact=email, status=InvitationStatus.PENDING).first()
+        if pending and pending.expires_at > timezone.now():
+            return
+        if pending:
+            # La caducada sigue PENDING y chocaría con la restricción de una viva por correo.
+            pending.status = InvitationStatus.REVOKED
+            pending.save(update_fields=["status"])
+        # Se acepta sola en el primer acceso con ese correo.
+        Invitation.objects.create(
+            organization=org, email=email, role=OrgRole.ADMINISTRATOR, invited_by=actor,
+            expires_at=timezone.now() + timedelta(days=30),
+        )
 
     @staticmethod
     def _warehouse(org, code, name, city, color):

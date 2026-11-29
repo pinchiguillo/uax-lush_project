@@ -51,4 +51,14 @@ describe("Reports", () => {
     expect(sessionConsumer.getSnapshot().activeOrgId).toBe("");
     expect(requests(render())).toBe(0);
   });
+
+  it("enseña la carga y el error de la analítica con «Reintentar»", async () => {
+    const html = () => renderToString(<MemoryRouter initialEntries={["/reports"]}><Reports /></MemoryRouter>);
+    await warehouseConsumer.mutate((s) => { s.analyticsLoading = true; });
+    expect(html()).toContain("Cargando informes…");
+    await warehouseConsumer.mutate((s) => { s.analyticsLoading = false; s.analyticsError = "Servidor caído"; });
+    expect(html()).toMatch(/role="alert".*Servidor caído.*Reintentar/s);
+    expect(html()).not.toContain("Cargando informes…");
+    await warehouseConsumer.mutate((s) => { s.analyticsError = null; });
+  });
 });

@@ -6,14 +6,15 @@ ciclo de vida del pedido.
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
-from common.api import OrgViewSet, UuidRelatedField, UuidSerializer
-from common.errors import DomainError
+from common.api import OrgViewSet, RecentMixin, UuidRelatedField, UuidSerializer
+from common.errors import DomainError, status_label
 from common.permissions import require_role
 from organizations.models import OrgRole
 from warehouses.api import check_outbound_dock
@@ -27,7 +28,7 @@ def lock_pending(*order_ids) -> None:
     """Bloquea los pedidos (en orden de pk) y exige PENDING: el estado de la petición pudo cambiar al leerlo."""
     for order in Order.objects.select_for_update(of=("self",)).filter(pk__in=set(order_ids)).order_by("pk"):
         if order.status != OrderStatus.PENDING:
-            raise DomainError(f"The order is {order.status}: it can only be edited while PENDING")
+            raise DomainError(f"El pedido está en estado {status_label(order.status)}: solo se puede editar mientras esté pendiente")
 
 
 def lock_line(line, *extra_order_ids) -> OrderLine:
@@ -36,9 +37,9 @@ def lock_line(line, *extra_order_ids) -> OrderLine:
     try:
         locked = OrderLine.objects.select_for_update(of=("self",)).get(pk=line.pk)
     except OrderLine.DoesNotExist:
-        raise DomainError("The order line no longer exists") from None
+        raise DomainError("La línea del pedido ya no existe") from None
     if locked.order_id != line.order_id:
-        raise DomainError("The order line changed order; try again")
+        raise DomainError("La línea del pedido ha cambiado de pedido; inténtalo de nuevo")
     return locked
 
 
@@ -96,8 +97,11 @@ class ShipSerializer(serializers.Serializer):
     tracking_reference = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
 
 
-class OrderViewSet(OrgViewSet):
+class OrderViewSet(RecentMixin, OrgViewSet):
     write_role = OrgRole.OPERATOR
+    # ?since: los pedidos sin cerrar y los creados o expedidos desde esa fecha.
+    recent_fields = ("created_at", "shipped_at")
+    open_q = ~Q(status__in=[OrderStatus.SHIPPED, OrderStatus.CANCELLED])
     queryset = Order.objects.select_related("warehouse").order_by("-created_at", "-id")
     serializer_class = OrderSerializer
 
@@ -146,8 +150,11 @@ class OrderViewSet(OrgViewSet):
         return self._act(request, "cancel")
 
 
-class OrderLineViewSet(OrgViewSet):
+class OrderLineViewSet(RecentMixin, OrgViewSet):
     write_role = OrgRole.OPERATOR
+    # Las líneas de los mismos pedidos que el listado de pedidos con ?since.
+    recent_fields = ("order__created_at", "order__shipped_at")
+    open_q = ~Q(order__status__in=[OrderStatus.SHIPPED, OrderStatus.CANCELLED])
     queryset = OrderLine.objects.select_related("order", "product", "reserved_item").order_by("id")
     serializer_class = OrderLineSerializer
 
