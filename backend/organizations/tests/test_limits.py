@@ -8,7 +8,8 @@ from django.test import skipUnlessDBFeature
 from audit.models import AuditHead, AuditLog
 from common.errors import DomainError
 from common.testing import CommittingTestCase, make_member, make_organization, make_user, set_plan
-from organizations.models import Invitation, OrgRole
+from accounts.models import User
+from organizations.models import Invitation, InvitationStatus, Membership, OrgRole
 from organizations.services import AccessSvc
 from organizations.tests.test_api import ADMIN, VIEWER, ApiCase
 from staff.plans import Plan
@@ -56,6 +57,23 @@ class LimitTests(ApiCase):
             make_member(make_user(f"m{i}"), self.org, VIEWER)
         set_plan(self.org, Plan.PROFESSIONAL)
         self.assertEqual(self.invite_post("a@lush.test").status_code, 201)
+
+    def test_accepting_after_a_downgrade_respects_the_people_limit(self):
+        # Admin + 4 miembros = 5 en profesional, con dos invitaciones vivas; al bajar a básico ya no caben.
+        set_plan(self.org, Plan.PROFESSIONAL)
+        for i in range(4):
+            make_member(make_user(f"m{i}"), self.org, VIEWER)
+        late = self.invite("late@lush.test")
+        self.invite("other@lush.test")
+        set_plan(self.org, Plan.BASIC)
+        guest = User.objects.create(username="late", email="late@lush.test")
+        with self.assertRaisesMessage(DomainError, "limit of people"):
+            AccessSvc().accept_invitation(late, guest)
+        late.refresh_from_db()
+        self.assertEqual(late.status, InvitationStatus.PENDING)
+        # Con una plaza libre se acepta, aunque haya otra invitación viva.
+        Membership.objects.filter(user__username="m0").delete()
+        self.assertEqual(AccessSvc().accept_invitation(late, guest).role, late.role)
 
     def test_second_warehouse_on_basic_is_400(self):
         Warehouse.objects.filter(code="W2").delete()

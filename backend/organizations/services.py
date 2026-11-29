@@ -186,6 +186,9 @@ class AccessSvc:
         org = locked.organization
         if Membership.objects.filter(user=user, organization=org).exists():
             raise DomainError("You are already a member of this organization.")
+        # La invitación ya ocupaba plaza, pero una bajada de plan solo cuenta miembros: se vuelve a mirar.
+        if Membership.objects.filter(organization=org).count() >= limits(org)["max_people"]:
+            raise DomainError("The plan's limit of people has been reached.")
         membership = Membership.objects.create(user=user, organization=org, role=locked.role)
         warehouses = dict(Warehouse.objects.filter(organization=org).values_list("uuid", "pk"))
         for grant in locked.grants:
