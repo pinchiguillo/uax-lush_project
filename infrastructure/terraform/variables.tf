@@ -49,9 +49,10 @@ variable "allowed_hosts" {
   type = string
 
   validation {
-    # Solo host (puerto opcional), sin esquema ni ruta: es lo que Django compara con el Host de la petición.
-    condition     = alltrue([for h in split(",", var.allowed_hosts) : can(regex("^[A-Za-z0-9.-]+(:[0-9]+)?$", trimspace(h)))])
-    error_message = "allowed_hosts es obligatoria: dominios separados por comas, sin esquema ni ruta."
+    # Solo host, sin esquema, puerto ni ruta: Django quita el puerto del Host antes de comparar, así
+    # que una entrada con puerto no casaría nunca. Admite el comodín de subdominio (.ejemplo.com).
+    condition     = alltrue([for h in split(",", var.allowed_hosts) : can(regex("^\\.?[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*$", trimspace(h)))])
+    error_message = "allowed_hosts es obligatoria: dominios separados por comas, sin esquema, puerto ni ruta."
   }
 }
 
@@ -186,7 +187,7 @@ variable "s3_endpoint_url" {
   type        = string
 
   validation {
-    condition     = can(regex("^https://[^/]+$", var.s3_endpoint_url))
+    condition     = can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?$", var.s3_endpoint_url))
     error_message = "s3_endpoint_url es obligatoria: https://<cuenta>.r2.cloudflarestorage.com, sin ruta ni barra final."
   }
 }
@@ -206,7 +207,7 @@ variable "s3_public_url" {
   type        = string
 
   validation {
-    condition     = can(regex("^https://[^/]+", var.s3_public_url))
+    condition     = can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^\\s?#*]*)?$", var.s3_public_url))
     error_message = "s3_public_url es obligatoria: https://<dominio>, con su ruta si la tiene."
   }
 }
@@ -230,8 +231,8 @@ variable "cors_allowed_origins" {
   type = string
 
   validation {
-    # django-cors-headers rechaza un origen con ruta: solo esquema y dominio.
-    condition     = alltrue([for o in split(",", var.cors_allowed_origins) : can(regex("^https://[^/,]+$", trimspace(o)))])
+    # django-cors-headers rechaza un origen con ruta y no admite comodines: solo esquema, dominio y puerto.
+    condition     = alltrue([for o in split(",", var.cors_allowed_origins) : can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?$", trimspace(o)))])
     error_message = "cors_allowed_origins es obligatoria: orígenes https://<dominio> separados por comas, sin ruta ni barra final."
   }
 }
@@ -241,7 +242,7 @@ variable "app_public_url" {
   type        = string
 
   validation {
-    condition     = can(regex("^https://[^/]+", var.app_public_url))
+    condition     = can(regex("^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^\\s?#*]*)?$", var.app_public_url))
     error_message = "app_public_url es obligatoria: https://<dominio de la app>."
   }
 }

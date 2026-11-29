@@ -384,7 +384,7 @@ Salvo el certificado (la última, ver abajo), `make deploy` se niega a empezar s
 | `TF_VAR_s3_credentials_secret_arn` | ARN completo del secreto con el token de R2 (abajo). |
 | `TF_VAR_cors_allowed_origins` | Orígenes de los front separados por comas: `https://app.ejemplo.com,https://backoffice.ejemplo.com`. |
 | `TF_VAR_app_public_url` | URL pública de la app, la del enlace de los correos de invitación. |
-| `TF_VAR_allowed_hosts` | Dominios públicos de la API separados por comas (`ALLOWED_HOSTS`), sin esquema ni ruta: `api.ejemplo.com`. 127.0.0.1 y el DNS del ALB se añaden solos. |
+| `TF_VAR_allowed_hosts` | Dominios públicos de la API separados por comas (`ALLOWED_HOSTS`), sin esquema, puerto ni ruta: `api.ejemplo.com`. 127.0.0.1 y el DNS del ALB se añaden solos. |
 | `TF_VAR_certificate_arn` | ARN de un certificado ACM. Opcional para `make deploy` (no lo comprueba), pero necesario para servir HTTPS: con él el ALB sirve HTTPS y redirige HTTP. En `prod` es obligatorio, pero lo exige Terraform (precondición del ALB, falla en el `apply`), no `make deploy`. |
 
 ```sh

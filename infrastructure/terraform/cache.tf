@@ -44,8 +44,7 @@ resource "aws_elasticache_replication_group" "redis" {
   at_rest_encryption_enabled = true
   transit_encryption_enabled = true
   auth_token                 = random_password.redis_auth_token.result
-  # Explícito (el proveedor 6.x ya no lo pone por defecto). ROTATE mantiene válido el token
-  # anterior mientras se cambia, así las tareas en marcha no pierden la caché.
+  # Explícito: el proveedor 6.x ya no lo pone por defecto. No se llega a usar (ver lifecycle).
   auth_token_update_strategy = "ROTATE"
 
   # Caché pura, como el Valkey del compose: sin snapshots.
@@ -53,4 +52,12 @@ resource "aws_elasticache_replication_group" "redis" {
   auto_minor_version_upgrade = true
   # Después de la de RDS (sun:03:30-04:30), para no reiniciar las dos a la vez.
   maintenance_window = "sun:04:45-sun:05:45"
+
+  # Un token nuevo recrea el clúster en vez de modificarlo: con ROTATE el viejo seguiría valiendo,
+  # y SET solo se admite tras un ROTATE. Al ser solo caché no se pierde nada; el trigger de ecs.tf
+  # redespliega las tareas con la REDIS_URL nueva y, mientras tanto, las lecturas de caché fallan
+  # sin dar 500 (#63).
+  lifecycle {
+    replace_triggered_by = [random_password.redis_auth_token]
+  }
 }

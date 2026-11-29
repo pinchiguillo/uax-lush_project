@@ -26,7 +26,9 @@ data "aws_secretsmanager_secret" "r2_credentials" {
 
   lifecycle {
     postcondition {
-      condition     = contains(["", "alias/aws/secretsmanager"], coalesce(self.kms_key_id, ""))
+      # Con la clave por defecto kms_key_id llega vacío o null. No vale coalesce(x, ""): falla si
+      # todos sus argumentos están vacíos. Ni contains() con null: no lo admite.
+      condition     = contains(["", "alias/aws/secretsmanager"], self.kms_key_id == null ? "" : self.kms_key_id)
       error_message = "El secreto de R2 tiene que usar la clave por defecto de Secrets Manager (aws/secretsmanager)."
     }
   }
