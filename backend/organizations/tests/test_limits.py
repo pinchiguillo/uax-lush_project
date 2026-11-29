@@ -31,7 +31,7 @@ class LimitTests(ApiCase):
         self.assertEqual(self.invite_post("a@lush.test").status_code, 201)
         response = self.invite_post("b@lush.test")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("limit of people", response.json()["detail"])
+        self.assertIn("límite de personas", response.json()["detail"])
 
     def test_an_expired_invitation_does_not_take_a_seat(self):
         for i in range(3):
@@ -47,7 +47,7 @@ class LimitTests(ApiCase):
         self.assertEqual(self.invite_post("y@lush.test").status_code, 201)
         response = self.client.post(f"/api/invitations/{old.uuid}/resend")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("limit of people", response.json()["detail"])
+        self.assertIn("límite de personas", response.json()["detail"])
         # Una viva ya ocupa su plaza: reenviarla sí se puede.
         live = Invitation.objects.get(email="y@lush.test")
         self.assertEqual(self.client.post(f"/api/invitations/{live.uuid}/resend").status_code, 200)
@@ -67,7 +67,7 @@ class LimitTests(ApiCase):
         self.invite("other@lush.test")
         set_plan(self.org, Plan.BASIC)
         guest = User.objects.create(username="late", email="late@lush.test")
-        with self.assertRaisesMessage(DomainError, "limit of people"):
+        with self.assertRaisesMessage(DomainError, "límite de personas"):
             AccessSvc().accept_invitation(late, guest)
         late.refresh_from_db()
         self.assertEqual(late.status, InvitationStatus.PENDING)
@@ -80,7 +80,7 @@ class LimitTests(ApiCase):
         body = {"code": "W3", "name": "Third", "city": "Madrid"}
         response = self.client.post("/api/warehouses", body, format="json")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("limit of warehouses", response.json()["detail"])
+        self.assertIn("límite de almacenes", response.json()["detail"])
 
     def test_the_first_warehouse_and_a_bigger_plan_are_allowed(self):
         Warehouse.objects.all().delete()

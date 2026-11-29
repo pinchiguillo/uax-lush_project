@@ -49,7 +49,7 @@ class Membership(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["user", "organization"], name="membership_unique_per_user_and_org",
-                violation_error_message="The user is already a member of the organization."),
+                violation_error_message="El usuario ya es miembro de la organización."),
         ]
 
 
@@ -61,7 +61,7 @@ class WarehouseAccess(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["membership", "warehouse"], name="access_unique_per_membership_warehouse",
-                violation_error_message="The member already has access to this warehouse."),
+                violation_error_message="El miembro ya tiene acceso a este almacén."),
         ]
 
 
@@ -91,7 +91,7 @@ class Invitation(models.Model):
                 fields=["organization", "email"],
                 condition=Q(status="PENDING"),
                 name="invitation_one_pending_per_org_email",
-                violation_error_message="There is already a pending invitation for this email.",
+                violation_error_message="Ya hay una invitación pendiente para este correo.",
             ),
         ]
 
@@ -123,7 +123,7 @@ class OrganizationSettings(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["tax_id"], condition=~Q(tax_id=""), name="settings_tax_id_unique",
-                violation_error_message="An organization with this tax ID already exists.",
+                violation_error_message="Ya existe una organización con este NIF.",
             ),
         ]
 
@@ -164,6 +164,6 @@ class LegalChangeRequest(models.Model):
                 fields=["organization", "kind"],
                 condition=Q(status="PENDING"),
                 name="legalchange_one_pending_per_org_kind",
-                violation_error_message="There is already a pending request of this kind.",
+                violation_error_message="Ya hay una solicitud pendiente de este tipo.",
             ),
         ]

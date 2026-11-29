@@ -27,7 +27,7 @@ INVITATION_DAYS = 7
 
 class VersionConflict(APIException):
     status_code = 409
-    default_detail = "The settings changed since they were loaded."
+    default_detail = "Los ajustes han cambiado desde que se cargaron."
     default_code = "conflict"
 
 
@@ -40,9 +40,9 @@ def audit(action, target, actor, organization, **extra):
 def _grant_errors(role, grants):
     """Un grant de almacén no puede superar al rol de la organización: el 400 señala ese grant."""
     if grants and role == OrgRole.ADMINISTRATOR:
-        raise DomainError("An administrator already has access to every warehouse.")
+        raise DomainError("Un administrador ya tiene acceso a todos los almacenes.")
     errors = [
-        {"role": ["A warehouse role cannot be above the organization role."]}
+        {"role": ["El rol en un almacén no puede estar por encima del rol en la organización."]}
         if ROLE_LEVEL[g["role"]] > ROLE_LEVEL[role] else {}
         for g in grants
     ]
@@ -84,7 +84,7 @@ class AccessSvc:
         membership.refresh_from_db()
         if role is not None:
             if membership.role == OrgRole.ADMINISTRATOR and role != OrgRole.ADMINISTRATOR and len(admins) <= 1:
-                raise DomainError("The organization must keep at least one administrator.")
+                raise DomainError("La organización debe conservar al menos un administrador.")
             membership.role = role
         if job_title is not None:
             membership.job_title = job_title
@@ -97,7 +97,7 @@ class AccessSvc:
         admins = self._lock_admins(membership.organization_id)
         membership.refresh_from_db()
         if membership.role == OrgRole.ADMINISTRATOR and len(admins) <= 1:
-            raise DomainError("The organization must keep at least one administrator.")
+            raise DomainError("La organización debe conservar al menos un administrador.")
         User.objects.filter(pk=membership.user_id, last_organization=membership.organization).update(
             last_organization=None
         )
@@ -108,9 +108,9 @@ class AccessSvc:
     def set_warehouse_role(self, membership, warehouse, role, actor) -> None:
         membership = Membership.objects.select_for_update(of=("self",)).select_related("organization").get(pk=membership.pk)
         if membership.role == OrgRole.ADMINISTRATOR:
-            raise DomainError("An administrator has access to every warehouse.")
+            raise DomainError("Un administrador tiene acceso a todos los almacenes.")
         if ROLE_LEVEL[role] > ROLE_LEVEL[membership.role]:
-            raise serializers.ValidationError({"role": ["A warehouse role cannot be above the organization role."]})
+            raise serializers.ValidationError({"role": ["El rol en un almacén no puede estar por encima del rol en la organización."]})
         WarehouseAccess.objects.update_or_create(membership=membership, warehouse=warehouse, defaults={"role": role})
         audit("warehouse_access.set", membership, actor, membership.organization, warehouse_id=warehouse.pk)
 
@@ -122,19 +122,19 @@ class AccessSvc:
         _grant_errors(role, grants)
         org = lock_organization(org.pk)
         if Membership.objects.filter(organization=org, user__email__iexact=email).exists():
-            raise DomainError("That person is already a member.")
+            raise DomainError("Esa persona ya es miembro.")
         live = Invitation.objects.select_for_update().filter(
             organization=org, email__iexact=email, status=InvitationStatus.PENDING
         ).first()
         if live is not None:
             if live.expires_at > timezone.now():
-                raise DomainError("There is already a pending invitation for that email.")
+                raise DomainError("Ya hay una invitación pendiente para ese correo.")
             # La caducada sigue PENDING y chocaría con la restricción de una viva por correo.
             live.status = InvitationStatus.REVOKED
             live.save(update_fields=["status"])
         # Una invitación viva ya ocupa su plaza: si no, invitar a seis personas y aceptarlas pasaría el límite.
         if Membership.objects.filter(organization=org).count() + live_invitations(org).count() >= limits(org)["max_people"]:
-            raise DomainError("The plan's limit of people has been reached.")
+            raise DomainError("Se ha alcanzado el límite de personas del plan.")
         invitation = Invitation.objects.create(
             organization=org, email=email, role=role, grants=grants, invited_by=actor,
             expires_at=timezone.now() + timedelta(days=INVITATION_DAYS),
@@ -146,15 +146,15 @@ class AccessSvc:
     def _pending(self, invitation) -> Invitation:
         locked = Invitation.objects.select_for_update(of=("self",)).select_related("organization").get(pk=invitation.pk)
         if locked.status != InvitationStatus.PENDING:
-            raise DomainError("The invitation is not pending.")
+            raise DomainError("La invitación no está pendiente.")
         return locked
 
     def _live(self, invitation, user) -> Invitation:
         locked = self._pending(invitation)
         if locked.expires_at <= timezone.now():
-            raise DomainError("The invitation has expired.")
+            raise DomainError("La invitación ha caducado.")
         if not user.email or user.email.lower() != locked.email.lower():
-            raise DomainError("The invitation is for another email.")
+            raise DomainError("La invitación es para otro correo.")
         return locked
 
     @transaction.atomic
@@ -172,7 +172,7 @@ class AccessSvc:
         locked = self._pending(invitation)
         # Reactivar una caducada vuelve a ocupar plaza: se cuenta igual que al crearla.
         if locked.expires_at <= timezone.now() and Membership.objects.filter(organization=org).count() + live_invitations(org).count() >= limits(org)["max_people"]:
-            raise DomainError("The plan's limit of people has been reached.")
+            raise DomainError("Se ha alcanzado el límite de personas del plan.")
         locked.expires_at = timezone.now() + timedelta(days=INVITATION_DAYS)
         locked.save(update_fields=["expires_at"])
         audit("invitation.resend", locked, actor, locked.organization, reason=reason)
@@ -185,10 +185,10 @@ class AccessSvc:
         locked = self._live(invitation, user)
         org = locked.organization
         if Membership.objects.filter(user=user, organization=org).exists():
-            raise DomainError("You are already a member of this organization.")
+            raise DomainError("Ya eres miembro de esta organización.")
         # La invitación ya ocupaba plaza, pero una bajada de plan solo cuenta miembros: se vuelve a mirar.
         if Membership.objects.filter(organization=org).count() >= limits(org)["max_people"]:
-            raise DomainError("The plan's limit of people has been reached.")
+            raise DomainError("Se ha alcanzado el límite de personas del plan.")
         membership = Membership.objects.create(user=user, organization=org, role=locked.role)
         warehouses = dict(Warehouse.objects.filter(organization=org).values_list("uuid", "pk"))
         for grant in locked.grants:

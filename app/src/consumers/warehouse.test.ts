@@ -666,7 +666,7 @@ describe("ajustes y datos legales", () => {
 
   it("un conflicto de versión llega como mensaje y no cambia el estado", async () => {
     const { w } = await fresh();
-    failing["PUT /api/organization-settings"] = [409, "The settings changed since they were loaded."];
+    failing["PUT /api/organization-settings"] = [409, "Los ajustes han cambiado desde que se cargaron."];
     const before = w.getSnapshot();
     await expect(w.saveGeneralSettings({ organizationId: "o1", expectedVersion: 2, settings: edit(w) })).rejects.toThrow("Los datos han cambiado");
     expect(w.getSnapshot()).toBe(before);

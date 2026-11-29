@@ -124,19 +124,19 @@ class ValidateTokenTests(FakeJwksMixin, SimpleTestCase):
         self.assertEqual(self.validate(make_token(iat=int(time.time()) + 25))["sub"], "sub-1")
 
     def test_an_expired_token_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "expired"):
+        with self.assertRaisesMessage(cognito.CognitoError, "caducado"):
             self.validate(make_token(exp=int(time.time()) - 60))
 
     def test_a_token_from_another_issuer_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "issuer"):
+        with self.assertRaisesMessage(cognito.CognitoError, "otro emisor"):
             self.validate(make_token(iss="https://evil.test/pool"))
 
     def test_an_access_token_for_another_client_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "app client"):
+        with self.assertRaisesMessage(cognito.CognitoError, "otro cliente"):
             self.validate(make_token(client_id="another"))
 
     def test_an_id_token_for_another_client_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "app client"):
+        with self.assertRaisesMessage(cognito.CognitoError, "otro cliente"):
             self.validate(make_token(token_use="id", aud="another"))
 
     def test_an_unexpected_token_use_is_rejected(self):
@@ -145,38 +145,38 @@ class ValidateTokenTests(FakeJwksMixin, SimpleTestCase):
 
     def test_a_bad_signature_is_rejected(self):
         # Firmado con otra clave pero con el mismo kid: la firma no cuadra con el JWKS.
-        with self.assertRaisesMessage(cognito.CognitoError, "not valid"):
+        with self.assertRaisesMessage(cognito.CognitoError, "no es válido"):
             self.validate(make_token(key=_other_key))
 
     def test_an_unknown_kid_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "Signing key not found"):
+        with self.assertRaisesMessage(cognito.CognitoError, "No se ha encontrado la clave"):
             self.validate(make_token(kid="ghost"))
 
     def test_a_malformed_token_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "malformed"):
+        with self.assertRaisesMessage(cognito.CognitoError, "mal formado"):
             self.validate("not-a-jwt")
 
     def test_a_token_without_a_kid_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "key id"):
+        with self.assertRaisesMessage(cognito.CognitoError, "identificador de clave"):
             self.validate(make_token(headers={}))
 
     # --- Regresión: algoritmos y claims obligatorias (hoy se rechazan; que siga siendo así) ---
 
     def test_alg_none_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "not valid"):
+        with self.assertRaisesMessage(cognito.CognitoError, "no es válido"):
             self.validate(make_token(key=None, alg="none"))
 
     def test_an_hs256_token_is_rejected(self):
         # Confusión de algoritmo: aunque venga firmado HS256, solo se acepta RS256.
-        with self.assertRaisesMessage(cognito.CognitoError, "not valid"):
+        with self.assertRaisesMessage(cognito.CognitoError, "no es válido"):
             self.validate(make_token(key="a-shared-secret-of-enough-length-32", alg="HS256"))
 
     def test_a_token_without_exp_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "not valid"):
+        with self.assertRaisesMessage(cognito.CognitoError, "no es válido"):
             self.validate(make_token(drop=["exp"]))
 
     def test_a_token_without_sub_is_rejected(self):
-        with self.assertRaisesMessage(cognito.CognitoError, "not valid"):
+        with self.assertRaisesMessage(cognito.CognitoError, "no es válido"):
             self.validate(make_token(drop=["sub"]))
 
     def test_a_token_without_token_use_is_rejected(self):
@@ -199,7 +199,7 @@ class JwksClientTests(FakeJwksMixin, SimpleTestCase):
         # contrapartida aceptada: hasta 30 s de retraso); pasado, se recarga y se acepta.
         self.jwks.body = JWKS_ROTADO
         token = make_token(key=_other_key, kid=OTHER_KID)
-        with self.assertRaisesMessage(cognito.CognitoError, "Signing key not found"):
+        with self.assertRaisesMessage(cognito.CognitoError, "No se ha encontrado la clave"):
             self.validate(token)
         self.now += 31
         self.assertEqual(self.validate(token)["sub"], "sub-1")
@@ -354,7 +354,7 @@ class BearerApiTests(FakeJwksMixin, APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION="Bearer garbage")
         response = self.client.get("/api/categories")
         self.assertEqual(response.status_code, 401)
-        self.assertEqual(response.json(), {"detail": "The token is malformed."})
+        self.assertEqual(response.json(), {"detail": "El token está mal formado."})
         self.assertTrue(response["WWW-Authenticate"].startswith("Bearer"))
 
     def test_a_valid_token_is_accepted_and_links_the_user(self):
@@ -385,7 +385,7 @@ class BearerApiTests(FakeJwksMixin, APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {make_token()}")
         response = self.client.get("/api/categories")
         self.assertEqual(response.status_code, 401)
-        self.assertEqual(response.json(), {"detail": "The user is inactive."})
+        self.assertEqual(response.json(), {"detail": "El usuario está inactivo."})
 
     def test_health_ignores_a_bearer_token(self):
         # Público y sin autenticación: un Bearer caducado o inválido no debe dar 401 aquí.

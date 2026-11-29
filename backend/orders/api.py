@@ -28,7 +28,7 @@ def lock_pending(*order_ids) -> None:
     """Bloquea los pedidos (en orden de pk) y exige PENDING: el estado de la petición pudo cambiar al leerlo."""
     for order in Order.objects.select_for_update(of=("self",)).filter(pk__in=set(order_ids)).order_by("pk"):
         if order.status != OrderStatus.PENDING:
-            raise DomainError(f"The order is {order.status}: it can only be edited while PENDING")
+            raise DomainError(f"El pedido está {order.status}: solo se puede editar mientras esté PENDING")
 
 
 def lock_line(line, *extra_order_ids) -> OrderLine:
@@ -37,9 +37,9 @@ def lock_line(line, *extra_order_ids) -> OrderLine:
     try:
         locked = OrderLine.objects.select_for_update(of=("self",)).get(pk=line.pk)
     except OrderLine.DoesNotExist:
-        raise DomainError("The order line no longer exists") from None
+        raise DomainError("La línea del pedido ya no existe") from None
     if locked.order_id != line.order_id:
-        raise DomainError("The order line changed order; try again")
+        raise DomainError("La línea del pedido ha cambiado de pedido; inténtalo de nuevo")
     return locked
 
 

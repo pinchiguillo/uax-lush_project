@@ -21,13 +21,13 @@ from .models import Dock, DockDirection, Location, Warehouse, Zone
 def check_inbound_dock(dock, warehouse, field: str = "dock"):
     """El muelle de una entrada debe ser de entrada y estar en el almacén que recibe."""
     if dock is not None and (dock.direction != DockDirection.INBOUND or dock.warehouse_id != warehouse.pk):
-        raise serializers.ValidationError({field: ["The dock must be an inbound dock of the receiving warehouse."]})
+        raise serializers.ValidationError({field: ["El muelle debe ser de entrada del almacén receptor."]})
 
 
 def check_outbound_dock(dock, warehouse, field: str = "dock"):
     """El muelle de una salida debe ser de salida y estar en el almacén que envía."""
     if dock is not None and (dock.direction != DockDirection.OUTBOUND or dock.warehouse_id != warehouse.pk):
-        raise serializers.ValidationError({field: ["The dock must be an outbound dock of the shipping warehouse."]})
+        raise serializers.ValidationError({field: ["El muelle debe ser de salida del almacén de envío."]})
 
 
 class WarehouseLayoutSerializer(UuidSerializer):
@@ -37,7 +37,7 @@ class WarehouseLayoutSerializer(UuidSerializer):
 
     def validate_layout(self, value):
         if not isinstance(value, dict):
-            raise serializers.ValidationError("The layout must be a JSON object.")
+            raise serializers.ValidationError("El plano debe ser un objeto JSON.")
         return value
 
 
@@ -63,7 +63,7 @@ class ZoneSerializer(UuidSerializer):
         if self.instance and warehouse and warehouse != self.instance.warehouse and StockItem.objects.filter(
             location__zone=self.instance, on_hand__gt=0
         ).exists():
-            raise serializers.ValidationError({"warehouse": ["The zone holds stock: it cannot change warehouse."]})
+            raise serializers.ValidationError({"warehouse": ["La zona tiene existencias: no puede cambiar de almacén."]})
         return attrs
 
 
@@ -84,7 +84,7 @@ class LocationSerializer(UuidSerializer):
         if self.instance and zone and zone.warehouse_id != self.instance.zone.warehouse_id and StockItem.objects.filter(
             location=self.instance, on_hand__gt=0
         ).exists():
-            raise serializers.ValidationError({"zone": ["The location holds stock: it cannot move to another warehouse."]})
+            raise serializers.ValidationError({"zone": ["La ubicación tiene existencias: no puede pasar a otro almacén."]})
         return attrs
 
 
@@ -103,7 +103,7 @@ class WarehouseViewSet(OrgViewSet):
             org = lock_organization(self.request.access.organization.pk)
             # Cuentan también los inactivos: desactivar uno no libera su plaza.
             if Warehouse.objects.filter(organization=org).count() >= limits(org)["max_warehouses"]:
-                raise DomainError("The plan's limit of warehouses has been reached.")
+                raise DomainError("Se ha alcanzado el límite de almacenes del plan.")
             super().perform_create(serializer)
 
     # El rol del recurso (ADMINISTRATOR) es para el alta y los datos del almacén; el plano y los avisos los ajusta un MANAGER.

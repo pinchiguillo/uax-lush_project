@@ -54,7 +54,7 @@ describe("http", () => {
 
   it("retries_collision_409_three_times", async () => {
     vi.useFakeTimers();
-    const collision = () => json({ detail: "The operation collided with another one; retry it." }, 409);
+    const collision = () => json({ detail: "La operación ha chocado con otra; vuelve a intentarla." }, 409);
     const { http, fetch } = setup(collision(), collision(), json({ ok: 1 }));
     const result = http.request("GET", "/x/");
     await vi.runAllTimersAsync();
@@ -70,13 +70,13 @@ describe("http", () => {
   });
 
   it("settings_409_not_retried", async () => {
-    const { http, fetch } = setup(json({ detail: "The settings changed since they were loaded." }, 409));
+    const { http, fetch } = setup(json({ detail: "Los ajustes han cambiado desde que se cargaron." }, 409));
     await expect(http.request("PATCH", "/x/", {})).rejects.toThrow("Los datos han cambiado. Recarga antes de guardar.");
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("protected_409_message", async () => {
-    const { http } = setup(json({ detail: "The row is still used by other data." }, 409));
+    const { http } = setup(json({ detail: "Otros datos todavía usan esta fila." }, 409));
     await expect(http.request("DELETE", "/x/")).rejects.toThrow("No se puede borrar: otros datos lo usan.");
   });
 

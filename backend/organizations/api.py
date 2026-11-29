@@ -133,7 +133,7 @@ class MeSerializer(serializers.ModelSerializer):
 
     def validate_last_organization(self, org):
         if org and not Membership.objects.filter(user=self.instance, organization=org).exists():
-            raise serializers.ValidationError("You are not a member of that organization.")
+            raise serializers.ValidationError("No eres miembro de esa organización.")
         return org
 
 
@@ -365,7 +365,7 @@ class InvitationSerializer(serializers.ModelSerializer):
     def validate_grants(self, grants):
         """Forma de cada grant; el tope por rol lo comprueba AccessSvc."""
         if not isinstance(grants, list):
-            raise serializers.ValidationError("Expected a list.")
+            raise serializers.ValidationError("Se esperaba una lista.")
         org = self.context["request"].access.organization
         known = {str(u) for u in Warehouse.objects.filter(organization=org).values_list("uuid", flat=True)}
         errors, clean, seen = [], [], set()
@@ -452,7 +452,7 @@ class SettingsSerializer(serializers.ModelSerializer):
 
     def validate_province(self, value):
         if value and value not in PROVINCES:
-            raise serializers.ValidationError("Unknown province.")
+            raise serializers.ValidationError("Provincia desconocida.")
         return value
 
 
@@ -484,7 +484,7 @@ class LegalChangeRequestSerializer(UuidSerializer):
         proposed = attrs.get("proposed", {})
         if attrs["kind"] == LegalChangeKind.PRIVACY:
             if proposed:
-                raise serializers.ValidationError({"proposed": "A privacy request takes no proposed data."})
+                raise serializers.ValidationError({"proposed": "Una solicitud de privacidad no lleva datos propuestos."})
         else:
             attrs["proposed"] = self._identity(proposed)
         return super().validate(attrs)
@@ -493,7 +493,7 @@ class LegalChangeRequestSerializer(UuidSerializer):
     def _identity(proposed) -> dict:
         errors = {}
         if not isinstance(proposed, dict) or set(proposed) != {"legal_name", "tax_id"}:
-            raise serializers.ValidationError({"proposed": "Send exactly legal_name and tax_id."})
+            raise serializers.ValidationError({"proposed": "Envía exactamente legal_name y tax_id."})
         legal_name, tax_id = proposed["legal_name"], proposed["tax_id"]
         if not isinstance(legal_name, str) or not legal_name.strip() or len(legal_name.strip()) > 160:
             errors["legal_name"] = "Enter a legal name of up to 160 characters."

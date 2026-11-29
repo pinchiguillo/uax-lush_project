@@ -272,12 +272,12 @@ describe("alta de organización", () => {
   });
 
   it("un 403 no se convierte en error de campo", async () => {
-    fetchMock.mockResolvedValue(json({ detail: "You do not have permission." }, 403));
+    fetchMock.mockResolvedValue(json({ detail: "Usted no tiene permiso para realizar esta acción." }, 403));
     const error = await c.createOrganization(valid).catch((e) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({
       status: 403,
-      message: "No tienes permiso para hacer esto con tu rol.",
+      message: "Usted no tiene permiso para realizar esta acción.",
     });
   });
 });
@@ -333,7 +333,7 @@ describe("cambios de plan y gestor", () => {
 
   it("un 400 con el motivo vuelve como error de su campo", async () => {
     withLowUsage();
-    fetchMock.mockResolvedValue(json({ reason: ["This field may not be blank."] }, 400));
+    fetchMock.mockResolvedValue(json({ reason: ["Este campo no puede estar en blanco."] }, 400));
     await expect(
       c.changeOrganizationPlan(ORG["ORG-0412"], "Profesional", "x"),
     ).rejects.toMatchObject({ name: "ChangeFieldError", field: "reason" });
@@ -368,7 +368,7 @@ describe("cambios de plan y gestor", () => {
       field: "owner",
     });
     expect(fetchMock).not.toHaveBeenCalled();
-    fetchMock.mockResolvedValue(json({ detail: "There is already a pending transfer." }, 409));
+    fetchMock.mockResolvedValue(json({ detail: "Ya hay un traspaso pendiente." }, 409));
     await expect(c.requestOwnerTransfer(ORG["ORG-0412"], OSCAR, "")).rejects.toMatchObject({
       status: 409,
       message: "Ya hay un traspaso pendiente.",
@@ -383,7 +383,7 @@ describe("cambios de plan y gestor", () => {
       path: `organizations/${ORG["ORG-0412"]}/owner-transfer`,
     });
     expect(changed.transfer).toBeUndefined();
-    fetchMock.mockResolvedValue(json({ detail: "There is no pending transfer." }, 409));
+    fetchMock.mockResolvedValue(json({ detail: "No hay ningún traspaso pendiente." }, 409));
     await expect(c.cancelOwnerTransfer(ORG["ORG-0412"])).rejects.toMatchObject({
       message: "No hay ningún traspaso pendiente.",
     });
@@ -457,7 +457,7 @@ describe("suspender, exportar y notas", () => {
 
   it("el reintento de una factura da el aviso de que no hay pasarela", async () => {
     fetchMock.mockResolvedValue(
-      json({ detail: "There is no payment integration yet; no charge was made." }, 501),
+      json({ detail: "Todavía no hay integración de pagos: no se ha cobrado nada." }, 501),
     );
     const invoice = c.getSnapshot().invoices[0];
     await expect(c.retryInvoice(invoice.id)).rejects.toMatchObject({
@@ -480,7 +480,7 @@ describe("datos de facturación", () => {
     paymentMethod: "Tarjeta acabada en 4242",
   };
   const conflict = () =>
-    json({ detail: "The billing details changed meanwhile; reload them and try again." }, 409);
+    json({ detail: "Otra persona ha cambiado estos datos mientras tanto. Recárgalos y vuelve a intentarlo." }, 409);
 
   it("las semillas traen datos completos y coherentes", () => {
     const { organizations, organizationCatalog } = c.getSnapshot();
@@ -546,7 +546,7 @@ describe("datos de facturación", () => {
 
   it("un error de campo del servidor llega al campo del formulario", async () => {
     fetchMock.mockResolvedValue(
-      json({ tax_id: ["An organization with this CIF already exists."] }, 400),
+      json({ tax_id: ["Ya existe una organización con este CIF."] }, 400),
     );
     await expect(c.updateBillingDetails(ORG["ORG-0377"], details)).rejects.toMatchObject({
       name: "BillingFieldError",
@@ -569,7 +569,7 @@ describe("datos de facturación", () => {
   it("repite una vez el 409 de interbloqueo y el segundo intento vale", async () => {
     fetchMock
       .mockResolvedValueOnce(
-        json({ detail: "The operation collided with another one; retry it." }, 409),
+        json({ detail: "La operación ha chocado con otra; vuelve a intentarla." }, 409),
       )
       .mockResolvedValueOnce(json(detail({ status: "SUSPENDED" })));
     await c.suspendOrganization(ORG["ORG-0412"], "Impago");

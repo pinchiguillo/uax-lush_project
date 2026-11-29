@@ -26,9 +26,9 @@ export function toFieldErrors(body: unknown, prefix = ""): Record<string, string
   return out;
 }
 
-const COLLISION = "The operation collided with another one; retry it.";
-const SETTINGS_VERSION = "The settings changed since they were loaded.";
-const PROTECTED = "The row is still used by other data.";
+const COLLISION = "La operación ha chocado con otra; vuelve a intentarla.";
+const SETTINGS_VERSION = "Los ajustes han cambiado desde que se cargaron.";
+const PROTECTED = "Otros datos todavía usan esta fila.";
 const RETRY_DELAYS = [150, 300];
 // El máximo que admite la paginación de la API (common.api.Pagination.max_limit).
 const PAGE_SIZE = 200;

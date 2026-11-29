@@ -55,9 +55,7 @@ describe("api", () => {
   });
 
   it.each([
-    [403, "No tienes permiso para hacer esto con tu rol."],
     [404, "No existe o ya no está disponible."],
-    [409, "Ha cambiado mientras tanto. Recarga y vuelve a intentarlo."],
     [501, "No se ha cobrado nada: todavía no hay pasarela de pagos."],
     [503, "Cognito no ha respondido y no se ha cambiado nada. Inténtalo más tarde."],
     [500, "El servidor ha fallado. Inténtalo más tarde."],
@@ -71,32 +69,19 @@ describe("api", () => {
   it("un 400 lleva el detail, o el primer mensaje de campo, y guarda los campos", async () => {
     fetchMock.mockResolvedValueOnce(json(400, { detail: "Algo raro." }));
     await expect(api("me")).rejects.toMatchObject({ detail: "Algo raro.", fields: {} });
-    fetchMock.mockResolvedValueOnce(json(400, { reason: ["This field is required."] }));
+    fetchMock.mockResolvedValueOnce(json(400, { reason: ["Este campo es requerido."] }));
     await expect(api("me")).rejects.toMatchObject({
-      detail: "This field is required.",
-      fields: { reason: ["This field is required."] },
+      detail: "Este campo es requerido.",
+      fields: { reason: ["Este campo es requerido."] },
     });
   });
 
-  it("traduce los mensajes conocidos del servidor", async () => {
-    const cases: [number, string, string][] = [
-      [409, "There is already a pending transfer.", "Ya hay un traspaso pendiente."],
-      [409, "There is no pending transfer.", "No hay ningún traspaso pendiente."],
-      [409, "This person is Estiba staff; their access is not managed here.", "Esta persona es del equipo de Estiba: su acceso no se gestiona aquí."],
-      [409, "The person has no two-step verification enabled.", "No tiene la verificación en dos pasos activa."],
-      [409, "The person is blocked.", "La persona ya está bloqueada."],
-      [409, "The person is not blocked.", "La persona no está bloqueada."],
-      [409, "This person has no account in the user pool.", "Esta persona no tiene cuenta en Cognito."],
-      [409, "This invoice has no automatic retries left.", "Esta factura ya no tiene reintentos automáticos."],
-      [400, "They use 5 people and this plan allows 1.", "El plan elegido no cubre el uso actual de la organización."],
-      [400, "Choose an account manager different from the current one.", "Elige un gestor distinto del actual."],
-      [403, "The support session is over.", "La sesión de soporte ha terminado."],
-      [409, "The billing details changed meanwhile; reload them and try again.", "Otra persona ha cambiado estos datos mientras tanto. Recárgalos y vuelve a intentarlo."],
-    ];
-    for (const [status, detail, expected] of cases) {
-      fetchMock.mockResolvedValueOnce(json(status, { detail }));
-      await expect(api("x")).rejects.toMatchObject({ detail: expected });
-    }
+  it.each([
+    [403, "La sesión de soporte ha terminado."],
+    [409, "La persona ya está bloqueada."],
+  ])("un %i de negocio sale con el texto del servidor, que ya viene en castellano", async (status, detail) => {
+    fetchMock.mockResolvedValueOnce(json(status, { detail }));
+    await expect(api("x")).rejects.toMatchObject({ status, detail });
   });
 
   it("un 401 llama a onUnauthorized; si este lanza (guard de bucle), sale como sesión caducada", async () => {
@@ -120,7 +105,7 @@ describe("api", () => {
   });
 
   it("con retry: false no repite el 409 de interbloqueo y guarda el texto del servidor", async () => {
-    const detail = "The operation collided with another one; retry it.";
+    const detail = "La operación ha chocado con otra; vuelve a intentarla.";
     fetchMock.mockResolvedValue(json(409, { detail }));
     await expect(api("people/x/reset-mfa", { method: "POST", retry: false })).rejects.toMatchObject({
       status: 409,
@@ -130,13 +115,13 @@ describe("api", () => {
   });
 
   it("un 503 no cierra la sesión", async () => {
-    fetchMock.mockResolvedValue(json(503, { detail: "The identity service is unavailable." }));
+    fetchMock.mockResolvedValue(json(503, { detail: "El servicio de identidades no está disponible." }));
     await expect(api("people/x/block", { method: "POST" })).rejects.toMatchObject({ status: 503 });
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
   it("reintenta una vez el 409 de interbloqueo", async () => {
-    const collision = { detail: "The operation collided with another one; retry it." };
+    const collision = { detail: "La operación ha chocado con otra; vuelve a intentarla." };
     fetchMock.mockResolvedValueOnce(json(409, collision)).mockResolvedValueOnce(json(200, { ok: 1 }));
     expect(await api("organizations", { method: "POST", body: {} })).toEqual({ ok: 1 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -148,7 +133,7 @@ describe("api", () => {
   });
 
   it("no reintenta un 409 de negocio", async () => {
-    fetchMock.mockResolvedValue(json(409, { detail: "The person is blocked." }));
+    fetchMock.mockResolvedValue(json(409, { detail: "La persona ya está bloqueada." }));
     await expect(api("people/x/block", { method: "POST" })).rejects.toMatchObject({ status: 409 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -187,9 +172,9 @@ describe("apiBlob", () => {
 describe("fieldErrors", () => {
   const map = { account_manager: "owner", admin_email: "adminEmail", cif: "cif" } as const;
 
-  it("traduce los campos del servidor a los del formulario y los mensajes conocidos", () => {
+  it("traduce los campos del servidor a los del formulario (el mensaje se muestra tal cual)", () => {
     const error = new ApiError(400, "", {
-      cif: ["An organization with this CIF already exists."],
+      cif: ["Ya existe una organización con este CIF."],
       admin_email: ["Enter a valid email address."],
       otro: ["ignorado"],
     });

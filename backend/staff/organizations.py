@@ -188,7 +188,7 @@ def _clean(value: str) -> str:
 def _cif(value: str) -> str:
     cif = "".join(value.split()).upper()
     if not CIF.match(cif):
-        raise serializers.ValidationError("Use a letter, 7 digits and a control digit or letter.")
+        raise serializers.ValidationError("Usa una letra, 7 dígitos y un dígito o letra de control.")
     return cif
 
 
@@ -219,7 +219,7 @@ class BackofficeOrganizationCreateSerializer(serializers.Serializer):
         cif = _cif(value)
         # La unicidad no la impone la base de datos (el CIF es de OrganizationSettings, de la app).
         if OrganizationSettings.objects.filter(tax_id=cif).exists():
-            raise serializers.ValidationError("An organization with this CIF already exists.")
+            raise serializers.ValidationError("Ya existe una organización con este CIF.")
         return cif
 
     def validate_admin_email(self, value):
@@ -232,13 +232,10 @@ class BackofficePlanChangeSerializer(BackofficeReasonSerializer):
     def validate_plan(self, value):
         account = self.context["account"]
         if value == account.plan:
-            raise serializers.ValidationError("Choose a plan different from the current one.")
+            raise serializers.ValidationError("Elige un plan distinto del actual.")
         limits = plans.PLANS[value]
-        over = [f"they use {used} {what} and this plan allows {limits[what]}"
-                for what, used in (("warehouses", account.used_warehouses), ("people", account.used_people))
-                if used > limits[what]]
-        if over:
-            raise serializers.ValidationError("; ".join(over).capitalize() + ".")
+        if any(used > limits[what] for what, used in (("warehouses", account.used_warehouses), ("people", account.used_people))):
+            raise serializers.ValidationError("El plan elegido no cubre el uso actual de la organización.")
         return value
 
 
@@ -249,7 +246,7 @@ class BackofficeBillingDetailsSerializer(serializers.Serializer):
     legal_name = serializers.CharField(max_length=160)
     tax_id = serializers.CharField(max_length=30)
     fiscal_address = serializers.CharField(max_length=200)
-    postal_code = serializers.RegexField(r"^[0-9]{5}$", error_messages={"invalid": "Use 5 digits."})
+    postal_code = serializers.RegexField(r"^[0-9]{5}$", error_messages={"invalid": "Usa 5 dígitos."})
     city = serializers.CharField(max_length=80)
     province = serializers.ChoiceField(plans.PROVINCES)
     billing_email = serializers.EmailField(max_length=254)
@@ -264,7 +261,7 @@ class BackofficeBillingDetailsSerializer(serializers.Serializer):
         # Como en el alta: el CIF no se repite entre organizaciones (la base de datos no lo impone).
         others = OrganizationSettings.objects.filter(tax_id=cif).exclude(organization_id=self.context["account"].pk)
         if others.exists():
-            raise serializers.ValidationError("An organization with this CIF already exists.")
+            raise serializers.ValidationError("Ya existe una organización con este CIF.")
         return cif
 
     def validate(self, attrs):
@@ -283,7 +280,7 @@ class BackofficeOwnerTransferSerializer(BackofficeReasonSerializer):
 
     def validate_account_manager(self, value):
         if value.pk == self.context["account"].account_manager_id:
-            raise serializers.ValidationError("Choose an account manager different from the current one.")
+            raise serializers.ValidationError("Elige un gestor distinto del actual.")
         return value
 
 
@@ -297,7 +294,7 @@ class BackofficeNoteSerializer(serializers.ModelSerializer):
 
     def validate_text(self, value):
         if not value.strip():
-            raise serializers.ValidationError("This field may not be blank.")
+            raise serializers.ValidationError("Este campo no puede estar en blanco.")
         return value.strip()
 
 
@@ -339,7 +336,7 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         ordering = params.get("ordering", "-last_access_at")
         name = ordering.removeprefix("-")
         if name not in ORDERINGS:
-            raise serializers.ValidationError({"ordering": [f"Use one of: {', '.join(sorted(ORDERINGS))}."]})
+            raise serializers.ValidationError({"ordering": [f"Usa uno de: {', '.join(sorted(ORDERINGS))}."]})
         field = {"name": "organization__name", "created_at": "organization__created_at"}.get(name, name)
         expression = F(field).desc(nulls_last=True) if ordering.startswith("-") else F(field).asc(nulls_last=True)
         # code al final: un orden único, para que la paginación no repita ni pierda filas.
@@ -421,7 +418,7 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         data = self.validated(BackofficeBillingDetailsSerializer, request.data, account=account)
         current = OrganizationSettings.objects.select_for_update().get_or_create(organization=account.organization)[0]
         if data.pop("version") != current.version:
-            raise Conflict("The billing details changed meanwhile; reload them and try again.")
+            raise Conflict("Otra persona ha cambiado estos datos mientras tanto. Recárgalos y vuelve a intentarlo.")
         payment_method = data.pop("payment_method")
         changed = {name: value for name, value in data.items() if getattr(current, name) != value}
         if changed:
@@ -446,13 +443,13 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
         account = self.locked_account()
         if request.method == "DELETE":
             if not account.transfer_to_id:
-                raise Conflict("There is no pending transfer.")
+                raise Conflict("No hay ningún traspaso pendiente.")
             account.transfer_to = account.transfer_requested_by = account.transfer_requested_at = None
             account.transfer_reason = ""
             action, reason = "account.owner_transfer_cancelled", ""
         else:
             if account.transfer_to_id:
-                raise Conflict("There is already a pending transfer.")
+                raise Conflict("Ya hay un traspaso pendiente.")
             data = self.validated(BackofficeOwnerTransferSerializer, request.data, account=account)
             account.transfer_to, account.transfer_reason = data["account_manager"], data["reason"]
             account.transfer_requested_by, account.transfer_requested_at = request.user, timezone.now()
@@ -468,7 +465,7 @@ class OrganizationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Back
     def suspend(self, request, uuid=None):
         account = self.locked_account()
         if account.status in (OrganizationStatus.SUSPENDED, OrganizationStatus.CLOSED):
-            raise Conflict(f"The organization is already {account.status.lower()}.")
+            raise Conflict(f"La organización ya está {account.status.lower()}.")
         data = self.validated(BackofficeReasonSerializer, request.data)
         account.status = OrganizationStatus.SUSPENDED
         account.save(update_fields=["status"])

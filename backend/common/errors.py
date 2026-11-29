@@ -10,5 +10,5 @@ class Conflict(APIException):
     """409: la petición choca con el estado actual (ya bloqueada, ya suspendida...)."""
 
     status_code = status.HTTP_409_CONFLICT
-    default_detail = "The request conflicts with the current state."
+    default_detail = "La petición choca con el estado actual."
     default_code = "conflict"

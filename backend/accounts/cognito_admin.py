@@ -38,7 +38,7 @@ def call(operation: str, user, **params) -> dict:
     conf = settings.COGNITO
     identity = user.cognito_identities.filter(issuer=conf["ISSUER"]).first()
     if identity is None:
-        raise Conflict("This person has no account in the user pool.")
+        raise Conflict("Esta persona no tiene cuenta en Cognito.")
     try:
         # Cognito acepta el sub como Username aunque el pool use el correo como alias.
         return getattr(_client(), operation)(UserPoolId=conf["USER_POOL_ID"], Username=identity.sub, **params)
@@ -48,6 +48,6 @@ def call(operation: str, user, **params) -> dict:
         # Al cliente le llega un 503; el código real (p. ej. AccessDenied por falta de permiso
         # IAM) queda en el log para no confundirlo con una caída de Cognito.
         logger.error("Cognito %s failed: %s", operation, error.response["Error"].get("Code"))
-        raise ServiceUnavailable("The identity service is unavailable.") from error
+        raise ServiceUnavailable("El servicio de identidades no está disponible.") from error
     except BotoCoreError as error:
-        raise ServiceUnavailable("The identity service is unavailable.") from error
+        raise ServiceUnavailable("El servicio de identidades no está disponible.") from error

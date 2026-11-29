@@ -271,13 +271,13 @@ class ConstraintMessageTests(IsolationTestCase):
         self.login(self.a, OrgRole.ADMINISTRATOR)
         response = self.client.post("/api/products", {"sku": "sku-1", "name": "X"}, format="json")
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"sku": ["A product with this SKU already exists in the organization."]})
+        self.assertEqual(response.json(), {"sku": ["Ya existe un producto con este SKU en la organización."]})
 
     def test_negative_unit_cost_is_reported_on_unit_cost(self):
         self.login(self.a, OrgRole.ADMINISTRATOR)
         response = self.client.post("/api/products", {"sku": "S", "name": "X", "unit_cost": "-1"}, format="json")
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json(), {"unit_cost": ["The unit cost cannot be negative."]})
+        self.assertEqual(response.json(), {"unit_cost": ["El coste unitario no puede ser negativo."]})
 
     def test_related_field_without_access_is_empty(self):
         from common.api import UuidRelatedField

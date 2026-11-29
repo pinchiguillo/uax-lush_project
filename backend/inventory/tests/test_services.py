@@ -118,7 +118,7 @@ class StockServiceTests(TestCase):
     def test_release_more_than_reserved_is_refused_and_changes_nothing(self):
         self.enter("10")
         item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("2"))
-        with self.assertRaisesMessage(DomainError, "Cannot release more than the reserved quantity"):
+        with self.assertRaisesMessage(DomainError, "No se puede liberar más que la cantidad reservada"):
             self.svc.release(item=item, quantity=D("3"))
         item.refresh_from_db()
         self.assertEqual((item.on_hand, item.reserved), (D("10"), D("2")))
@@ -151,7 +151,7 @@ class StockServiceTests(TestCase):
 
     def test_entry_with_a_different_expiry_is_refused_and_changes_nothing(self):
         lot = make_lot(self.product, "L1", date(2030, 1, 1))
-        with self.assertRaisesMessage(LotExpiryMismatch, "Lot L1 expires on 2030-01-01, not on 2031-01-01"):
+        with self.assertRaisesMessage(LotExpiryMismatch, "El lote L1 caduca el 2030-01-01, no el 2031-01-01"):
             self.enter("1", lot_code="L1", expires_at=date(2031, 1, 1))
         lot.refresh_from_db()
         self.assertEqual(lot.expires_at, date(2030, 1, 1))
@@ -191,7 +191,7 @@ class StockServiceTests(TestCase):
         self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
         item = StockItem.objects.get(location=self.a1)
         self.svc.block_location(location=self.a1, reason="Damaged rack", actor=self.user)
-        with self.assertRaisesMessage(InsufficientStock, "requested 5, available 2"):
+        with self.assertRaisesMessage(InsufficientStock, "se piden 5 y hay 2"):
             self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("5"), actor=self.user)
         self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("2"), actor=self.user)
 
@@ -249,13 +249,13 @@ class StockServiceTests(TestCase):
     def test_reserve_reports_no_single_location_when_the_total_would_cover_it(self):
         self.enter("4", location=self.a1)
         self.enter("3", location=self.a2)
-        with self.assertRaisesMessage(NoSingleLocation, "SKU-1: no single location has 6; the largest has 4"):
+        with self.assertRaisesMessage(NoSingleLocation, "SKU-1: ninguna ubicación tiene 6; la mayor tiene 4"):
             self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("6"))
 
     def test_reserve_reports_the_total_when_it_does_not_cover_it(self):
         self.enter("4", location=self.a1)
         self.enter("3", location=self.a2)
-        with self.assertRaisesMessage(InsufficientStock, "SKU-1: requested 8, available 7"):
+        with self.assertRaisesMessage(InsufficientStock, "SKU-1: se piden 8 y hay 7"):
             self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
 
     def test_reservation_lowers_the_available_quantity_but_not_the_stock(self):

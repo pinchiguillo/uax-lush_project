@@ -175,7 +175,7 @@ class DocumentSerializer(UuidSerializer):
         # Fuera de su estado editable el documento es inmutable: lo cambian solo las acciones.
         if document.status != self.editable_status:
             raise serializers.ValidationError(
-                {"non_field_errors": [f"The document can only be edited while {self.editable_status}."]}
+                {"non_field_errors": [f"El documento solo se puede editar mientras esté {self.editable_status}."]}
             )
 
     @transaction.atomic
@@ -327,9 +327,9 @@ def exception_handler(exc, context):
     if isinstance(exc, DomainError):
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     if isinstance(exc, (ProtectedError, RestrictedError)):
-        return Response({"detail": "The row is still used by other data."}, status=status.HTTP_409_CONFLICT)
+        return Response({"detail": "Otros datos todavía usan esta fila."}, status=status.HTTP_409_CONFLICT)
     if isinstance(exc, OperationalError) and _sqlstate(exc) in RETRYABLE_SQLSTATES:
-        return Response({"detail": "The operation collided with another one; retry it."}, status=status.HTTP_409_CONFLICT)
+        return Response({"detail": "La operación ha chocado con otra; vuelve a intentarla."}, status=status.HTTP_409_CONFLICT)
     if isinstance(exc, IntegrityError):
-        return Response({"detail": "The data breaks a rule of the database."}, status=status.HTTP_409_CONFLICT)
+        return Response({"detail": "Los datos incumplen una regla de la base de datos."}, status=status.HTTP_409_CONFLICT)
     return None

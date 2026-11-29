@@ -32,7 +32,7 @@ class BackofficeChannelConnectionSerializer(serializers.ModelSerializer):
 class BackofficeSecretRefSerializer(BackofficeReasonSerializer):
     secret_ref = serializers.RegexField(
         rf"^{SECRET_REF_PREFIX}[A-Z0-9_]+$", max_length=80,
-        error_messages={"invalid": f"Use an environment variable name that starts with {SECRET_REF_PREFIX}."},
+        error_messages={"invalid": f"Usa el nombre de una variable de entorno que empiece por {SECRET_REF_PREFIX}."},
     )
 
 

@@ -76,7 +76,7 @@ class TransferViewSet(RecentMixin, OrgViewSet):
         with transaction.atomic():
             locked = Transfer.objects.select_for_update(of=("self",)).get(pk=instance.pk)
             if locked.status != TransferStatus.DRAFT:
-                raise DomainError("Only a draft transfer can be deleted")
+                raise DomainError("Solo se puede borrar un traspaso en borrador")
             super().perform_destroy(locked)
 
     def _act(self, request, role, side, method):

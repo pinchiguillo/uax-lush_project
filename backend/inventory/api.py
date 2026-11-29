@@ -77,7 +77,7 @@ class _MovementBody(serializers.Serializer):
         # Sin esto un SKU desconocido sería un Product.DoesNotExist (500) dentro del servicio.
         organization = self.context["request"].access.organization
         if not Product.objects.filter(organization=organization, sku=sku).exists():
-            raise serializers.ValidationError("Unknown SKU.")
+            raise serializers.ValidationError("SKU desconocido.")
         return sku
 
 

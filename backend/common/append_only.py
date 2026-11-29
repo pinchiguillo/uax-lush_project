@@ -12,10 +12,10 @@ class AppendOnlyError(Exception):
 
 class AppendOnlyQuerySet(models.QuerySet):
     def update(self, **kwargs):
-        raise AppendOnlyError(f"{self.model.__name__} is append only")
+        raise AppendOnlyError(f"{self.model.__name__} solo admite añadir registros")
 
     def delete(self):
-        raise AppendOnlyError(f"{self.model.__name__} is append only")
+        raise AppendOnlyError(f"{self.model.__name__} solo admite añadir registros")
 
 
 class AppendOnlyModel(models.Model):
@@ -26,8 +26,8 @@ class AppendOnlyModel(models.Model):
 
     def save(self, *args, **kwargs):
         if not self._state.adding:
-            raise AppendOnlyError(f"{type(self).__name__} is append only")
+            raise AppendOnlyError(f"{type(self).__name__} solo admite añadir registros")
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
-        raise AppendOnlyError(f"{type(self).__name__} is append only")
+        raise AppendOnlyError(f"{type(self).__name__} solo admite añadir registros")
