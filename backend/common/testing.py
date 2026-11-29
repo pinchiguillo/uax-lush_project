@@ -73,3 +73,28 @@ class CommittingTestCase(TransactionTestCase):
         finally:
             if postgres:
                 connection.cursor().execute("RESET lush.allow_truncate")
+
+
+def run_race(*actions, timeout: int = 30) -> list:
+    """Lanza las acciones en hilos que arrancan a la vez y devuelve, en orden, su resultado o su excepción.
+
+    Falla si algún hilo sigue vivo pasado el timeout (interbloqueo). Cada hilo cierra su conexión.
+    """
+    import threading
+
+    barrier, results = threading.Barrier(len(actions)), [None] * len(actions)
+
+    def run(index, action):
+        try:
+            barrier.wait(5)
+            results[index] = action()
+        except Exception as error:  # noqa: BLE001 (el test comprueba el tipo)
+            results[index] = error
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=run, args=(i, a)) for i, a in enumerate(actions)]
+    [t.start() for t in threads]
+    [t.join(timeout) for t in threads]
+    assert not any(t.is_alive() for t in threads), "Hilo bloqueado: posible interbloqueo"
+    return results

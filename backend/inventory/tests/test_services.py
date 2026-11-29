@@ -8,9 +8,15 @@ from django.utils import timezone
 
 from common.errors import DomainError
 from common.events import EventBus
-from common.testing import CommittingTestCase, make_location, make_lot, make_product, make_user, make_warehouse
+from common.testing import (
+    CommittingTestCase, make_location, make_lot, make_organization, make_product, make_user, make_warehouse, run_race,
+)
 from inventory.events import StockMovementRecorded
-from inventory.models import MovementType, StockItem, StockMovement, StockStatus
+from inventory.adjustments import AdjustmentSvc
+from inventory.counts import CountSvc
+from inventory.models import (
+    AdjustmentReason, CountStatus, CycleCount, MovementType, StockAdjustment, StockItem, StockMovement, StockStatus,
+)
 from inventory.services import InsufficientStock, LocationBlocked, LotExpiryMismatch, NoSingleLocation, StockSvc
 from catalog.models import Lot
 from warehouses.models import Location
@@ -433,6 +439,61 @@ class ConcurrencyTests(CommittingTestCase):
         self.assertEqual(order, ["entry", "block"])
         with self.assertRaises(LocationBlocked):
             StockSvc().register_entry(warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc, actor=user)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class StockRaceTests(CommittingTestCase):
+    """Rutas con bloqueos frente a una salida del mismo stock: gana una, la otra se rechaza y nada queda negativo."""
+
+    def setUp(self):
+        self.user = make_user()
+        self.org = make_organization()
+        self.wh = make_warehouse("WH1", self.org)
+        self.a1 = make_location(self.wh, "WH1-A-01")
+        self.a2 = make_location(self.wh, "WH1-A-02")
+        product = make_product(organization=self.org)
+        # 10 en mano y 2 reservadas: quedan 8 disponibles, así que dos bajas de 6 no caben a la vez.
+        self.item = StockItem.objects.create(location=self.a1, product=product, on_hand=D("10"), reserved=D("2"))
+
+    def exit(self, quantity="6"):
+        return lambda: StockSvc().register_exit(warehouse=self.wh, sku="SKU-1", quantity=D(quantity), actor=self.user)
+
+    def assert_one_winner(self, results):
+        failures = [r for r in results if isinstance(r, Exception)]
+        self.assertEqual(len(failures), 1, results)
+        # InsufficientStock es un DomainError: cualquier otro tipo (interbloqueo, IntegrityError) falla aquí.
+        self.assertIsInstance(failures[0], DomainError)
+        self.item.refresh_from_db()
+        self.assertEqual((self.item.on_hand, self.item.reserved), (D("4"), D("2")))
+
+    def test_approving_a_negative_adjustment_against_an_exit(self):
+        adjustment = StockAdjustment.objects.create(
+            stock_item=self.item, delta=D("-6"), reason=AdjustmentReason.DAMAGE, justification="Broken",
+            proposed_by=self.user,
+        )
+        results = run_race(lambda: AdjustmentSvc().approve(adjustment, self.user, self.org), self.exit())
+        self.assert_one_winner(results)
+
+    def test_approving_a_count_with_a_shortfall_against_an_exit(self):
+        count = CountSvc().start(warehouse=self.wh, code="C-1", actor=self.user, zone=self.a1.zone)
+        line = count.lines.get()
+        CountSvc().submit(count, {str(line.uuid): D("4")}, self.user)
+        self.assertEqual(CycleCount.objects.get().status, CountStatus.PENDING_APPROVAL)
+        results = run_race(lambda: CountSvc().approve(count, self.user), self.exit())
+        self.assert_one_winner(results)
+
+    def test_relocating_against_an_exit_of_the_same_row(self):
+        def relocate():
+            return StockSvc().relocate(stock_item_id=self.item.pk, to_location=self.a2, quantity=D("6"), actor=self.user)
+
+        results = run_race(relocate, self.exit())
+        for result in results:
+            if isinstance(result, Exception):
+                self.assertIsInstance(result, DomainError)
+        rows = list(StockItem.objects.all())
+        self.assertTrue(all(0 <= r.reserved <= r.on_hand for r in rows), rows)
+        exited = D("0") if isinstance(results[1], Exception) else D("6")
+        self.assertEqual(sum(r.on_hand for r in rows), D("10") - exited)
 
 
 class AdjustAndStatusTests(TestCase):

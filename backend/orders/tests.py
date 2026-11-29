@@ -1,12 +1,17 @@
 """Pedidos: ola de picking, picking, empaquetado, envío, cancelación y edición solo en PENDING."""
 from decimal import Decimal
 
+from django.test import skipUnlessDBFeature
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
-from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from common.errors import DomainError
+from common.testing import (
+    CommittingTestCase, make_location, make_member, make_organization, make_product, make_user, make_warehouse, run_race,
+)
 from inventory.models import MovementType, StockItem, StockMovement
 from orders.models import Order, OrderLine, OrderStatus
+from orders.services import OrderService
 from organizations.models import OrgRole
 from warehouses.models import Dock, DockDirection
 
@@ -257,3 +262,28 @@ class EditOnlyWhilePendingTests(OrderCase):
         with mock.patch.object(OrderLineViewSet, "get_object", original):
             self.assertEqual(self.client.delete(url).status_code, 400)
         self.assertTrue(OrderLine.objects.filter(pk=line.pk).exists())
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class OrderConcurrencyTests(CommittingTestCase):
+    def test_ship_against_cancel_of_a_packed_order(self):
+        # Solo PACKED admite ship y solo PENDING o PICKING admiten cancel: ningún estado permite las dos, así que
+        # aquí cancel debe perder siempre y la reserva se consume una sola vez.
+        org = make_organization("Acme")
+        wh = make_warehouse("WH", org)
+        product = make_product("SKU-1", org)
+        item = StockItem.objects.create(location=make_location(wh, "WH-A-01"), product=product, on_hand=D("10"), reserved=D("4"))
+        order = Order.objects.create(
+            warehouse=wh, code="O-1", cutoff_at="2026-12-01T10:00:00Z", destination_address="Street 1",
+            status=OrderStatus.PACKED,
+        )
+        OrderLine.objects.create(order=order, product=product, quantity=D("4"), reserved_item=item, packed=True)
+        user = make_user()
+        results = run_race(lambda: OrderService().ship(order, "TRK", user), lambda: OrderService().cancel(order, user))
+        self.assertNotIsInstance(results[0], Exception)
+        self.assertIsInstance(results[1], DomainError)
+        order.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual(order.status, OrderStatus.SHIPPED)
+        self.assertEqual((item.on_hand, item.reserved), (D("6"), D("0")))
+        self.assertEqual(StockMovement.objects.filter(movement_type=MovementType.EXIT).count(), 1)

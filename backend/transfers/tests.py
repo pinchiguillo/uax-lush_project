@@ -1,16 +1,21 @@
 """Traspasos: validación, reserva, ciclo completo entre almacenes, permisos y cancelación."""
 from decimal import Decimal
 
+from django.test import skipUnlessDBFeature
 from rest_framework.test import APITestCase
+from rest_framework.exceptions import ValidationError
 
 from audit.models import AuditLog
+from common.errors import DomainError
 from common.testing import (
-    make_location, make_lot, make_member, make_organization, make_product, make_user, make_warehouse,
+    CommittingTestCase, make_location, make_lot, make_member, make_organization, make_product, make_user,
+    make_warehouse, run_race,
 )
 from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
 from inventory.services import StockSvc
 from organizations.models import OrgRole
-from transfers.models import Transfer, TransferStatus
+from transfers.models import Transfer, TransferLine, TransferStatus
+from transfers.services import TransferSvc
 
 D = Decimal
 
@@ -240,3 +245,28 @@ class TransferImmutabilityTests(TransferCase):
         transfer.lines.update(target_location=self.src_loc)
         self.assertEqual(self.act(transfer, "confirm").status_code, 400)
         self.assertEqual(self.source_item().reserved, 0)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class TransferConcurrencyTests(CommittingTestCase):
+    def test_confirm_against_an_exit_never_reserves_more_than_available(self):
+        org = make_organization("Acme")
+        src, dst = make_warehouse("SRC", org), make_warehouse("DST", org)
+        loc = make_location(src, "SRC-A-01")
+        product = make_product("SKU-1", org)
+        item = StockItem.objects.create(location=loc, product=product, on_hand=D("10"))
+        user = make_user()
+        transfer = Transfer.objects.create(organization=org, code="TR-1", source_warehouse=src, target_warehouse=dst)
+        TransferLine.objects.create(
+            transfer=transfer, product=product, quantity=D("8"), target_location=make_location(dst, "DST-A-01")
+        )
+        exit_ = lambda: StockSvc().register_exit(warehouse=src, sku="SKU-1", quantity=D("5"), actor=user)
+        # 8 + 5 > 10: solo cabe una. El rechazo de confirm es un ValidationError (o DomainError al reservar).
+        results = run_race(lambda: TransferSvc().confirm(transfer, user), exit_)
+        failures = [r for r in results if isinstance(r, Exception)]
+        self.assertEqual(len(failures), 1, results)
+        self.assertIsInstance(failures[0], (ValidationError, DomainError))
+        item.refresh_from_db()
+        self.assertLessEqual(item.reserved, item.on_hand)
+        confirmed = not isinstance(results[0], Exception)
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("8")) if confirmed else (D("5"), D("0")))
