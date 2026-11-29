@@ -21,6 +21,7 @@ from warehouses.models import Location, Warehouse
 
 from .adjustments import AdjustmentSvc
 from .counts import CountSvc
+from .imports import ImportSerializer, ImportSvc
 from .lots import LotSvc
 from .models import CountLine, CycleCount, LotAssignment, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
 from .services import StockSvc
@@ -119,6 +120,18 @@ class StockItemViewSet(OrgReadOnlyViewSet):
             audit("stock.relocate", movement, request.user, request.access.organization,
                   warehouse_id=movement.warehouse_id)
         return Response(StockMovementSerializer(movement, context=self.get_serializer_context()).data, status=201)
+
+    @extend_schema(request=ImportSerializer, responses={201: None})
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_items(self, request):
+        """Alta de artículos en bloque: categoría, producto, política y entrada. Si una fila falla, no se guarda ninguna."""
+        # Como el catálogo y las políticas: MANAGER en la organización y en cada almacén.
+        require_role(request, OrgRole.MANAGER)
+        svc = ImportSvc(self.get_serializer_context())
+        rows = svc.check(svc.parse(request.data))
+        for warehouse in {row["warehouse"] for row in rows}:
+            require_role(request, OrgRole.MANAGER, warehouse)
+        return Response({"created": svc.import_items(rows, request.user)}, status=201)
 
     @extend_schema(request=ItemStatusSerializer, responses={200: StockItemSerializer})
     @action(detail=True, methods=["post"], url_path="status")

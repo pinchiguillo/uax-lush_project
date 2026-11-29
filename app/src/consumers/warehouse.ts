@@ -299,7 +299,7 @@ export const warehouseConsumer = {
     await refresh(["stock", "movements"]);
   },
 
-  // Cuatro pasos (categoría, producto, política y entrada) que la API no ofrece juntos: si uno falla, quedan hechos los anteriores.
+  // Una sola petición: la API valida todas las filas y da de alta categoría, producto, política y entrada, todo o nada.
   async createOrImportItems(
     entries: {
       sku: string;
@@ -314,67 +314,14 @@ export const warehouseConsumer = {
   ) {
     if (!Array.isArray(entries) || !entries.length) throw Error("Introduce una lista de artículos.");
     if (entries.some((entry) => typeof entry !== "object" || entry === null)) throw Error("Cada artículo debe ser un objeto.");
-    // Todo se valida antes del primer POST: así un error previsible no deja la importación a medias.
-    const seen = new Set<string>();
-    const newSkus = new Set<string>();
-    const checked = entries.map((entry, i) => {
-      const row = `Artículo ${i + 1}`;
-      if (typeof entry.sku !== "string" || !entry.sku.trim()) throw Error(`${row}: falta el SKU.`);
-      if (typeof entry.loc !== "string") throw Error(`${row}: falta la ubicación.`);
-      // El JSON puede traer las cantidades como texto ("5"): la API también las acepta así.
-      const disp = Number(entry.disp), min = Number(entry.min);
-      if (![disp, min].every((v) => Number.isFinite(v) && v >= 0)) throw Error(`${row}: las cantidades deben ser números de 0 o más.`);
-      const warehouse = warehouseByCode(entry.warehouse);
-      const location = locationAt(entry.warehouse, entry.loc.trim());
-      const sku = entry.sku.trim();
-      const key = `${warehouse.uuid}:${sku}`;
-      if (seen.has(key)) throw Error(`El SKU ${sku} está repetido para ${entry.warehouse}.`);
-      seen.add(key);
-      const existing = raw.products.find((p) => p.sku === sku);
-      if (existing && raw.stockPolicies.some((p) => p.product === existing.uuid && p.warehouse === warehouse.uuid))
-        throw Error(`El SKU ${sku} ya existe en ${entry.warehouse}.`);
-      // Nombre y categoría solo hacen falta si hay que crear el producto (la primera vez que sale su SKU).
-      if (!existing && !newSkus.has(sku)) {
-        if (typeof entry.name !== "string" || !entry.name.trim() || typeof entry.cat !== "string" || !entry.cat.trim())
-          throw Error(`${row}: el SKU ${sku} es nuevo y necesita nombre y categoría.`);
-        newSkus.add(sku);
-      }
-      return { entry, warehouse, location, sku, disp, min };
-    });
-    // X-Organization se lee en cada petición: si se cambia de organización a mitad, el resto iría a la nueva.
-    const started = sessionConsumer.epoch;
-    let done = 0;
-    const checkOrganization = () => {
-      if (started !== sessionConsumer.epoch)
-        throw Error(`Has cambiado de organización: la importación se ha detenido tras ${done} artículo${done === 1 ? "" : "s"}.`);
-    };
-    // Antes de enviar y al volver: una respuesta de la organización anterior no debe entrar en `raw`.
-    const step = async <T = unknown>(path: string, body: unknown) => {
-      checkOrganization();
-      const result = await post<T>(path, body);
-      checkOrganization();
-      return result;
-    };
-    try {
-      for (const { entry, warehouse, location, sku, disp, min } of checked) {
-        let product = raw.products.find((p) => p.sku === sku);
-        if (!product) {
-          const name = entry.cat.trim();
-          const category = raw.categories.find((c) => c.name.toLowerCase() === name.toLowerCase())
-            ?? await step<RawData["categories"][number]>("/api/categories", { name });
-          if (!raw.categories.includes(category)) raw.categories.push(category);
-          product = await step<RawData["products"][number]>("/api/products", {
-            sku, name: entry.name.trim(), category: category.uuid, ...(entry.unitCost !== undefined && { unit_cost: entry.unitCost }),
-          });
-          raw.products.push(product);
-        }
-        await step("/api/stock-policies", { product: product.uuid, warehouse: warehouse.uuid, min_qty: min, max_qty: Math.max(min, disp) });
-        if (disp > 0) await step("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku, quantity: disp, location: location.uuid, reference: "Alta de artículo" });
-        done++;
-      }
-    } finally {
-      await refresh(["catalog", "stock", "movements"]);
-    }
+    // La ubicación visible (A01-1) se completa con el almacén: su código en la API es <almacén>-A01-1.
+    const items = entries.map((e) => ({
+      sku: e.sku, name: e.name ?? "", category: e.cat ?? "", warehouse: e.warehouse,
+      location: typeof e.loc === "string" ? `${e.warehouse}-${e.loc.trim()}` : e.loc,
+      quantity: e.disp, min_qty: e.min, ...(e.unitCost !== undefined && { unit_cost: e.unitCost }),
+    }));
+    await post("/api/stock-items/import", { items });
+    await refresh(["catalog", "stock", "movements"]);
   },
 
   async registerMovement(input: {

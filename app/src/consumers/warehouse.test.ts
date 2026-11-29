@@ -324,70 +324,35 @@ describe("inventario", () => {
     expect(writes()).toEqual([]);
   });
 
-  it("una importación con un artículo inválido no da de alta ninguno", async () => {
-    const { w } = await fresh();
-    const ok = { name: "Nuevo", cat: "Embalaje", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 };
-    for (const [bad, message] of [
-      [{ ...ok, sku: "NU-3", loc: "Z99-9" }, "La ubicación Z99-9 de MAD-01"],
-      [{ ...ok, sku: "NU-1" }, "El SKU NU-1 está repetido para MAD-01."],
-      [{ ...ok, sku: "NU-3", disp: -2 }, "Artículo 3: las cantidades"],
-      [{ ...ok, sku: "CJ-1" }, "El SKU CJ-1 ya existe en MAD-01."],
-    ] as const)
-      await expect(w.createOrImportItems([{ ...ok, sku: "NU-1" }, { ...ok, sku: "NU-2" }, bad])).rejects.toThrow(message);
-    expect(writes()).toEqual([]);
-  });
-
-  it("un SKU que ya existe no necesita nombre ni categoría, y las cantidades pueden venir como texto", async () => {
-    const { w } = await fresh();
-    routes["POST /api/stock-policies"] = () => ({});
-    routes["POST /api/stock-movements/entries"] = () => ({});
-    await w.createOrImportItems([{ sku: "CJ-1", loc: "B01-1", warehouse: "BCN-02", disp: "3", min: "1" } as never]);
-    expect(writes()).toEqual(["POST /api/stock-policies", "POST /api/stock-movements/entries"]);
-    expect(sent("POST", "/api/stock-policies").body).toEqual({ product: "p1", warehouse: "w2", min_qty: 1, max_qty: 3 });
-    await expect(w.createOrImportItems([{ sku: "NU-9", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 } as never])).rejects.toThrow("es nuevo y necesita nombre y categoría");
-  });
-
-  it("si se cambia de organización a mitad, la importación se detiene sin escribir en la nueva", async () => {
-    const { w, session } = await fresh(["o1", "o2"]);
-    data.o2 = otherOrganization();
-    routes["POST /api/products"] = (b) => ({ ...world().products[0], uuid: "p9", sku: (b as { sku: string }).sku });
-    routes["POST /api/stock-policies"] = () => ({});
-    let release!: () => void;
-    gate["o1 /api/stock-policies"] = new Promise((resolve) => { release = resolve; });
-    const item = { name: "Nuevo", cat: "Embalaje", loc: "A01-1", warehouse: "MAD-01", disp: 3, min: 0 };
-    const importing = w.createOrImportItems([{ ...item, sku: "NU-1" }, { ...item, sku: "NU-2" }]);
-    await vi.waitFor(() => expect(writes()).toContain("POST /api/stock-policies"));
-    await session.selectOrganization("o2");
-    release();
-    await expect(importing).rejects.toThrow("Has cambiado de organización: la importación se ha detenido tras 0 artículos.");
-    expect(calls.filter((c) => c.method === "POST" && c.headers["X-Organization"] === "o2" && !c.path.endsWith("/enter"))).toEqual([]);
-  });
-
   it("un traspaso no se registra como movimiento", async () => {
     const { w } = await fresh();
     await expect(w.registerMovement({ sku: "CJ-1", warehouse: "MAD-01", type: "Traspaso", qty: 1, origin: "", destination: "" })).rejects.toThrow("traspaso");
     expect(writes()).toEqual([]);
   });
 
-  it("un artículo nuevo pasa por categoría, producto, política y entrada", async () => {
+  it("una importación es una sola petición a la API, con la ubicación completa", async () => {
     const { w } = await fresh();
-    routes["POST /api/categories"] = (b) => ({ uuid: "c9", ...b });
-    routes["POST /api/products"] = (b) => ({ ...world().products[0], uuid: "p9", sku: (b as { sku: string }).sku });
-    routes["POST /api/stock-policies"] = () => ({});
-    routes["POST /api/stock-movements/entries"] = () => ({});
-    await w.createOrImportItems([{ sku: "NU-1", name: "Nuevo", cat: "Etiquetas", loc: "A01-1", warehouse: "MAD-01", disp: 12, min: 4, unitCost: 1.5 }]);
-    expect(writes()).toEqual(["POST /api/categories", "POST /api/products", "POST /api/stock-policies", "POST /api/stock-movements/entries"]);
-    expect(sent("POST", "/api/categories").body).toEqual({ name: "Etiquetas" });
-    expect(sent("POST", "/api/products").body).toEqual({ sku: "NU-1", name: "Nuevo", category: "c9", unit_cost: 1.5 });
-    expect(sent("POST", "/api/stock-policies").body).toEqual({ product: "p9", warehouse: "w1", min_qty: 4, max_qty: 12 });
-    expect(sent("POST", "/api/stock-movements/entries").body).toEqual({ warehouse: "w1", sku: "NU-1", quantity: 12, location: "l1", reference: "Alta de artículo" });
+    routes["POST /api/stock-items/import"] = () => ({ created: 2 });
+    await w.createOrImportItems([
+      { sku: "NU-1", name: "Nuevo", cat: "Etiquetas", loc: " A01-1 ", warehouse: "MAD-01", disp: 12, min: 4, unitCost: 1.5 },
+      { sku: "CJ-1", loc: "B01-1", warehouse: "BCN-02", disp: "3", min: "1" } as never,
+    ]);
+    expect(writes()).toEqual(["POST /api/stock-items/import"]);
+    expect(sent("POST", "/api/stock-items/import").body).toEqual({ items: [
+      { sku: "NU-1", name: "Nuevo", category: "Etiquetas", warehouse: "MAD-01", location: "MAD-01-A01-1", quantity: 12, min_qty: 4, unit_cost: 1.5 },
+      { sku: "CJ-1", name: "", category: "", warehouse: "BCN-02", location: "BCN-02-B01-1", quantity: "3", min_qty: "1" },
+    ] });
+    expect(fetched()).toContain("/api/products");
   });
 
-  it("un artículo que ya tiene política en el almacén no se vuelve a dar de alta", async () => {
+  it("el error de una fila que da la API llega tal cual, y sin lista no se llama a la API", async () => {
     const { w } = await fresh();
-    await expect(w.createOrImportItems([{ sku: "CJ-1", name: "Caja", cat: "Embalaje", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 }])).rejects.toThrow("ya existe en MAD-01");
     await expect(w.createOrImportItems([null as never])).rejects.toThrow("Cada artículo debe ser un objeto.");
+    await expect(w.createOrImportItems([])).rejects.toThrow("Introduce una lista de artículos.");
     expect(writes()).toEqual([]);
+    failing["POST /api/stock-items/import"] = [400, "Artículo 2: el SKU CJ-1 ya existe en MAD-01."];
+    const item = { sku: "CJ-1", name: "Caja", cat: "Embalaje", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 };
+    await expect(w.createOrImportItems([item, item])).rejects.toThrow("Artículo 2: el SKU CJ-1 ya existe en MAD-01.");
   });
 
   it("sube la foto de un producto como multipart con el campo file", async () => {

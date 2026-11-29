@@ -5,8 +5,9 @@ from rest_framework.test import APITestCase
 
 from alerts.models import Alert, AlertType
 from audit.models import AuditLog
+from catalog.models import Category, Product
 from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
-from inventory.models import MovementType, StockAdjustment, StockItem, StockMovement
+from inventory.models import MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy
 from inventory.services import StockSvc
 from organizations.models import OrgRole
 
@@ -174,3 +175,75 @@ class AdjustmentTests(StockApiCase):
         self.assertEqual(self.propose("1", justification=" ").status_code, 400)
         self.assertFalse(StockAdjustment.objects.exists())
         self.assertEqual(self.item().on_hand, D("10"))
+
+
+class ImportTests(StockApiCase):
+    """POST /api/stock-items/import: todo o nada."""
+
+    def setUp(self):
+        super().setUp()
+        self.login(self.manager)
+
+    def row(self, sku, **extra):
+        return {"sku": sku, "name": f"Nuevo {sku}", "category": "Embalaje", "warehouse": "W1", "location": "W1-A-01",
+                "quantity": "5", "min_qty": "2", **extra}
+
+    def post(self, *items):
+        return self.client.post("/api/stock-items/import", {"items": list(items)}, format="json")
+
+    def test_creates_category_product_policy_and_entry(self):
+        response = self.post(self.row("NU-1", unit_cost="1.50"), self.row("NU-2", quantity="0", category="embalaje"))
+        self.assertEqual((response.status_code, response.json()), (201, {"created": 2}), response.content)
+        self.assertEqual(Category.objects.filter(organization=self.org).count(), 1)
+        self.assertEqual(Product.objects.get(sku="NU-1").unit_cost, D("1.50"))
+        self.assertEqual(StockPolicy.objects.get(product__sku="NU-1", warehouse=self.wh).max_qty, D("5"))
+        self.assertEqual(StockItem.objects.get(product__sku="NU-1").on_hand, D("5"))
+        # Sin cantidad no hay entrada, pero sí política.
+        self.assertFalse(StockItem.objects.filter(product__sku="NU-2").exists())
+        self.assertEqual(self.audited("stock.entry").count(), 1)
+
+    def test_one_bad_row_writes_nothing(self):
+        for bad, message in [
+            (self.row("NU-3", location="W1-Z-99"), "Artículo 3: la ubicación W1-Z-99 no está en W1."),
+            (self.row("NU-1"), "Artículo 3: el SKU NU-1 está repetido para W1."),
+            (self.row("NU-3", name=""), "Artículo 3: el SKU NU-3 es nuevo y necesita nombre y categoría."),
+            (self.row("NU-3", warehouse="W9"), "Artículo 3: no existe el almacén W9."),
+        ]:
+            response = self.post(self.row("NU-1"), self.row("NU-2"), bad)
+            self.assertEqual((response.status_code, response.json()), (400, {"items": [message]}))
+        response = self.post(self.row("NU-1"), self.row("NU-2", quantity="-1"))
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.json()["items"][0].startswith("Artículo 2: quantity: "), response.content)
+        self.assertEqual(self.post().status_code, 400)
+        self.assertFalse(Product.objects.filter(sku__startswith="NU-").exists())
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_a_failure_while_saving_rolls_back_the_earlier_rows(self):
+        # Un SKU que solo cambia en mayúsculas lo rechaza la restricción del modelo, al guardar el producto.
+        response = self.post(self.row("NU-1"), self.row("sku-1"))
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertTrue(response.json()["items"][0].startswith("Artículo 2: "))
+        self.assertFalse(Product.objects.filter(sku__startswith="NU-").exists())
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_an_existing_sku_needs_no_name_and_one_already_in_the_warehouse_is_400(self):
+        wh2 = make_warehouse("W2", self.org)
+        make_location(wh2, "W2-A-01")
+        self.manager.memberships.get().warehouse_access.create(warehouse=wh2, role=OrgRole.MANAGER)
+        response = self.post({"sku": "SKU-1", "warehouse": "W2", "location": "W2-A-01", "quantity": "3", "min_qty": "1"})
+        self.assertEqual(response.status_code, 201, response.content)
+        response = self.post({"sku": "SKU-1", "warehouse": "W2", "location": "W2-A-01", "quantity": "3", "min_qty": "1"})
+        self.assertEqual(response.json(), {"items": ["Artículo 1: el SKU SKU-1 ya existe en W2."]})
+
+    def test_needs_manager_in_the_organization_and_in_each_warehouse(self):
+        self.login(self.operator)
+        self.assertEqual(self.post(self.row("NU-1")).status_code, 403)
+        # Un almacén que no ve no existe para él, y uno que solo ve como VIEWER es 403.
+        self.login(self.manager)
+        hidden = make_warehouse("W2", self.org)
+        make_location(hidden, "W2-A-01")
+        self.assertEqual(self.post(self.row("NU-1", warehouse="W2", location="W2-A-01")).json(),
+                         {"items": ["Artículo 1: no existe el almacén W2."]})
+        self.manager.memberships.get().warehouse_access.create(warehouse=hidden, role=OrgRole.VIEWER)
+        self.assertEqual(self.post(self.row("NU-1", warehouse="W2", location="W2-A-01")).status_code, 403)
+        self.assertFalse(Product.objects.filter(sku="NU-1").exists())
