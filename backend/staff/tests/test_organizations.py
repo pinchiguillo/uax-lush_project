@@ -209,8 +209,8 @@ class PlanTests(OrganizationTestCase):
                 response = self.client.post(f"{BASE}/{org.uuid}/plan", body, format="json")
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(field, response.json())
-        self.assertIn("El plan elegido no cubre el uso actual", self.client.post(
-            f"{BASE}/{org.uuid}/plan", {"plan": "BASIC", "reason": "x"}, format="json").json()["plan"][0])
+        self.assertIn("El plan elegido no cubre el uso actual: la organización usa 2 almacenes y este plan permite 1",
+                      self.client.post(f"{BASE}/{org.uuid}/plan", {"plan": "BASIC", "reason": "x"}, format="json").json()["plan"][0])
 
     def test_support_cannot_change_the_plan(self):
         org = org_with("Acme")

@@ -234,8 +234,13 @@ class BackofficePlanChangeSerializer(BackofficeReasonSerializer):
         if value == account.plan:
             raise serializers.ValidationError("Elige un plan distinto del actual.")
         limits = plans.PLANS[value]
-        if any(used > limits[what] for what, used in (("warehouses", account.used_warehouses), ("people", account.used_people))):
-            raise serializers.ValidationError("El plan elegido no cubre el uso actual de la organización.")
+        # Con el detalle: quien cambia el plan necesita saber qué sobra (antes lo tapaba el backoffice).
+        over = [f"usa {used} {name} y este plan permite {limits[what]}"
+                for what, name, used in (("warehouses", "almacenes", account.used_warehouses),
+                                         ("people", "personas", account.used_people))
+                if used > limits[what]]
+        if over:
+            raise serializers.ValidationError(f"El plan elegido no cubre el uso actual: la organización {'; '.join(over)}.")
         return value
 
 
