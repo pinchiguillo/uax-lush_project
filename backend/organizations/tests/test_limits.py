@@ -8,7 +8,8 @@ from django.test import skipUnlessDBFeature
 from audit.models import AuditHead, AuditLog
 from common.errors import DomainError
 from common.testing import CommittingTestCase, make_member, make_organization, make_user, set_plan
-from organizations.models import Invitation, OrgRole
+from accounts.models import User
+from organizations.models import Invitation, InvitationStatus, Membership, OrgRole
 from organizations.services import AccessSvc
 from organizations.tests.test_api import ADMIN, VIEWER, ApiCase
 from staff.plans import Plan
@@ -30,7 +31,7 @@ class LimitTests(ApiCase):
         self.assertEqual(self.invite_post("a@lush.test").status_code, 201)
         response = self.invite_post("b@lush.test")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("limit of people", response.json()["detail"])
+        self.assertIn("límite de personas", response.json()["detail"])
 
     def test_an_expired_invitation_does_not_take_a_seat(self):
         for i in range(3):
@@ -46,7 +47,7 @@ class LimitTests(ApiCase):
         self.assertEqual(self.invite_post("y@lush.test").status_code, 201)
         response = self.client.post(f"/api/invitations/{old.uuid}/resend")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("limit of people", response.json()["detail"])
+        self.assertIn("límite de personas", response.json()["detail"])
         # Una viva ya ocupa su plaza: reenviarla sí se puede.
         live = Invitation.objects.get(email="y@lush.test")
         self.assertEqual(self.client.post(f"/api/invitations/{live.uuid}/resend").status_code, 200)
@@ -57,12 +58,29 @@ class LimitTests(ApiCase):
         set_plan(self.org, Plan.PROFESSIONAL)
         self.assertEqual(self.invite_post("a@lush.test").status_code, 201)
 
+    def test_accepting_after_a_downgrade_respects_the_people_limit(self):
+        # Admin + 4 miembros = 5 en profesional, con dos invitaciones vivas; al bajar a básico ya no caben.
+        set_plan(self.org, Plan.PROFESSIONAL)
+        for i in range(4):
+            make_member(make_user(f"m{i}"), self.org, VIEWER)
+        late = self.invite("late@lush.test")
+        self.invite("other@lush.test")
+        set_plan(self.org, Plan.BASIC)
+        guest = User.objects.create(username="late", email="late@lush.test")
+        with self.assertRaisesMessage(DomainError, "límite de personas"):
+            AccessSvc().accept_invitation(late, guest)
+        late.refresh_from_db()
+        self.assertEqual(late.status, InvitationStatus.PENDING)
+        # Con una plaza libre se acepta, aunque haya otra invitación viva.
+        Membership.objects.filter(user__username="m0").delete()
+        self.assertEqual(AccessSvc().accept_invitation(late, guest).role, late.role)
+
     def test_second_warehouse_on_basic_is_400(self):
         Warehouse.objects.filter(code="W2").delete()
         body = {"code": "W3", "name": "Third", "city": "Madrid"}
         response = self.client.post("/api/warehouses", body, format="json")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("limit of warehouses", response.json()["detail"])
+        self.assertIn("límite de almacenes", response.json()["detail"])
 
     def test_the_first_warehouse_and_a_bigger_plan_are_allowed(self):
         Warehouse.objects.all().delete()

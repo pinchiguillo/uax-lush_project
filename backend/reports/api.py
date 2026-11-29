@@ -4,7 +4,6 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from django.core.cache import cache
 from django.db.models import Avg, Count, DecimalField, DurationField, ExpressionWrapper, F, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -20,6 +19,7 @@ from rest_framework.views import APIView
 from alerts.models import Alert
 from audit.api import AuditLogSerializer
 from audit.models import AuditLog
+from common import cache
 from common.api import OrgAutoSchema, OrgViewSet, UuidSerializer
 from common.permissions import OrganizationMember
 from common.tenancy import scoped
@@ -270,7 +270,7 @@ class AnalyticsView(APIView):
         except ValueError:
             days = 0
         if days not in ANALYTICS_DAYS:
-            raise ValidationError({"days": "Must be 7, 30 or 90."})
+            raise ValidationError({"days": "Tiene que ser 7, 30 o 90."})
         _, warehouses, _, key = _visible(request)
         return Response(cache.get_or_set(
             f"analytics:{key}:{days}", lambda: _analytics(warehouses, days, timezone.now()), 120))

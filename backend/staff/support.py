@@ -47,7 +47,7 @@ class BackofficeSupportSessionSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if not Membership.objects.filter(user=attrs["person"], organization=attrs["organization"]).exists():
-            raise serializers.ValidationError({"person": ["The person is not a member of the organization."]})
+            raise serializers.ValidationError({"person": ["La persona no es miembro de la organización."]})
         return attrs
 
 
@@ -78,7 +78,7 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
         with transaction.atomic():
             session = SupportSession.objects.select_for_update().get(pk=self.get_object().pk)
             if not session.is_active:
-                raise Conflict("The support session is already over.")
+                raise Conflict("La sesión de soporte ya ha terminado.")
             session.ended_at = timezone.now()
             session.save(update_fields=["ended_at"])
             record(request, "support.session_ended", str(session.uuid), session.organization)
@@ -104,11 +104,11 @@ class SupportSessionViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin, 
     def client(self, request, uuid=None):
         session = self.get_object()
         if not session.is_active:
-            raise PermissionDenied("The support session is over.")
+            raise PermissionDenied("La sesión de soporte ha terminado.")
         membership = (Membership.objects.prefetch_related("warehouse_access")
                       .filter(user=session.person, organization=session.organization).first())
         if membership is None:
-            raise Conflict("The person is no longer a member of the organization.")
+            raise Conflict("La persona ya no es miembro de la organización.")
         access = Access(organization=session.organization, membership=membership, role=membership.role,
                         warehouse_roles={a.warehouse_id: a.role for a in membership.warehouse_access.all()})
         warehouses = warehouses_with_occupancy(scoped(Warehouse.objects.all(), access)).order_by("code")

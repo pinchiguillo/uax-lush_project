@@ -101,7 +101,7 @@ let data: Record<string, RawData>;
 let routes: Record<string, (body: Body, call: Call) => unknown>;
 let gate: Record<string, Promise<void>>;
 // Rutas que responden con un error en lugar de sus datos.
-let failing: Record<string, [number, string]>;
+let failing: Record<string, [number, string, unknown?]>;
 
 async function fresh(orgs = ["o1"]) {
   vi.resetModules();
@@ -119,7 +119,7 @@ async function fresh(orgs = ["o1"]) {
     calls.push(call);
     const key = `${call.method} ${pathname}`;
     await gate[`${headers["X-Organization"]} ${pathname}`];
-    if (failing[key]) return json({ detail: failing[key][1] }, failing[key][0]);
+    if (failing[key]) return json(failing[key][2] ?? { detail: failing[key][1] }, failing[key][0]);
     if (routes[key]) return json(routes[key](call.body, call));
     if (call.method === "GET" && pathname === "/api/me") return json(me(orgs));
     const raw = data[headers["X-Organization"]];
@@ -189,11 +189,25 @@ describe("analítica", () => {
     expect(w.getSnapshot().analytics?.days).toBe(90);
   });
 
-  it("un fallo queda en error", async () => {
+  it("un fallo queda en el error de los informes, no en el global", async () => {
     const { w } = await fresh();
-    failing["GET /api/reports/analytics"] = [400, "Must be 7, 30 or 90."];
+    failing["GET /api/reports/analytics"] = [400, "Tiene que ser 7, 30 o 90."];
     await w.loadAnalytics(7);
-    expect(w.getSnapshot().error).toBeTruthy();
+    expect(w.getSnapshot()).toMatchObject({ error: null, analyticsLoading: false });
+    expect(w.getSnapshot().analyticsError).toBeTruthy();
+  });
+
+  it("mientras carga un periodo no enseña las cifras del anterior", async () => {
+    const { w } = await fresh();
+    routes["GET /api/reports/analytics"] = () => analytics;
+    await w.loadAnalytics(7);
+    let release!: () => void;
+    gate["o1 /api/reports/analytics"] = new Promise((resolve) => { release = resolve; });
+    const next = w.loadAnalytics(30);
+    expect(w.getSnapshot()).toMatchObject({ analytics: null, analyticsLoading: true, analyticsError: null });
+    release();
+    await next;
+    expect(w.getSnapshot()).toMatchObject({ analyticsLoading: false, analytics: { days: 7 } });
   });
 });
 
@@ -221,14 +235,16 @@ describe("carga", () => {
     expect(fetched()).toEqual(new Set([...Object.keys(LISTS), "/api/organization-settings", "/api/plan"]));
   });
 
-  it("limita los movimientos a 90 días", async () => {
+  it("el histórico se pide a la API con ?since de hace 90 días; el resto, entero", async () => {
     const { w } = await fresh();
-    const movement = (uuid: string, days: number) => ({ uuid, warehouse: "w1", movement_type: "ENTRY", product: "p1", lot: null, from_location: null, to_location: "l1", quantity: "1", actor: null, occurred_at: new Date(Date.now() - days * 86400000).toISOString(), reference: "", justification: "" });
-    data.o1.movements = [movement("recent", 1), movement("old", 120), movement("older", 200)];
-    await w.refresh(["movements"]);
-    expect(w.getSnapshot().movements.map((m) => m.id)).toEqual(["recent"]);
-    // Se corta en el primer movimiento fuera de la ventana: no sigue pidiendo páginas.
-    expect(calls.filter((c) => c.path === "/api/stock-movements")).toHaveLength(1);
+    const since = (path: string) => new URLSearchParams(calls.find((c) => c.path === path)!.query).get("since");
+    await w.refresh(["movements", "orders", "receptions", "transfers", "counts", "catalog"]);
+    for (const path of ["/api/stock-movements", "/api/orders", "/api/order-lines", "/api/receptions", "/api/transfers", "/api/cycle-counts"]) {
+      const days = (Date.now() - new Date(since(path)!).getTime()) / 86400000;
+      expect(days, path).toBeGreaterThan(89.9);
+      expect(days, path).toBeLessThan(90.1);
+    }
+    expect(since("/api/products")).toBeNull();
   });
 
   it("un refresco de stock trae también productos, lotes y ubicaciones nuevos", async () => {
@@ -238,6 +254,27 @@ describe("carga", () => {
     data.o1.stockItems.push({ uuid: "i4", location: "l1", product: "p3", lot: "lot3", on_hand: "2.000", reserved: "0.000", available: "2.000", status: "AVAILABLE" });
     await w.refresh(["stock"]);
     expect(w.getSnapshot().lots.map((l) => l.lot)).toContain("LT-3");
+    expect(fetched()).toContain("/api/lots");
+  });
+
+  it("un refresco lento no devuelve a su estado anterior lo que otro ya ha actualizado", async () => {
+    const { w } = await fresh();
+    let release!: () => void;
+    gate["o1 /api/stock-items"] = new Promise((resolve) => { release = resolve; });
+    const slow = w.refresh(["stock"]);
+    data.o1.counts = data.o1.counts.map((c) => ({ ...c, status: "APPROVED" as const }));
+    await w.refresh(["counts"]);
+    release();
+    await slow;
+    expect(w.getSnapshot().cycleCounts.map((c) => c.status)).toEqual(["Aprobado", "Aprobado"]);
+  });
+
+  it("un refresco de stock sin referencias nuevas no vuelve a pedir catálogo ni almacenes", async () => {
+    const { w } = await fresh();
+    data.o1.stockItems[0] = { ...data.o1.stockItems[0], on_hand: "7.000", available: "7.000" };
+    await w.refresh(["stock"]);
+    expect([...fetched()].sort()).toEqual(["/api/lot-assignments", "/api/stock-items", "/api/stock-policies"]);
+    expect(w.getSnapshot().items.find((i) => i.sku === "CJ-1" && i.warehouse === "MAD-01")).toBeTruthy();
   });
 
   it("sin permiso para ver las invitaciones, la lista de personas solo tiene a los miembros", async () => {
@@ -303,31 +340,43 @@ describe("inventario", () => {
     expect(calls.find((c) => `${c.method} ${c.path}` === route)!.body).toEqual(body);
   });
 
+  it("un ajuste sin motivo se rechaza en español antes de llamar a la API", async () => {
+    const { w } = await fresh();
+    await expect(w.registerMovement({ sku: "CJ-1", warehouse: "MAD-01", type: "Ajuste", qty: -1, origin: "A01-1", destination: "A01-1", note: "  " })).rejects.toThrow("Indica el motivo del ajuste.");
+    await expect(w.adjustItemStock({ warehouse: "MAD-01", sku: "CJ-1", itemName: "Caja", qty: -1, location: "A01-1", note: "" })).rejects.toThrow("Indica el motivo del ajuste.");
+    expect(writes()).toEqual([]);
+  });
+
   it("un traspaso no se registra como movimiento", async () => {
     const { w } = await fresh();
     await expect(w.registerMovement({ sku: "CJ-1", warehouse: "MAD-01", type: "Traspaso", qty: 1, origin: "", destination: "" })).rejects.toThrow("traspaso");
     expect(writes()).toEqual([]);
   });
 
-  it("un artículo nuevo pasa por categoría, producto, política y entrada", async () => {
+  it("una importación es una sola petición a la API, con la ubicación completa", async () => {
     const { w } = await fresh();
-    routes["POST /api/categories"] = (b) => ({ uuid: "c9", ...b });
-    routes["POST /api/products"] = (b) => ({ ...world().products[0], uuid: "p9", sku: (b as { sku: string }).sku });
-    routes["POST /api/stock-policies"] = () => ({});
-    routes["POST /api/stock-movements/entries"] = () => ({});
-    await w.createOrImportItems([{ sku: "NU-1", name: "Nuevo", cat: "Etiquetas", loc: "A01-1", warehouse: "MAD-01", disp: 12, min: 4, unitCost: 1.5 }]);
-    expect(writes()).toEqual(["POST /api/categories", "POST /api/products", "POST /api/stock-policies", "POST /api/stock-movements/entries"]);
-    expect(sent("POST", "/api/categories").body).toEqual({ name: "Etiquetas" });
-    expect(sent("POST", "/api/products").body).toEqual({ sku: "NU-1", name: "Nuevo", category: "c9", unit_cost: 1.5 });
-    expect(sent("POST", "/api/stock-policies").body).toEqual({ product: "p9", warehouse: "w1", min_qty: 4, max_qty: 12 });
-    expect(sent("POST", "/api/stock-movements/entries").body).toEqual({ warehouse: "w1", sku: "NU-1", quantity: 12, location: "l1", reference: "Alta de artículo" });
+    routes["POST /api/stock-items/import"] = () => ({ created: 2 });
+    await w.createOrImportItems([
+      { sku: "NU-1", name: "Nuevo", cat: "Etiquetas", loc: " A01-1 ", warehouse: "MAD-01", disp: 12, min: 4, unitCost: 1.5 },
+      { sku: "CJ-1", loc: "B01-1", warehouse: "BCN-02", disp: "3", min: "1" } as never,
+    ]);
+    expect(writes()).toEqual(["POST /api/stock-items/import"]);
+    expect(sent("POST", "/api/stock-items/import").body).toEqual({ items: [
+      { sku: "NU-1", name: "Nuevo", category: "Etiquetas", warehouse: "MAD-01", location: "MAD-01-A01-1", quantity: 12, min_qty: 4, unit_cost: 1.5 },
+      { sku: "CJ-1", name: "", category: "", warehouse: "BCN-02", location: "BCN-02-B01-1", quantity: "3", min_qty: "1" },
+    ] });
+    expect(fetched()).toContain("/api/products");
   });
 
-  it("un artículo que ya tiene política en el almacén no se vuelve a dar de alta", async () => {
+  it("el error de una fila que da la API llega tal cual, y sin lista no se llama a la API", async () => {
     const { w } = await fresh();
-    await expect(w.createOrImportItems([{ sku: "CJ-1", name: "Caja", cat: "Embalaje", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 }])).rejects.toThrow("ya existe en MAD-01");
     await expect(w.createOrImportItems([null as never])).rejects.toThrow("Cada artículo debe ser un objeto.");
+    await expect(w.createOrImportItems([])).rejects.toThrow("Introduce una lista de artículos.");
     expect(writes()).toEqual([]);
+    // La forma real del 400: {items: ["Artículo N: …"]}.
+    failing["POST /api/stock-items/import"] = [400, "", { items: ["Artículo 2: el SKU CJ-1 ya existe en MAD-01."] }];
+    const item = { sku: "CJ-1", name: "Caja", cat: "Embalaje", loc: "A01-1", warehouse: "MAD-01", disp: 1, min: 0 };
+    await expect(w.createOrImportItems([item, item])).rejects.toThrow("Artículo 2: el SKU CJ-1 ya existe en MAD-01.");
   });
 
   it("sube la foto de un producto como multipart con el campo file", async () => {
@@ -462,12 +511,12 @@ describe("traspasos", () => {
     routes["POST /api/transfers/t9/confirm"] = () => ({});
     await w.createTransferOrder({
       originWh: "MAD-01", destWh: "BCN-02", pickupDate: "2026-03-10", carrier: "DHL", dock: "E1", vehicleType: "Camión", instructions: "Cargar",
-      lines: [{ sku: "CJ-1", qty: 4, dest: "B01-1", pallet: 100, kg: 1.5 }, { sku: "FS-2", qty: 1, dest: "", pallet: 1, kg: 1 }],
+      lines: [{ sku: "CJ-1", qty: 4, dest: "B01-1", pallet: 100, kg: 1.5 }, { sku: "FS-2", qty: 1, dest: " B01-1 ", pallet: 1, kg: 1 }],
     });
     const { body } = sent("POST", "/api/transfers");
     expect(body).toMatchObject({
       source_warehouse: "w1", target_warehouse: "w2", pickup_at: new Date("2026-03-10T00:00").toISOString(), inbound_dock: "d2", carrier: "DHL", vehicle_type: "Camión", instructions: "Cargar",
-      lines: [{ product: "p1", quantity: 4, target_location: "l3" }, { product: "p2", quantity: 1, target_location: null }],
+      lines: [{ product: "p1", quantity: 4, target_location: "l3" }, { product: "p2", quantity: 1, target_location: "l3" }],
     });
     expect(body!.code).toMatch(/^TR-[0-9a-f]{8}$/);
     expect(writes()).toEqual(["POST /api/transfers", "POST /api/transfers/t9/confirm"]);
@@ -479,9 +528,19 @@ describe("traspasos", () => {
     failing["POST /api/transfers/t9/confirm"] = [409, "Not enough stock"];
     routes["DELETE /api/transfers/t9"] = () => json({}, 204);
     await expect(w.createTransferOrder({
-      originWh: "MAD-01", destWh: "BCN-02", pickupDate: "2026-03-10", carrier: "", dock: "", vehicleType: "", instructions: "", lines: [{ sku: "CJ-1", qty: 4, dest: "", pallet: 1, kg: 1 }],
+      originWh: "MAD-01", destWh: "BCN-02", pickupDate: "2026-03-10", carrier: "", dock: "", vehicleType: "", instructions: "", lines: [{ sku: "CJ-1", qty: 4, dest: "B01-1", pallet: 1, kg: 1 }],
     })).rejects.toThrow();
     expect(writes()).toEqual(["POST /api/transfers", "POST /api/transfers/t9/confirm", "DELETE /api/transfers/t9"]);
+  });
+
+  it("sin ubicación de destino, o con una que no existe, no llama a la API", async () => {
+    const { w } = await fresh();
+    const order = (dest: string) => ({
+      originWh: "MAD-01", destWh: "BCN-02", pickupDate: "2026-03-10", carrier: "", dock: "", vehicleType: "", instructions: "", lines: [{ sku: "CJ-1", qty: 4, dest, pallet: 1, kg: 1 }],
+    });
+    await expect(w.createTransferOrder(order(""))).rejects.toThrow("Elige la ubicación de destino de CJ-1 en BCN-02.");
+    await expect(w.createTransferOrder(order("Z99-9"))).rejects.toThrow("La ubicación Z99-9 de BCN-02");
+    expect(writes()).toEqual([]);
   });
 
   it("rechaza una fecha de recogida que no es una fecha antes de llamar a la API", async () => {
@@ -620,7 +679,7 @@ describe("ajustes y datos legales", () => {
 
   it("un conflicto de versión llega como mensaje y no cambia el estado", async () => {
     const { w } = await fresh();
-    failing["PUT /api/organization-settings"] = [409, "The settings changed since they were loaded."];
+    failing["PUT /api/organization-settings"] = [409, "Los ajustes han cambiado desde que se cargaron."];
     const before = w.getSnapshot();
     await expect(w.saveGeneralSettings({ organizationId: "o1", expectedVersion: 2, settings: edit(w) })).rejects.toThrow("Los datos han cambiado");
     expect(w.getSnapshot()).toBe(before);

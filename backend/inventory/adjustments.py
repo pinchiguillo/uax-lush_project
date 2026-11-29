@@ -5,7 +5,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from alerts.models import Alert, AlertType, Severity
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from organizations.services import audit
 
 from .models import AdjustmentStatus, StockAdjustment, StockItem
@@ -24,7 +24,7 @@ class AdjustmentSvc:
         """Con apply_now (quien propone es responsable del almacén) se aplica en el acto."""
         warehouse = item.location.zone.warehouse
         if delta < 0 and -delta > item.on_hand - item.reserved:
-            raise DomainError("Cannot take more than the unreserved quantity")
+            raise DomainError("No se puede retirar más que la cantidad sin reservar")
         if apply_now:
             # La ubicación se bloquea antes del alta: su KEY SHARE va después del bloqueo, no antes (orden de bloqueos).
             self._stock._lock_locations([item.location_id])
@@ -63,7 +63,7 @@ class AdjustmentSvc:
             .select_related("stock_item__location__zone__warehouse").get(pk=adjustment.pk)
         )
         if locked.status != AdjustmentStatus.PROPOSED:
-            raise DomainError(f"The adjustment is already {locked.status}")
+            raise DomainError(f"El ajuste ya está en estado {status_label(locked.status)}")
         return locked
 
     def _apply(self, adjustment: StockAdjustment, actor, organization, proposed: bool = False) -> StockAdjustment:

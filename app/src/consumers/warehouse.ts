@@ -92,6 +92,9 @@ export const emptyState = () => ({
   shrinkageReasons: { ...config.shrinkageReasons },
   defaultReportMetrics: { serviceLevelTargetPct: config.serviceLevelTargetPct, serviceLevelNote: "" },
   analytics: null as Analytics | null,
+  // Informes llevan su propia carga y error: un fallo de la analítica no debe tapar el resto de la app.
+  analyticsLoading: false,
+  analyticsError: null as string | null,
   legalRequirementsSpec: structuredClone(config.legalRequirementsSpec),
   roleDescriptions: structuredClone(config.roleDescriptions),
   roleLevels: [...config.roleLevels],
@@ -148,20 +151,21 @@ const LISTS: Partial<Record<Group, Partial<Record<keyof RawData, string>>>> = {
   receptions: { receptions: "/api/receptions" },
   transfers: { transfers: "/api/transfers" },
   counts: { counts: "/api/cycle-counts" },
+  movements: { movements: "/api/stock-movements" },
 };
 
-const MOVEMENT_DAYS = 90;
+// Histórico que la app no necesita entero: la API devuelve los abiertos y lo de los últimos 90 días (?since).
+// Los informes van aparte (/api/reports/analytics) y sus periodos no pasan de 90 días; las cifras del
+// panel que cuentan pedidos o recepciones lo dicen en su etiqueta.
+const HISTORY_DAYS = 90;
+const WINDOWED = new Set<Group>(["orders", "receptions", "transfers", "counts", "movements"]);
 
 async function fetchGroup(group: Group): Promise<Partial<RawData>> {
   const entries = Object.entries(LISTS[group] ?? {}) as [keyof RawData, string][];
-  const lists = await Promise.all(entries.map(async ([key, path]) => [key, await api.list(path)] as const));
+  const since = encodeURIComponent(new Date(Date.now() - HISTORY_DAYS * 86400000).toISOString());
+  const lists = await Promise.all(entries.map(async ([key, path]) =>
+    [key, await api.list(WINDOWED.has(group) ? `${path}?since=${since}` : path)] as const));
   const found: Record<string, unknown> = Object.fromEntries(lists);
-  if (group === "movements") {
-    // Salen del más reciente al más antiguo: se corta al pasar la ventana.
-    const since = Date.now() - MOVEMENT_DAYS * 86400000;
-    const rows = await api.list<RawData["movements"][number]>("/api/stock-movements", { until: (m) => new Date(m.occurred_at).getTime() < since });
-    found.movements = rows.filter((m) => new Date(m.occurred_at).getTime() >= since);
-  }
   if (group === "people") {
     found.members = await api.list("/api/members");
     // Solo la administración ve las invitaciones: para el resto no hay ninguna que mostrar.
@@ -189,12 +193,25 @@ function publish() {
 // Pide los grupos en paralelo. Si la organización cambia mientras tanto, la respuesta es de otra y se descarta.
 async function refresh(groups: readonly Group[]) {
   const started = sessionConsumer.epoch;
-  // El stock apunta a productos, lotes y ubicaciones: se piden juntos para que el adaptador no encuentre referencias huérfanas.
-  const wanted = groups.includes("stock") ? [...new Set<Group>([...groups, "catalog", "layout"])] : groups;
-  const parts = await Promise.all(wanted.map(fetchGroup));
+  // Solo lo descargado: el resto de `raw` puede haberlo actualizado otro refresco mientras tanto.
+  const fetched: Partial<RawData> = Object.assign({}, ...(await Promise.all(groups.map(fetchGroup))));
+  // El stock apunta a productos, lotes y ubicaciones: si trae alguno que no conocemos (un lote recién
+  // recibido), se piden también catálogo o almacenes, para que el adaptador no encuentre huérfanos.
+  const extra = groups.includes("stock") ? missingGroups({ ...raw, ...fetched }).filter((group) => !groups.includes(group)) : [];
+  if (extra.length) Object.assign(fetched, ...(await Promise.all(extra.map(fetchGroup))));
   if (started !== sessionConsumer.epoch) return;
-  Object.assign(raw, ...parts);
+  Object.assign(raw, fetched);
   publish();
+}
+
+function missingGroups(data: RawData): Group[] {
+  const ids = (rows: { uuid: string }[]) => new Set(rows.map((row) => row.uuid));
+  const products = ids(data.products), lots = ids(data.lots), locations = ids(data.locations), warehouses = ids(data.warehouses);
+  const catalog = data.stockItems.some((s) => !products.has(s.product) || (s.lot !== null && !lots.has(s.lot)))
+    || data.stockPolicies.some((p) => !products.has(p.product)) || data.lotAssignments.some((a) => !lots.has(a.lot));
+  const layout = data.stockItems.some((s) => !locations.has(s.location))
+    || data.stockPolicies.some((p) => !warehouses.has(p.warehouse)) || data.lotAssignments.some((a) => !warehouses.has(a.warehouse));
+  return [...(catalog ? ["catalog" as const] : []), ...(layout ? ["layout" as const] : [])];
 }
 
 // --- Búsquedas en los datos en bruto ---
@@ -220,6 +237,12 @@ const stockItemAt = (warehouse: string, sku: string, location: string) => {
   return need(stockOf(productBySku(sku).uuid, w.uuid, locationAt(warehouse, location).uuid), `Las existencias de ${sku} en ${location}`);
 };
 const post = <T = unknown>(path: string, body?: unknown) => api.request<T>("POST", path, body ?? {});
+// La API rechaza un ajuste sin justificación con un 400 en inglés: se pide antes, en español.
+const justification = (note?: string) => {
+  const text = note?.trim() ?? "";
+  if (!text) throw Error("Indica el motivo del ajuste.");
+  return text;
+};
 const newCode = (prefix: string) => `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
 
 export function canManageGeneralSettings(state: WarehouseState, auth = sessionConsumer.getSnapshot()) {
@@ -255,11 +278,13 @@ export const warehouseConsumer = {
     const started = sessionConsumer.epoch;
     const mine = ++analyticsRequest;
     const current = () => started === sessionConsumer.epoch && mine === analyticsRequest;
+    // Se vacía al pedir: si no, se verían las cifras del periodo anterior como si fueran del nuevo.
+    emit({ ...snapshot, analytics: null, analyticsLoading: true, analyticsError: null });
     try {
       const raw = await api.request<RawAnalytics>("GET", `/api/reports/analytics?days=${days}${warehouse ? `&warehouse=${warehouse}` : ""}`);
-      if (current()) emit({ ...snapshot, analytics: toAnalytics(raw) });
+      if (current()) emit({ ...snapshot, analytics: toAnalytics(raw), analyticsLoading: false });
     } catch (error) {
-      if (current()) emit({ ...snapshot, error: error instanceof Error ? error.message : "No se pudieron cargar los informes." });
+      if (current()) emit({ ...snapshot, analyticsLoading: false, analyticsError: error instanceof Error ? error.message : "No se pudieron cargar los informes." });
     }
   },
   async load() {
@@ -284,11 +309,11 @@ export const warehouseConsumer = {
     note: string;
   }) {
     const item = stockItemAt(input.warehouse, input.sku, input.location);
-    await post("/api/stock-adjustments", { stock_item: item.uuid, delta: input.qty, reason: "OTHER", justification: input.note });
+    await post("/api/stock-adjustments", { stock_item: item.uuid, delta: input.qty, reason: "OTHER", justification: justification(input.note) });
     await refresh(["stock", "movements"]);
   },
 
-  // Cuatro pasos (categoría, producto, política y entrada) que la API no ofrece juntos: si uno falla, quedan hechos los anteriores.
+  // Una sola petición: la API valida todas las filas y da de alta categoría, producto, política y entrada, todo o nada.
   async createOrImportItems(
     entries: {
       sku: string;
@@ -303,30 +328,14 @@ export const warehouseConsumer = {
   ) {
     if (!Array.isArray(entries) || !entries.length) throw Error("Introduce una lista de artículos.");
     if (entries.some((entry) => typeof entry !== "object" || entry === null)) throw Error("Cada artículo debe ser un objeto.");
-    try {
-      for (const entry of entries) {
-        const warehouse = warehouseByCode(entry.warehouse);
-        const location = locationAt(entry.warehouse, entry.loc.trim());
-        const sku = entry.sku.trim();
-        let product = raw.products.find((p) => p.sku === sku);
-        if (product && raw.stockPolicies.some((p) => p.product === product!.uuid && p.warehouse === warehouse.uuid))
-          throw Error(`El SKU ${sku} ya existe en ${entry.warehouse}.`);
-        if (!product) {
-          const name = entry.cat.trim();
-          const category = raw.categories.find((c) => c.name.toLowerCase() === name.toLowerCase())
-            ?? await post<RawData["categories"][number]>("/api/categories", { name });
-          if (!raw.categories.includes(category)) raw.categories.push(category);
-          product = await post<RawData["products"][number]>("/api/products", {
-            sku, name: entry.name.trim(), category: category.uuid, ...(entry.unitCost !== undefined && { unit_cost: entry.unitCost }),
-          });
-          raw.products.push(product);
-        }
-        await post("/api/stock-policies", { product: product.uuid, warehouse: warehouse.uuid, min_qty: entry.min, max_qty: Math.max(entry.min, entry.disp) });
-        if (entry.disp > 0) await post("/api/stock-movements/entries", { warehouse: warehouse.uuid, sku, quantity: entry.disp, location: location.uuid, reference: "Alta de artículo" });
-      }
-    } finally {
-      await refresh(["catalog", "stock", "movements"]);
-    }
+    // La ubicación visible (A01-1) se completa con el almacén: su código en la API es <almacén>-A01-1.
+    const items = entries.map((e) => ({
+      sku: e.sku, name: e.name ?? "", category: e.cat ?? "", warehouse: e.warehouse,
+      location: typeof e.loc === "string" ? `${e.warehouse}-${e.loc.trim()}` : e.loc,
+      quantity: e.disp, min_qty: e.min, ...(e.unitCost !== undefined && { unit_cost: e.unitCost }),
+    }));
+    await post("/api/stock-items/import", { items });
+    await refresh(["catalog", "stock", "movements"]);
   },
 
   async registerMovement(input: {
@@ -339,6 +348,7 @@ export const warehouseConsumer = {
     note?: string;
   }) {
     if (input.type === "Traspaso") throw Error("Crea el traspaso desde el formulario de origen y destino.");
+    if (input.type === "Ajuste") justification(input.note);
     const warehouse = warehouseByCode(input.warehouse);
     const reference = (input.note ?? "").slice(0, 60);
     if (input.type === "Recepción")
@@ -346,7 +356,7 @@ export const warehouseConsumer = {
     else if (input.type === "Expedición")
       await post("/api/stock-movements/exits", { warehouse: warehouse.uuid, sku: input.sku, quantity: Math.abs(input.qty), reference });
     else if (input.type === "Ajuste")
-      await post("/api/stock-adjustments", { stock_item: stockItemAt(input.warehouse, input.sku, input.origin).uuid, delta: input.qty, reason: "OTHER", justification: input.note ?? "" });
+      await post("/api/stock-adjustments", { stock_item: stockItemAt(input.warehouse, input.sku, input.origin).uuid, delta: input.qty, reason: "OTHER", justification: justification(input.note) });
     else
       await post(`/api/stock-items/${stockItemAt(input.warehouse, input.sku, input.origin).uuid}/relocate`, { to_location: locationAt(input.warehouse, input.destination).uuid, quantity: Math.abs(input.qty) });
     await refresh(["stock", "movements"]);
@@ -422,7 +432,8 @@ export const warehouseConsumer = {
       putaway_location: need(line.putaway_location ?? stockOf(line.product, reception.warehouse)?.location, "La ubicación de destino"),
     }));
     await post(`/api/receptions/${id}/confirm`, { lines });
-    await refresh(["receptions", "stock", "movements"]);
+    // catalog: la recepción puede rellenar la caducidad de un lote que ya existía.
+    await refresh(["catalog", "receptions", "stock", "movements"]);
   },
 
   async reportReceiptIncident(id: string, reason: string) {
@@ -475,14 +486,16 @@ export const warehouseConsumer = {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.pickupDate)) throw Error("Indica una fecha de recogida válida.");
     const origin = warehouseByCode(input.originWh);
     const destination = warehouseByCode(input.destWh);
+    // Si el destino aún no tiene el SKU no hay ubicación sugerida, y la API exige una por línea.
+    const targets = input.lines.map((l) => {
+      if (!l.dest.trim()) throw Error(`Elige la ubicación de destino de ${l.sku} en ${input.destWh}.`);
+      return locationAt(input.destWh, l.dest.trim()).uuid;
+    });
     const created = await post<{ uuid: string }>("/api/transfers", {
       code: newCode("TR"), source_warehouse: origin.uuid, target_warehouse: destination.uuid,
       pickup_at: new Date(`${input.pickupDate}T00:00`).toISOString(), inbound_dock: dockId(destination.uuid, input.dock),
       carrier: input.carrier, vehicle_type: input.vehicleType, instructions: input.instructions,
-      lines: input.lines.map((l) => ({
-        product: productBySku(l.sku).uuid, quantity: l.qty,
-        target_location: raw.locations.find((loc) => loc.code === `${input.destWh}-${l.dest}`)?.uuid ?? null,
-      })),
+      lines: input.lines.map((l, i) => ({ product: productBySku(l.sku).uuid, quantity: l.qty, target_location: targets[i] })),
     });
     try {
       // Confirmar reserva el stock de origen; si no hay existencias, el borrador no debe quedarse en el servidor.

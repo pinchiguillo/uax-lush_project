@@ -165,7 +165,7 @@ export function Dashboard() {
           warning={occAlert > 0}
         />
         <Kpi
-          label="Expediciones registradas"
+          label="Expediciones registradas (90 días)"
           value={`${rows.reduce((n, w) => n + w.shipped, 0)}`}
           note={`${late} con retraso`}
           warning={late > 0}
@@ -250,9 +250,9 @@ export function Dashboard() {
                 {[
                   "Almacén",
                   "Ocupación",
-                  "Expediciones registradas",
+                  "Expediciones registradas (90 días)",
                   "Con retraso",
-                  "Recepciones confirmadas",
+                  "Recepciones confirmadas (90 días)",
                   "Bajo mínimo",
                   "Sin stock",
                   "Acciones",

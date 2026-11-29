@@ -65,11 +65,13 @@ export function Movements() {
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const [whSel, setWhSel] = useState(() => resolveWarehouse(warehouses, scope));
+  const [movementType, setMovementType] = useState<string>(movementTypes[0] ?? "");
   const [localAdjustModal, setLocalAdjustModal] = useState(false);
   const adjustModal = localAdjustModal || requestedAction === "adjust";
   const setAdjustModal = (next: boolean) => {
     setLocalAdjustModal(next);
-    if (!next) setFormError("");
+    // Al reabrir, el formulario empieza de cero (antes lo hacía el defaultValue del select).
+    if (!next) { setFormError(""); setMovementType(movementTypes[0] ?? ""); }
     if (!next && params.has("action")) {
       const nextParams = new URLSearchParams(params);
       nextParams.delete("action");
@@ -476,7 +478,7 @@ export function Movements() {
           >
             <label className="form-field">
               Tipo de operación
-              <select name="type" defaultValue={movementTypes[0] ?? ""} onChange={(event) => { if (event.target.value === "Traspaso") navigate(`/transfers/new?warehouse=${resolveWarehouse(warehouses, scope)}`); }}>
+              <select name="type" value={movementType} onChange={(event) => { setMovementType(event.target.value); if (event.target.value === "Traspaso") navigate(`/transfers/new?warehouse=${resolveWarehouse(warehouses, scope)}`); }}>
                 {movementTypes.map((type) => <option key={type}>{type}</option>)}
               </select>
             </label>
@@ -528,10 +530,11 @@ export function Movements() {
               <small>Usa una cantidad negativa para salidas o mermas.</small>
             </label>
             <label className="form-field">
-              Motivo / Observaciones
+              {movementType === "Ajuste" ? "Motivo del ajuste" : "Motivo / Observaciones"}
               <textarea
                 name="note"
-                placeholder="Detalla el motivo si se trata de un ajuste de stock"
+                required={movementType === "Ajuste"}
+                placeholder={movementType === "Ajuste" ? "Obligatorio: explica por qué se ajusta el stock" : "Observaciones opcionales"}
               />
             </label>
             {formError && <p role="alert" className="danger">{formError}</p>}

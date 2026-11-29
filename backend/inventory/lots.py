@@ -3,10 +3,8 @@
 Orden de bloqueo: retenciones, después ubicaciones, después filas de stock (por pk), después las
 filas nuevas y, la última, la auditoría. Es el mismo que usa la ola de picking.
 """
-from datetime import date
 
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 
 from catalog.models import Lot
@@ -48,7 +46,7 @@ class LotSvc:
     def release(self, assignment: LotAssignment, actor) -> LotAssignment:
         locked = LotAssignment.objects.select_for_update(of=("self",)).get(pk=assignment.pk)
         if locked.released_at is not None:
-            raise DomainError("The hold is already released")
+            raise DomainError("La retención ya está liberada")
         item = self._lock_items(StockItem.objects.filter(pk=locked.stock_item_id))[0]
         self._free([locked], {item.pk: item})
         warehouse = item.location.zone.warehouse
@@ -85,7 +83,7 @@ class LotSvc:
         items = self._lock_lot(lot, warehouse)
         # Lo reservado por pedidos o traspasos no se puede retirar: antes hay que deshacer esas reservas.
         if any(item.reserved > 0 for item in items):
-            raise DomainError("The lot has units reserved by orders or transfers")
+            raise DomainError("El lote tiene unidades reservadas por pedidos o traspasos")
         for item in items:
             if item.on_hand == 0:
                 continue
@@ -102,18 +100,14 @@ class LotSvc:
 
     # -------------------------------------------------------------- auxiliares
     def _hold(self, candidates, action, actor, pick=lambda rows: rows) -> list[LotAssignment]:
-        today = date.today()
-        candidates = candidates.sellable().filter(
-            Q(lot__expires_at__isnull=True) | Q(lot__expires_at__gte=today)
-        )
-        locked = self._lock_items(candidates)
+        locked = self._lock_items(candidates.sellable())
         # Se mira con las filas ya bloqueadas: una retención creada por otra petición ya está confirmada.
         held = set(LotAssignment.objects.filter(
             stock_item__in=locked, released_at__isnull=True).values_list("stock_item_id", flat=True))
         free = [i for i in locked if i.pk not in held and i.available > 0]
         chosen = pick(free)
         if not chosen:
-            raise DomainError("There is no available stock to hold")
+            raise DomainError("No hay existencias disponibles que retener")
         holds = []
         for item in chosen:
             quantity = item.available
@@ -135,7 +129,7 @@ class LotSvc:
         )
         items = self._lock_items(StockItem.objects.in_warehouse(warehouse.pk).filter(lot=lot))
         if not items:
-            raise DomainError("The lot has no stock in the warehouse")
+            raise DomainError("El lote no tiene existencias en el almacén")
         self._free(holds, {i.pk: i for i in items})
         return items
 

@@ -22,16 +22,16 @@ class Warehouse(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["organization", "code"], name="warehouse_code_unique_per_org",
-                violation_error_message="A warehouse with this code already exists in the organization."),
+                violation_error_message="Ya existe un almacén con este código en la organización."),
             models.CheckConstraint(
                 condition=Q(occupancy_warning_pct__gte=0, occupancy_warning_pct__lte=100),
                 name="warehouse_occupancy_pct_range",
-                violation_error_message="The occupancy warning must be between 0 and 100.",
+                violation_error_message="El aviso de ocupación debe estar entre 0 y 100.",
             ),
             models.CheckConstraint(
                 condition=Q(expiry_critical_days__lte=models.F("expiry_warning_days")),
                 name="warehouse_expiry_critical_within_warning",
-                violation_error_message="The critical expiry days cannot exceed the warning days.",
+                violation_error_message="Los días críticos de caducidad no pueden superar los de aviso.",
             ),
         ]
 
@@ -57,7 +57,7 @@ class Zone(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "name"], name="zone_name_unique_per_warehouse",
-                violation_error_message="This warehouse already has a zone with this name."),
+                violation_error_message="Este almacén ya tiene una zona con este nombre."),
         ]
 
     def __str__(self) -> str:
@@ -90,17 +90,17 @@ class Location(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["organization", "code"], name="location_code_unique_per_org",
-                violation_error_message="A location with this code already exists in the organization."),
+                violation_error_message="Ya existe una ubicación con este código en la organización."),
             # Regla de negocio del UC-12: un bloqueo siempre tiene un motivo.
             models.CheckConstraint(
                 condition=Q(status="AVAILABLE") | ~Q(block_reason=""),
                 name="location_block_needs_reason",
-                violation_error_message="A blocked location needs a reason.",
+                violation_error_message="Una ubicación bloqueada necesita un motivo.",
             ),
             models.CheckConstraint(condition=Q(max_weight_kg__gt=0), name="location_weight_positive",
-                violation_error_message="The maximum weight must be greater than zero."),
+                violation_error_message="El peso máximo debe ser mayor que cero."),
             models.CheckConstraint(condition=Q(volume_m3__gt=0), name="location_volume_positive",
-                violation_error_message="The volume must be greater than zero."),
+                violation_error_message="El volumen debe ser mayor que cero."),
         ]
 
     def __str__(self) -> str:
@@ -122,7 +122,7 @@ class Location(models.Model):
 
     def block(self, reason: str, actor) -> None:
         if not reason.strip():
-            raise ValueError("A block needs a reason")
+            raise ValueError("Un bloqueo necesita un motivo")
         self.status = LocationStatus.BLOCKED
         self.block_reason = reason.strip()
         self.blocked_by = actor
@@ -149,7 +149,7 @@ class Dock(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "code"], name="dock_code_unique_per_warehouse",
-                violation_error_message="This warehouse already has a dock with this code."),
+                violation_error_message="Este almacén ya tiene un muelle con este código."),
         ]
 
     def __str__(self) -> str:

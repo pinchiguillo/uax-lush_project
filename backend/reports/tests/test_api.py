@@ -96,6 +96,13 @@ class DashboardTests(APITestCase):
         self.assertEqual(
             [w["occupancy_pct"] for w in self.get(self.admin, f"?warehouse={empty.uuid}").json()["warehouses"]], [0])
 
+    def test_a_product_with_only_expired_stock_counts_as_out_of_stock(self):
+        p = make_product("P", self.org)
+        self.stock(self.l1, p, "50", make_lot(p, "L1", timezone.localdate() - timedelta(days=1)))
+        StockPolicy.objects.create(product=p, warehouse=self.w1, min_qty=D("5"), max_qty=D("9"))
+        body = self.get(self.viewer).json()
+        self.assertEqual((body["below_min"], body["out_of_stock"]), (1, 1))
+
     def test_dashboard_is_cached_per_member(self):
         p = make_product("P", self.org, unit_cost=D("1"))
         self.stock(self.l1, p, "1")

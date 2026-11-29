@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from inventory.lots import LotSvc
 from inventory.models import StockItem
 from inventory.services import StockSvc
@@ -27,10 +27,10 @@ class OrderService:
             .filter(uuid__in=wanted, warehouse=warehouse).order_by("pk")
         )
         if len(orders) != len(wanted):
-            raise DomainError("Some orders do not exist in the warehouse")
+            raise DomainError("Algunos pedidos no existen en el almacén")
         not_pending = [str(o.uuid) for o in orders if o.status != OrderStatus.PENDING]
         if not_pending:
-            raise DomainError(f"Orders not PENDING: {not_pending}")
+            raise DomainError(f"Pedidos que no están PENDING: {not_pending}")
         lines = list(OrderLine.objects.filter(order__in=orders).select_related("product").order_by("order_id", "pk"))
         # Las retenciones de lote de esos productos van antes que las ubicaciones (orden de bloqueo)
         # y se liberan una vez bloqueadas, para que la ola pueda reservar esas unidades.
@@ -54,10 +54,10 @@ class OrderService:
         lines = {str(line.uuid): line for line in locked.lines.all()}
         unknown = sorted(picked.keys() - lines.keys())
         if unknown:
-            raise DomainError(f"Unknown lines: {unknown}")
+            raise DomainError(f"Líneas desconocidas: {unknown}")
         for key, qty in picked.items():
             if not 0 <= qty <= lines[key].quantity:
-                raise DomainError(f"Line {key}: the picked quantity must be between 0 and {lines[key].quantity}")
+                raise DomainError(f"Línea {key}: la cantidad preparada debe estar entre 0 y {lines[key].quantity}")
             lines[key].picked_qty = qty
         OrderLine.objects.bulk_update(lines.values(), ["picked_qty"])
         return self._finish(locked, OrderStatus.PICKING, "order.picking", actor)
@@ -66,7 +66,7 @@ class OrderService:
     def pack(self, order: Order, actor) -> Order:
         locked = self._locked(order, OrderStatus.PICKING)
         if not locked.ready_for_dispatch():
-            raise DomainError("Every line must be fully picked before packing")
+            raise DomainError("Todas las líneas deben estar preparadas del todo antes de embalar")
         locked.lines.update(packed=True)
         return self._finish(locked, OrderStatus.PACKED, "order.pack", actor)
 
@@ -104,7 +104,7 @@ class OrderService:
             Order.objects.select_for_update(of=("self",)).select_related("warehouse", "organization").get(pk=order.pk)
         )
         if locked.status not in expected:
-            raise DomainError(f"The order is {locked.status}, not {' or '.join(expected)}")
+            raise DomainError(f"El pedido está en estado {status_label(locked.status)}, no {' o '.join(map(status_label, expected))}")
         return locked
 
     @staticmethod

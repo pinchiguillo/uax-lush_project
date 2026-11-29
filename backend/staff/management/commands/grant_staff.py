@@ -24,7 +24,7 @@ class Command(BaseCommand):
         lookup = Q(email__iexact=user) if "@" in user else Q(username=user)
         matches = list(User.objects.filter(lookup)[:2])
         if len(matches) != 1:
-            raise CommandError(f"Expected one user for {user!r}, found {len(matches) or 'none'}.")
+            raise CommandError(f"Se esperaba un usuario para {user!r} y hay {len(matches) or 'ninguno'}.")
         target = matches[0]
         group, _ = Group.objects.get_or_create(name=f"staff:{role}")
         has_role = target.groups.filter(pk=group.pk).exists()

@@ -2,13 +2,14 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
-from common.api import DocumentSerializer, OrgViewSet, UuidRelatedField, UuidSerializer
+from common.api import DocumentSerializer, OrgViewSet, RecentMixin, UuidRelatedField, UuidSerializer
 from common.errors import DomainError
 from common.permissions import require_role
 from organizations.models import OrgRole
@@ -70,8 +71,11 @@ class IncidentSerializer(serializers.Serializer):
     reason = serializers.CharField()
 
 
-class ReceptionViewSet(OrgViewSet):
+class ReceptionViewSet(RecentMixin, OrgViewSet):
     write_role = OrgRole.OPERATOR
+    # ?since: las pendientes y con incidencia, y las previstas o recibidas desde esa fecha.
+    recent_fields = ("expected_at", "received_at")
+    open_q = ~Q(status=ReceptionStatus.RECEIVED)
     queryset = Reception.objects.select_related("warehouse", "dock").prefetch_related("lines").order_by("-id")
     serializer_class = ReceptionSerializer
 
@@ -81,7 +85,7 @@ class ReceptionViewSet(OrgViewSet):
         with transaction.atomic():
             locked = Reception.objects.select_for_update(of=("self",)).get(pk=instance.pk)
             if locked.status != ReceptionStatus.EXPECTED:
-                raise DomainError("Only an expected reception can be deleted")
+                raise DomainError("Solo se puede borrar una recepción prevista")
             super().perform_destroy(locked)
 
     @extend_schema(request=ConfirmSerializer, responses={200: ReceptionSerializer})

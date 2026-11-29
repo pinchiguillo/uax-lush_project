@@ -48,14 +48,14 @@ def uuid_param(request, name: str) -> UUID | None:
     try:
         return UUID(value)
     except ValueError:
-        raise serializers.ValidationError({name: ["Must be a valid UUID."]}) from None
+        raise serializers.ValidationError({name: ["Debe ser un UUID válido."]}) from None
 
 
 def text_param(request, name: str) -> str:
     """Un filtro de texto ?name=...; un NUL (%00) es un 400 y no un DataError (500) de Postgres."""
     value = request.query_params.get(name, "").strip()
     if "\x00" in value:
-        raise serializers.ValidationError({name: ["Contains a null character."]})
+        raise serializers.ValidationError({name: ["Contiene un carácter nulo."]})
     return value
 
 
@@ -114,7 +114,7 @@ class MeView(BackofficeView):
         prefs = StaffPreferences.objects.filter(user=request.user).first() or StaffPreferences(user=request.user)
         body = request.data if isinstance(request.data, dict) else None
         if body is None:
-            raise serializers.ValidationError({"preferences": ["Send an object."]})
+            raise serializers.ValidationError({"preferences": ["Envía un objeto."]})
         serializer = BackofficePreferencesSerializer(prefs, data=body.get("preferences", {}), partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()

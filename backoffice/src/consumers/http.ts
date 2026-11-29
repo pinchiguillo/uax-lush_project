@@ -5,24 +5,7 @@ const BASE = `${API_URL}/api/backoffice`;
 
 const PAGE = 200;
 // backend/common/api.py: la transacción se deshizo entera y repetirla es seguro.
-const COLLISION = "The operation collided with another one; retry it.";
-
-/* Frases del servidor (en inglés) que se conocen y se muestran en castellano. */
-const KNOWN: [RegExp, string][] = [
-  [/^An organization with this CIF already exists\.$/, "Ya existe una organización con este CIF."],
-  [/^They use \d+ \w+ and this plan allows/, "El plan elegido no cubre el uso actual de la organización."],
-  [/^Choose an account manager different/, "Elige un gestor distinto del actual."],
-  [/^There is already a pending transfer\.$/, "Ya hay un traspaso pendiente."],
-  [/^There is no pending transfer\.$/, "No hay ningún traspaso pendiente."],
-  [/^This person is Estiba staff/, "Esta persona es del equipo de Estiba: su acceso no se gestiona aquí."],
-  [/^The person has no two-step verification enabled\.$/, "No tiene la verificación en dos pasos activa."],
-  [/^The person is blocked\.$/, "La persona ya está bloqueada."],
-  [/^The person is not blocked\.$/, "La persona no está bloqueada."],
-  [/^This person has no account in the user pool\.$/, "Esta persona no tiene cuenta en Cognito."],
-  [/^This invoice has no automatic retries left\.$/, "Esta factura ya no tiene reintentos automáticos."],
-  [/^The support session is over\.$/, "La sesión de soporte ha terminado."],
-  [/^The billing details changed meanwhile/, "Otra persona ha cambiado estos datos mientras tanto. Recárgalos y vuelve a intentarlo."],
-];
+const COLLISION = "La operación ha chocado con otra; vuelve a intentarla.";
 
 const BY_STATUS: Record<number, string> = {
   0: "No hay conexión con la API.",
@@ -33,8 +16,6 @@ const BY_STATUS: Record<number, string> = {
   501: "No se ha cobrado nada: todavía no hay pasarela de pagos.",
   503: "Cognito no ha respondido y no se ha cambiado nada. Inténtalo más tarde.",
 };
-
-const known = (text: string) => KNOWN.find(([re]) => re.test(text))?.[1];
 
 export class ApiError extends Error {
   status: number;
@@ -48,11 +29,11 @@ export class ApiError extends Error {
   constructor(status: number, serverDetail = "", fields: Record<string, string[]> = {}) {
     const first = Object.values(fields)[0]?.[0] ?? "";
     const text = serverDetail || first;
+    // El servidor ya responde en castellano: sus mensajes de negocio (400, 403 y 409) salen tal cual.
     const detail =
-      known(text) ??
-      (status === 400 && text
+      [400, 403, 409].includes(status) && text
         ? text
-        : (BY_STATUS[status] ?? "El servidor ha fallado. Inténtalo más tarde."));
+        : (BY_STATUS[status] ?? "El servidor ha fallado. Inténtalo más tarde.");
     super(detail);
     this.name = "ApiError";
     this.status = status;
@@ -72,7 +53,7 @@ export function fieldErrors<K extends string>(
   const out: Partial<Record<K, string>> = {};
   for (const [name, messages] of Object.entries(error.fields)) {
     const target = map[name];
-    if (target && messages[0]) out[target] = known(messages[0]) ?? messages[0];
+    if (target && messages[0]) out[target] = messages[0];
   }
   return Object.keys(out).length ? out : null;
 }

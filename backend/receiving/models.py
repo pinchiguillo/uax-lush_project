@@ -37,7 +37,7 @@ class Reception(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "code"], name="reception_code_unique_per_warehouse",
-                violation_error_message="A reception with this code already exists in the warehouse."),
+                violation_error_message="Ya existe una recepción con este código en el almacén."),
         ]
 
     def __str__(self) -> str:

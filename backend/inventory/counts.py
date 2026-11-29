@@ -4,7 +4,7 @@ from decimal import Decimal
 from django.db import transaction
 
 from alerts.models import Alert, AlertType, Severity
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from organizations.services import audit
 from warehouses.models import Location
 
@@ -24,7 +24,7 @@ class CountSvc:
         otro recuento vivo las cubre: dos recuentos vivos aplicarían dos veces la misma corrección.
         """
         if zone is not None and zone.warehouse_id != warehouse.pk:
-            raise DomainError("The zone is not in the warehouse")
+            raise DomainError("La zona no está en el almacén")
         scope = {"zone": zone} if zone is not None else {"aisle": aisle}
         count = CycleCount.objects.create(warehouse=warehouse, code=code, **scope)
         locations = Location.objects.filter(zone__warehouse=warehouse, **scope)
@@ -32,7 +32,7 @@ class CountSvc:
         if CountLine.objects.filter(
             location__in=locked, count__status__in=[CountStatus.OPEN, CountStatus.PENDING_APPROVAL]
         ).exclude(count=count).exists():
-            raise DomainError("Another open count already covers some of these locations")
+            raise DomainError("Otro recuento abierto ya cubre algunas de estas ubicaciones")
         items = StockItem.objects.filter(location__in=locations).order_by("pk")
         lines = [
             CountLine(count=count, location_id=i.location_id, product_id=i.product_id, lot_id=i.lot_id,
@@ -40,7 +40,7 @@ class CountSvc:
             for i in items
         ]
         if not lines:
-            raise DomainError("There is no stock in the scope of the count")
+            raise DomainError("No hay existencias en el alcance del recuento")
         CountLine.objects.bulk_create(lines)
         audit("count.start", count, actor, warehouse.organization, warehouse_id=warehouse.pk)
         return count
@@ -52,7 +52,7 @@ class CountSvc:
         known = {str(line.uuid) for line in lines}
         missing, unknown = sorted(known - quantities.keys()), sorted(quantities.keys() - known)
         if missing or unknown:
-            raise DomainError(f"Missing lines: {missing}. Unknown lines: {unknown}")
+            raise DomainError(f"Faltan líneas: {missing}. Líneas desconocidas: {unknown}")
         for line in lines:
             line.counted_qty = quantities[str(line.uuid)]
         CountLine.objects.bulk_update(lines, ["counted_qty"])
@@ -120,7 +120,7 @@ class CountSvc:
             .select_related("warehouse__organization", "zone").get(pk=count.pk)
         )
         if locked.status != expected:
-            raise DomainError(f"The count is {locked.status}, not {expected}")
+            raise DomainError(f"El recuento está en estado {status_label(locked.status)}, no {status_label(expected)}")
         return locked
 
     @staticmethod

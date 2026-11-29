@@ -23,7 +23,10 @@ class StockStatus(models.TextChoices):
 class StockItemQuerySet(models.QuerySet):
     def sellable(self):
         """Stock que se puede prometer a un pedido."""
-        return self.filter(status=StockStatus.AVAILABLE, location__status="AVAILABLE")
+        # Un lote caducado no se vende; el que caduca hoy todavía sí.
+        return self.filter(status=StockStatus.AVAILABLE, location__status="AVAILABLE").exclude(
+            lot__expires_at__lt=timezone.localdate()
+        )
 
     def in_warehouse(self, warehouse_id):
         return self.filter(location__zone__warehouse_id=warehouse_id)
@@ -69,6 +72,9 @@ class StockItem(models.Model):
     def available(self) -> Decimal:
         if self.status != StockStatus.AVAILABLE or self.location.is_blocked:
             return ZERO
+        # Igual que sellable(): así la API, el reserve del modelo y las salidas dicen lo mismo.
+        if self.lot_id and self.lot.expires_at and self.lot.expires_at < timezone.localdate():
+            return ZERO
         return self.on_hand - self.reserved
 
     # Estos métodos cambian el objeto en memoria. StockSvc lo guarda dentro de una transacción.
@@ -79,26 +85,26 @@ class StockItem(models.Model):
     def decrease(self, quantity: Decimal) -> None:
         self._check_positive(quantity)
         if quantity > self.on_hand - self.reserved:
-            raise DomainError("Cannot take more than the unreserved quantity")
+            raise DomainError("No se puede retirar más que la cantidad sin reservar")
         self.on_hand -= quantity
 
     def reserve(self, quantity: Decimal) -> None:
         self._check_positive(quantity)
         if quantity > self.available:
-            raise DomainError("Cannot reserve more than the available quantity")
+            raise DomainError("No se puede reservar más que la cantidad disponible")
         self.reserved += quantity
 
     def release(self, quantity: Decimal) -> None:
         self._check_positive(quantity)
         if quantity > self.reserved:
-            raise DomainError("Cannot release more than the reserved quantity")
+            raise DomainError("No se puede liberar más que la cantidad reservada")
         self.reserved -= quantity
 
     @staticmethod
     def _check_positive(quantity: Decimal) -> None:
         # Una cantidad negativa convertiría un aumento en una disminución y se saltaría las comprobaciones.
         if quantity <= 0:
-            raise DomainError("The quantity must be greater than zero")
+            raise DomainError("La cantidad debe ser mayor que cero")
 
 
 class StockPolicy(models.Model):
@@ -111,11 +117,11 @@ class StockPolicy(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["product", "warehouse"], name="stockpolicy_unique_pair",
-                violation_error_message="This product already has a stock policy in this warehouse."),
+                violation_error_message="Este producto ya tiene una política de stock en este almacén."),
             models.CheckConstraint(condition=Q(min_qty__gte=0), name="stockpolicy_min_not_negative",
-                violation_error_message="The minimum quantity cannot be negative."),
+                violation_error_message="La cantidad mínima no puede ser negativa."),
             models.CheckConstraint(condition=Q(max_qty__gte=F("min_qty")), name="stockpolicy_max_not_below_min",
-                violation_error_message="The maximum quantity cannot be below the minimum."),
+                violation_error_message="La cantidad máxima no puede ser inferior a la mínima."),
         ]
 
     def is_below_min(self, quantity: Decimal) -> bool:
@@ -216,9 +222,9 @@ class StockAdjustment(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=~Q(delta=0), name="adjustment_delta_not_zero",
-                violation_error_message="The adjustment cannot be zero."),
+                violation_error_message="El ajuste no puede ser cero."),
             models.CheckConstraint(condition=~Q(justification=""), name="adjustment_justification_not_blank",
-                violation_error_message="The adjustment needs a justification."),
+                violation_error_message="El ajuste necesita una justificación."),
         ]
 
 
@@ -235,10 +241,10 @@ class LotAssignment(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=Q(quantity__gt=0), name="lotassignment_quantity_positive",
-                violation_error_message="The quantity must be greater than zero."),
+                violation_error_message="La cantidad debe ser mayor que cero."),
             models.UniqueConstraint(
                 fields=["stock_item"], condition=Q(released_at__isnull=True), name="lotassignment_one_open_per_item",
-                violation_error_message="The stock row already has an open hold.",
+                violation_error_message="La fila de existencias ya tiene una retención abierta.",
             ),
         ]
 
@@ -272,11 +278,11 @@ class CycleCount(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "code"], name="cyclecount_code_unique_per_warehouse",
-                violation_error_message="A count with this code already exists in the warehouse."),
+                violation_error_message="Ya existe un recuento con este código en el almacén."),
             models.CheckConstraint(
                 condition=(Q(zone__isnull=False) & Q(aisle="")) | (Q(zone__isnull=True) & ~Q(aisle="")),
                 name="cyclecount_zone_xor_aisle",
-                violation_error_message="Provide exactly one of zone or aisle.",
+                violation_error_message="Indica exactamente una de zona o pasillo.",
             ),
         ]
 
@@ -297,5 +303,5 @@ class CountLine(models.Model):
         constraints = [
             models.CheckConstraint(condition=Q(counted_qty__isnull=True) | Q(counted_qty__gte=0),
                 name="countline_counted_not_negative",
-                violation_error_message="The counted quantity cannot be negative."),
+                violation_error_message="La cantidad contada no puede ser negativa."),
         ]

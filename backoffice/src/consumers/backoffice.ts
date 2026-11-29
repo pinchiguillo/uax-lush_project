@@ -763,7 +763,7 @@ export const backofficeConsumer = {
       await api(`support-sessions/${id}/end`, { method: "POST" });
     } catch (e) {
       // Ya había terminado: el resultado es el que se quería. Otro 409 (una colisión) sí es un fallo.
-      if (!(e instanceof ApiError && e.serverDetail === "The support session is already over.")) throw e;
+      if (!(e instanceof ApiError && e.serverDetail === "La sesión de soporte ya ha terminado.")) throw e;
     }
     set((s) => {
       const view = s.supportViews[id];

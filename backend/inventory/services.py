@@ -5,7 +5,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 
 from catalog.models import Lot, Product
-from common.errors import DomainError
+from common.errors import DomainError, status_label
 from common.events import EventBus, bus as default_bus
 from warehouses.models import Location, LocationStatus, Warehouse
 
@@ -15,10 +15,19 @@ from .models import MovementType, StockItem, StockMovement, StockStatus
 
 class InsufficientStock(DomainError):
     def __init__(self, sku: str, requested: Decimal, available: Decimal):
-        super().__init__(f"{sku}: requested {requested}, available {available}")
+        super().__init__(f"{sku}: se piden {requested} y hay {available}")
+
+
+class NoSingleLocation(DomainError):
+    def __init__(self, sku: str, requested: Decimal, largest: Decimal):
+        super().__init__(f"{sku}: ninguna ubicación tiene {requested}; la mayor tiene {largest}")
 
 
 class LocationBlocked(DomainError):
+    pass
+
+
+class LotExpiryMismatch(DomainError):
     pass
 
 
@@ -45,6 +54,18 @@ class StockSvc:
             lot, _ = Lot.objects.get_or_create(
                 product=product, lot_code=lot_code, defaults={"expires_at": expires_at}
             )
+            if expires_at and lot.expires_at != expires_at:
+                if lot.expires_at:
+                    raise LotExpiryMismatch(f"El lote {lot_code} caduca el {lot.expires_at}, no el {expires_at}")
+                # Solo se bloquea el lote si hay que rellenarlo (y después de la ubicación, nunca antes): así
+                # las entradas que no lo modifican no retienen su bloqueo hasta el commit. no_key: no frena
+                # las filas de stock que lo referencian con clave ajena.
+                lot = Lot.objects.select_for_update(of=("self",), no_key=True).get(pk=lot.pk)
+                if not lot.expires_at:
+                    lot.expires_at = expires_at
+                    lot.save(update_fields=["expires_at"])
+                elif lot.expires_at != expires_at:
+                    raise LotExpiryMismatch(f"El lote {lot_code} caduca el {lot.expires_at}, no el {expires_at}")
         item = self._locked_item(location, product, lot)
         item.increase(quantity)
         item.save(update_fields=["on_hand"])
@@ -90,7 +111,7 @@ class StockSvc:
         source = StockItem.objects.select_related("location__zone__warehouse").get(pk=stock_item_id)
         warehouse = source.location.zone.warehouse
         if source.location_id == to_location.pk:
-            raise DomainError("The source and the destination are the same location")
+            raise DomainError("El origen y el destino son la misma ubicación")
         # El origen también se bloquea: si alguien lo bloquea a la vez, available lo verá.
         locations = self._lock_locations([source.location_id, to_location.pk])
         to_location = locations[to_location.pk]
@@ -102,13 +123,16 @@ class StockSvc:
             .select_related("location").filter(pk__in=[source.pk, destination.pk]).order_by("pk")
         }
         source, destination = rows[source.pk], rows[destination.pk]
-        if quantity > source.available:
-            raise InsufficientStock(source.product.sku, quantity, source.available)
+        # No usa available: la ubicación bloqueada de origen se puede vaciar y un lote caducado
+        # se puede apartar. Solo cuentan el estado y lo reservado.
+        movable = source.on_hand - source.reserved if source.status == StockStatus.AVAILABLE else Decimal("0")
+        if quantity > movable:
+            raise InsufficientStock(source.product.sku, quantity, movable)
         # Hay una sola fila por (ubicación, producto, lote): sumar a una retenida
         # retendría en silencio unidades que estaban disponibles.
         if destination.status != source.status:
             raise DomainError(
-                f"The stock at {to_location.code} is {destination.status}; it cannot take {source.status} stock"
+                f"Las existencias de {to_location.code} están en estado {status_label(destination.status)}; no pueden recibir existencias en estado {status_label(source.status)}"
             )
         source.decrease(quantity)
         destination.increase(quantity)
@@ -124,13 +148,18 @@ class StockSvc:
     def reserve(self, *, warehouse: Warehouse, product: Product, quantity: Decimal) -> StockItem:
         """Reserva la cantidad en una sola ubicación, empezando por la caducidad más próxima."""
         self._check_positive(quantity)
-        for item in self._sellable_items(warehouse, product):
+        items = self._sellable_items(warehouse, product)
+        for item in items:
             if item.available >= quantity:
                 item.reserve(quantity)
                 item.save(update_fields=["reserved"])
                 return item
-        total = StockItem.objects.in_warehouse(warehouse.pk).filter(product=product).available_total()
-        raise InsufficientStock(product.sku, quantity, total)
+        # El total sale de las filas ya bloqueadas, no de otra consulta que otra petición pueda cambiar.
+        amounts = [item.available for item in items]
+        total = sum(amounts, Decimal("0"))
+        if total < quantity:
+            raise InsufficientStock(product.sku, quantity, total)
+        raise NoSingleLocation(product.sku, quantity, max(amounts))
 
     @transaction.atomic
     def release(self, *, item: StockItem, quantity: Decimal) -> None:
@@ -147,9 +176,9 @@ class StockSvc:
         locked = StockItem.objects.select_for_update(of=("self",)).select_related("location__zone").get(pk=item.pk)
         # Una reserva hecha antes de bloquear la ubicación o retener el stock no puede salir.
         if locked.location.is_blocked:
-            raise LocationBlocked(f"Location {locked.location.code} is blocked: {locked.location.block_reason}")
+            raise LocationBlocked(f"La ubicación {locked.location.code} está bloqueada: {locked.location.block_reason}")
         if locked.status != StockStatus.AVAILABLE:
-            raise DomainError(f"The stock is {locked.status} and cannot leave")
+            raise DomainError(f"Las existencias están en estado {status_label(locked.status)} y no pueden salir")
         locked.release(quantity)
         locked.decrease(quantity)
         locked.save(update_fields=["reserved", "on_hand"])
@@ -186,7 +215,7 @@ class StockSvc:
     ) -> StockMovement:
         """Corrige la cantidad de una fila: sube con delta > 0 y baja, sin tocar lo reservado, con delta < 0."""
         if delta == 0:
-            raise DomainError("The adjustment cannot be zero")
+            raise DomainError("El ajuste no puede ser cero")
         self._lock_locations([item.location_id])
         locked = (
             StockItem.objects.select_for_update(of=("self",))
@@ -204,14 +233,14 @@ class StockSvc:
     @staticmethod
     def _check_positive(quantity: Decimal) -> None:
         if quantity <= 0:
-            raise DomainError("The quantity must be greater than zero")
+            raise DomainError("La cantidad debe ser mayor que cero")
 
     @staticmethod
     def _check_location(location: Location, warehouse: Warehouse) -> None:
         if location.zone.warehouse_id != warehouse.pk:
-            raise DomainError(f"Location {location.code} is not in warehouse {warehouse.code}")
+            raise DomainError(f"La ubicación {location.code} no está en el almacén {warehouse.code}")
         if location.is_blocked:
-            raise LocationBlocked(f"Location {location.code} is blocked: {location.block_reason}")
+            raise LocationBlocked(f"La ubicación {location.code} está bloqueada: {location.block_reason}")
 
     @staticmethod
     def _lock_locations(ids) -> dict:
@@ -259,7 +288,7 @@ class StockSvc:
                         return StockItem.objects.create(**lookup)
                 except IntegrityError:
                     continue  # otra transacción la creó antes, así que se vuelve a leer
-        raise DomainError("Could not create the stock row")
+        raise DomainError("No se ha podido crear la fila de existencias")
 
     def _locked_item(self, location: Location, product: Product, lot) -> StockItem:
         item = self._get_or_create_item(location, product, lot)

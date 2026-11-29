@@ -18,7 +18,7 @@ from .signals import open_missing_accounts
 
 class NotImplementedYet(APIException):
     status_code = status.HTTP_501_NOT_IMPLEMENTED
-    default_detail = "There is no payment integration yet; no charge was made."
+    default_detail = "Todavía no hay integración de pagos: no se ha cobrado nada."
     default_code = "not_implemented"
 
 
@@ -44,7 +44,7 @@ class InvoiceViewSet(mixins.ListModelMixin, BackofficeViewSet):
             statuses = params["status"].split(",")
             unknown = set(statuses) - set(InvoiceStatus.values)
             if unknown:
-                raise serializers.ValidationError({"status": [f"Unknown status: {', '.join(sorted(unknown))}."]})
+                raise serializers.ValidationError({"status": [f"Estado desconocido: {', '.join(sorted(unknown))}."]})
             qs = qs.filter(status__in=statuses)
         if organization := uuid_param(self.request, "organization"):
             qs = qs.filter(organization__uuid=organization)
@@ -53,7 +53,7 @@ class InvoiceViewSet(mixins.ListModelMixin, BackofficeViewSet):
                            | Q(organization__account__code__icontains=q))
         ordering = params.get("ordering", "-issued_on")
         if ordering.removeprefix("-") not in ("issued_on", "next_attempt_on", "amount"):
-            raise serializers.ValidationError({"ordering": ["Use issued_on, next_attempt_on or amount."]})
+            raise serializers.ValidationError({"ordering": ["Usa issued_on, next_attempt_on o amount."]})
         field = F(ordering.removeprefix("-"))
         # code al final: un orden único, para que la paginación no repita ni pierda filas.
         return qs.order_by(field.desc(nulls_last=True) if ordering.startswith("-") else field.asc(nulls_last=True),
@@ -79,7 +79,7 @@ class InvoiceViewSet(mixins.ListModelMixin, BackofficeViewSet):
     def retry(self, request, uuid=None):
         invoice = self.get_object()
         if invoice.next_attempt_on is None:
-            raise Conflict("This invoice has no automatic retries left.")
+            raise Conflict("Esta factura ya no tiene reintentos automáticos.")
         # Sin pasarela de pagos no se cobra nada ni se audita: no ha pasado nada.
         raise NotImplementedYet()
 

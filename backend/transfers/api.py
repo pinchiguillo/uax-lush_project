@@ -2,13 +2,14 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
-from common.api import DocumentSerializer, OrgViewSet, UuidSerializer
+from common.api import DocumentSerializer, OrgViewSet, RecentMixin, UuidSerializer
 from common.errors import DomainError
 from common.permissions import require_role
 from organizations.models import OrgRole
@@ -54,7 +55,10 @@ class IssueSerializer(serializers.Serializer):
     code = serializers.ChoiceField(choices=["exceeds_available", "below_min"])
 
 
-class TransferViewSet(OrgViewSet):
+class TransferViewSet(RecentMixin, OrgViewSet):
+    # ?since: los traspasos sin cerrar y los creados o recogidos desde esa fecha (no guardan la de llegada).
+    recent_fields = ("created_at", "pickup_at")
+    open_q = ~Q(status__in=[TransferStatus.RECEIVED, TransferStatus.CANCELLED])
     # Crear y editar piden MANAGER en origen (lo comprueba el recurso); cada acción pide el suyo.
     write_role = OrgRole.MANAGER
     queryset = Transfer.objects.select_related("source_warehouse", "target_warehouse").prefetch_related(
@@ -72,7 +76,7 @@ class TransferViewSet(OrgViewSet):
         with transaction.atomic():
             locked = Transfer.objects.select_for_update(of=("self",)).get(pk=instance.pk)
             if locked.status != TransferStatus.DRAFT:
-                raise DomainError("Only a draft transfer can be deleted")
+                raise DomainError("Solo se puede borrar un traspaso en borrador")
             super().perform_destroy(locked)
 
     def _act(self, request, role, side, method):

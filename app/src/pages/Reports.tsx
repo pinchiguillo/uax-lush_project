@@ -27,6 +27,8 @@ export function Reports() {
     cycleCounts,
     scheduledExports,
     analytics,
+    analyticsLoading,
+    analyticsError,
     shrinkageReasons,
     defaultReportMetrics,
     reportPeriods, reportPolicy, operationalPolicy,
@@ -253,6 +255,14 @@ export function Reports() {
           Exportar CSV
         </ExportButton>
       </PageHeader>
+
+      {analyticsLoading && <p role="status" className="muted text-sm">Cargando informes…</p>}
+      {analyticsError && (
+        <div role="alert" className="alert flex items-center justify-between gap-3">
+          <span>No se pudieron cargar los informes: {analyticsError}</span>
+          <Button onClick={() => void warehouseConsumer.loadAnalytics(period, scopeId)}>Reintentar</Button>
+        </div>
+      )}
 
       <div className="kpi-grid">
         <Kpi

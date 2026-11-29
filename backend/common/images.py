@@ -20,9 +20,9 @@ def _invalid(message):
 def store_image(upload, prefix: str) -> str:
     """Valida la imagen por su contenido (nunca por nombre o Content-Type) y devuelve la clave guardada."""
     if upload is None:
-        raise _invalid("No file was submitted.")
+        raise _invalid("No se ha enviado ningún fichero.")
     if upload.size > MAX_BYTES:
-        raise _invalid("The image is larger than 2 MB.")
+        raise _invalid("La imagen pesa más de 2 MB.")
     try:
         # Una bomba de descompresión avisa antes de fallar: el aviso también es un rechazo.
         with warnings.catch_warnings():
@@ -31,11 +31,11 @@ def store_image(upload, prefix: str) -> str:
                 image.verify()
                 fmt, size = image.format, image.size
     except Exception:
-        raise _invalid("The file is not a valid image.") from None
+        raise _invalid("El fichero no es una imagen válida.") from None
     if fmt not in EXTENSIONS:
-        raise _invalid("Only PNG, JPEG and WEBP images are accepted.")
+        raise _invalid("Solo se admiten imágenes PNG, JPEG y WEBP.")
     if max(size) > MAX_SIDE:
-        raise _invalid("The image is larger than 4096 px on a side.")
+        raise _invalid("La imagen mide más de 4096 px por un lado.")
     upload.seek(0)
     # django-storages usa el Content-Type del cliente: se fija el del formato detectado (evita HTML servido como imagen).
     upload.content_type = CONTENT_TYPES[fmt]
