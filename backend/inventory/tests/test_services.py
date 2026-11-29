@@ -1,16 +1,18 @@
 import time
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import connection, transaction
 from django.test import TestCase, skipUnlessDBFeature
+from django.utils import timezone
 
 from common.errors import DomainError
 from common.events import EventBus
 from common.testing import CommittingTestCase, make_location, make_lot, make_product, make_user, make_warehouse
 from inventory.events import StockMovementRecorded
 from inventory.models import MovementType, StockItem, StockMovement, StockStatus
-from inventory.services import InsufficientStock, LocationBlocked, StockSvc
+from inventory.services import InsufficientStock, LocationBlocked, LotExpiryMismatch, NoSingleLocation, StockSvc
+from catalog.models import Lot
 from warehouses.models import Location
 
 D = Decimal
@@ -99,6 +101,157 @@ class StockServiceTests(TestCase):
         with self.assertRaises(InsufficientStock):
             self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("5"), actor=self.user)
 
+    def test_release_returns_the_quantity_to_available(self):
+        self.enter("10")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
+        self.svc.release(item=item, quantity=D("3"))
+        item.refresh_from_db()
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("5")))
+        self.assertEqual(item.available, D("5"))
+
+    def test_release_more_than_reserved_is_refused_and_changes_nothing(self):
+        self.enter("10")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("2"))
+        with self.assertRaisesMessage(DomainError, "Cannot release more than the reserved quantity"):
+            self.svc.release(item=item, quantity=D("3"))
+        item.refresh_from_db()
+        self.assertEqual((item.on_hand, item.reserved), (D("10"), D("2")))
+
+    def test_exit_publishes_one_event_per_movement(self):
+        make_lot(self.product, "L-JAN", date(2027, 1, 31))
+        make_lot(self.product, "L-MAR", date(2027, 3, 31))
+        self.enter("5", location=self.a1, lot_code="L-MAR")
+        self.enter("5", location=self.a2, lot_code="L-JAN")
+        self.events.clear()
+        movements = self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("7"), actor=self.user)
+        self.assertEqual(len(movements), 2)
+        self.assertEqual(
+            self.events,
+            [StockMovementRecorded(m.pk, self.wh.pk, self.product.pk, "EXIT") for m in movements],
+        )
+
+    def test_relocation_publishes_its_event(self):
+        self.enter("10")
+        item = StockItem.objects.get(location=self.a1)
+        self.events.clear()
+        movement = self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("4"), actor=self.user)
+        self.assertEqual(self.events, [StockMovementRecorded(movement.pk, self.wh.pk, self.product.pk, "RELOCATION")])
+
+    def test_entry_fills_an_empty_expiry_of_an_existing_lot(self):
+        lot = make_lot(self.product, "L1")
+        self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        lot.refresh_from_db()
+        self.assertEqual(lot.expires_at, date(2030, 1, 1))
+
+    def test_entry_with_a_different_expiry_is_refused_and_changes_nothing(self):
+        lot = make_lot(self.product, "L1", date(2030, 1, 1))
+        with self.assertRaisesMessage(LotExpiryMismatch, "Lot L1 expires on 2030-01-01, not on 2031-01-01"):
+            self.enter("1", lot_code="L1", expires_at=date(2031, 1, 1))
+        lot.refresh_from_db()
+        self.assertEqual(lot.expires_at, date(2030, 1, 1))
+        self.assertFalse(StockItem.objects.filter(on_hand__gt=0).exists())
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_entry_without_expiry_keeps_the_stored_one(self):
+        lot = make_lot(self.product, "L1", date(2030, 1, 1))
+        self.enter("1", lot_code="L1")
+        lot.refresh_from_db()
+        self.assertEqual(lot.expires_at, date(2030, 1, 1))
+
+    def test_entry_with_the_same_expiry_is_accepted(self):
+        make_lot(self.product, "L1", date(2030, 1, 1))
+        self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        self.assertEqual(StockItem.objects.get(lot__lot_code="L1").on_hand, D("1"))
+
+    def test_relocation_can_empty_a_blocked_location(self):
+        self.enter("10")
+        item = StockItem.objects.get(location=self.a1)
+        self.svc.block_location(location=self.a1, reason="Damaged rack", actor=self.user)
+        self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("10"), actor=self.user)
+        self.assertEqual(StockItem.objects.get(location=self.a1).on_hand, D("0"))
+        self.assertEqual(StockItem.objects.get(location=self.a2).on_hand, D("10"))
+        self.assertTrue(Location.objects.get(pk=self.a1.pk).is_blocked)
+
+    def test_an_expired_lot_can_still_be_relocated(self):
+        # No se puede vender, pero sí apartar: relocate no mira la caducidad.
+        self.enter("6", lot_code="OLD", expires_at=timezone.localdate() - timedelta(days=1))
+        item = StockItem.objects.get(location=self.a1)
+        self.assertEqual(item.available, D("0"))
+        self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("6"), actor=self.user)
+        self.assertEqual(StockItem.objects.get(location=self.a2).on_hand, D("6"))
+
+    def test_relocation_from_a_blocked_location_cannot_move_reserved_units(self):
+        self.enter("10")
+        self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
+        item = StockItem.objects.get(location=self.a1)
+        self.svc.block_location(location=self.a1, reason="Damaged rack", actor=self.user)
+        with self.assertRaisesMessage(InsufficientStock, "requested 5, available 2"):
+            self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("5"), actor=self.user)
+        self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("2"), actor=self.user)
+
+    def test_relocation_into_a_blocked_location_is_still_refused(self):
+        self.enter("10")
+        item = StockItem.objects.get(location=self.a1)
+        self.svc.block_location(location=self.a2, reason="Damaged rack", actor=self.user)
+        with self.assertRaises(LocationBlocked):
+            self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("1"), actor=self.user)
+
+    def expired_and_fresh(self):
+        today = timezone.localdate()
+        make_lot(self.product, "L-OLD", today - timedelta(days=1))
+        make_lot(self.product, "L-NEW", today + timedelta(days=30))
+        self.enter("5", location=self.a1, lot_code="L-OLD")
+        self.enter("5", location=self.a2, lot_code="L-NEW")
+
+    def test_exit_skips_expired_lots(self):
+        self.expired_and_fresh()
+        movements = self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("3"), actor=self.user)
+        self.assertEqual([m.lot.lot_code for m in movements], ["L-NEW"])
+        with self.assertRaises(InsufficientStock):
+            self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("3"), actor=self.user)
+
+    def test_a_lot_expiring_today_is_still_sellable(self):
+        make_lot(self.product, "L-TODAY", timezone.localdate())
+        self.enter("5", lot_code="L-TODAY")
+        movements = self.svc.register_exit(warehouse=self.wh, sku="SKU-1", quantity=D("2"), actor=self.user)
+        self.assertEqual([m.lot.lot_code for m in movements], ["L-TODAY"])
+
+    def test_reserve_skips_expired_lots(self):
+        self.expired_and_fresh()
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+        self.assertEqual(item.lot.lot_code, "L-NEW")
+        with self.assertRaises(InsufficientStock):
+            self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+
+    def test_available_total_and_item_available_ignore_expired_lots(self):
+        self.expired_and_fresh()
+        qs = StockItem.objects.in_warehouse(self.wh.pk).filter(product=self.product)
+        self.assertEqual(qs.available_total(), D("5"))
+        old = qs.select_related("lot", "location").get(lot__lot_code="L-OLD")
+        self.assertEqual(old.available, D("0"))
+
+    def test_a_reservation_made_before_expiry_can_still_be_consumed(self):
+        lot = make_lot(self.product, "L-SOON", timezone.localdate() + timedelta(days=1))
+        self.enter("5", lot_code="L-SOON")
+        item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
+        lot.expires_at = timezone.localdate() - timedelta(days=1)
+        lot.save()
+        self.svc.consume_reserved(item=item, quantity=D("3"), actor=self.user)
+        item.refresh_from_db()
+        self.assertEqual((item.on_hand, item.reserved), (D("2"), D("0")))
+
+    def test_reserve_reports_no_single_location_when_the_total_would_cover_it(self):
+        self.enter("4", location=self.a1)
+        self.enter("3", location=self.a2)
+        with self.assertRaisesMessage(NoSingleLocation, "SKU-1: no single location has 6; the largest has 4"):
+            self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("6"))
+
+    def test_reserve_reports_the_total_when_it_does_not_cover_it(self):
+        self.enter("4", location=self.a1)
+        self.enter("3", location=self.a2)
+        with self.assertRaisesMessage(InsufficientStock, "SKU-1: requested 8, available 7"):
+            self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("8"))
+
     def test_reservation_lowers_the_available_quantity_but_not_the_stock(self):
         self.enter("10")
         item = self.svc.reserve(warehouse=self.wh, product=self.product, quantity=D("3"))
@@ -184,6 +337,68 @@ class ConcurrencyTests(CommittingTestCase):
         [t.join() for t in threads]
         self.assertEqual(sorted(results), ["ok", "refused", "refused", "refused"])
         self.assertEqual(StockItem.objects.get(location=loc).on_hand, D("2"))
+
+    def test_concurrent_entries_of_a_new_lot_with_different_expiries(self):
+        import threading
+
+        user = make_user()
+        wh = make_warehouse()
+        locs = [make_location(wh, "WH1-A-01"), make_location(wh, "WH1-A-02")]
+        make_product()
+        expiries = [date(2030, 1, 1), date(2031, 1, 1)]
+        results, barrier = [], threading.Barrier(2)
+
+        def enter(loc, expires):
+            try:
+                barrier.wait(5)
+                StockSvc().register_entry(
+                    warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc, actor=user,
+                    lot_code="L1", expires_at=expires,
+                )
+                results.append(expires)
+            except LotExpiryMismatch:
+                results.append("refused")
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=enter, args=(l, e)) for l, e in zip(locs, expiries)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        winner = next(r for r in results if r != "refused")
+        self.assertEqual(sorted(map(str, results)), sorted([str(winner), "refused"]))
+        self.assertEqual(Lot.objects.get(lot_code="L1").expires_at, winner)
+        self.assertEqual(StockMovement.objects.count(), 1)
+
+    def test_concurrent_entries_of_an_existing_lot_without_expiry_with_different_expiries(self):
+        import threading
+
+        user = make_user()
+        wh = make_warehouse()
+        locs = [make_location(wh, "WH1-A-01"), make_location(wh, "WH1-A-02")]
+        make_lot(make_product(), "L1")
+        expiries = [date(2030, 1, 1), date(2031, 1, 1)]
+        results, barrier = [], threading.Barrier(2)
+
+        def enter(loc, expires):
+            try:
+                barrier.wait(5)
+                StockSvc().register_entry(
+                    warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc, actor=user,
+                    lot_code="L1", expires_at=expires,
+                )
+                results.append(expires)
+            except LotExpiryMismatch:
+                results.append("refused")
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=enter, args=(l, e)) for l, e in zip(locs, expiries)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        winner = next(r for r in results if r != "refused")
+        self.assertEqual(sorted(map(str, results)), sorted([str(winner), "refused"]))
+        self.assertEqual(Lot.objects.get(lot_code="L1").expires_at, winner)
+        self.assertEqual(StockMovement.objects.count(), 1)
 
     def test_block_location_waits_for_an_entry_in_progress(self):
         import threading

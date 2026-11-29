@@ -18,7 +18,16 @@ class InsufficientStock(DomainError):
         super().__init__(f"{sku}: requested {requested}, available {available}")
 
 
+class NoSingleLocation(DomainError):
+    def __init__(self, sku: str, requested: Decimal, largest: Decimal):
+        super().__init__(f"{sku}: no single location has {requested}; the largest has {largest}")
+
+
 class LocationBlocked(DomainError):
+    pass
+
+
+class LotExpiryMismatch(DomainError):
     pass
 
 
@@ -45,6 +54,18 @@ class StockSvc:
             lot, _ = Lot.objects.get_or_create(
                 product=product, lot_code=lot_code, defaults={"expires_at": expires_at}
             )
+            if expires_at and lot.expires_at != expires_at:
+                if lot.expires_at:
+                    raise LotExpiryMismatch(f"Lot {lot_code} expires on {lot.expires_at}, not on {expires_at}")
+                # Solo se bloquea el lote si hay que rellenarlo (y después de la ubicación, nunca antes): así
+                # las entradas que no lo modifican no retienen su bloqueo hasta el commit. no_key: no frena
+                # las filas de stock que lo referencian con clave ajena.
+                lot = Lot.objects.select_for_update(of=("self",), no_key=True).get(pk=lot.pk)
+                if not lot.expires_at:
+                    lot.expires_at = expires_at
+                    lot.save(update_fields=["expires_at"])
+                elif lot.expires_at != expires_at:
+                    raise LotExpiryMismatch(f"Lot {lot_code} expires on {lot.expires_at}, not on {expires_at}")
         item = self._locked_item(location, product, lot)
         item.increase(quantity)
         item.save(update_fields=["on_hand"])
@@ -102,8 +123,11 @@ class StockSvc:
             .select_related("location").filter(pk__in=[source.pk, destination.pk]).order_by("pk")
         }
         source, destination = rows[source.pk], rows[destination.pk]
-        if quantity > source.available:
-            raise InsufficientStock(source.product.sku, quantity, source.available)
+        # No usa available: la ubicación bloqueada de origen se puede vaciar y un lote caducado
+        # se puede apartar. Solo cuentan el estado y lo reservado.
+        movable = source.on_hand - source.reserved if source.status == StockStatus.AVAILABLE else Decimal("0")
+        if quantity > movable:
+            raise InsufficientStock(source.product.sku, quantity, movable)
         # Hay una sola fila por (ubicación, producto, lote): sumar a una retenida
         # retendría en silencio unidades que estaban disponibles.
         if destination.status != source.status:
@@ -124,13 +148,18 @@ class StockSvc:
     def reserve(self, *, warehouse: Warehouse, product: Product, quantity: Decimal) -> StockItem:
         """Reserva la cantidad en una sola ubicación, empezando por la caducidad más próxima."""
         self._check_positive(quantity)
-        for item in self._sellable_items(warehouse, product):
+        items = self._sellable_items(warehouse, product)
+        for item in items:
             if item.available >= quantity:
                 item.reserve(quantity)
                 item.save(update_fields=["reserved"])
                 return item
-        total = StockItem.objects.in_warehouse(warehouse.pk).filter(product=product).available_total()
-        raise InsufficientStock(product.sku, quantity, total)
+        # El total sale de las filas ya bloqueadas, no de otra consulta que otra petición pueda cambiar.
+        amounts = [item.available for item in items]
+        total = sum(amounts, Decimal("0"))
+        if total < quantity:
+            raise InsufficientStock(product.sku, quantity, total)
+        raise NoSingleLocation(product.sku, quantity, max(amounts))
 
     @transaction.atomic
     def release(self, *, item: StockItem, quantity: Decimal) -> None:
