@@ -28,7 +28,7 @@ def seed(email="ana@example.com"):
 def counts():
     models = (Warehouse, Location, Product, Lot, StockItem, StockMovement, Order, Reception, Transfer, CycleCount,
               ScheduledExport, Membership, Invitation, User)
-    return [model.objects.count() for model in models]
+    return {model.__name__: model.objects.count() for model in models}
 
 
 class SeedDemoTests(TestCase):
@@ -36,8 +36,35 @@ class SeedDemoTests(TestCase):
         seed()
         first = counts()
         seed()
-        seed("otra@example.com")
         self.assertEqual(counts(), first)
+
+    def test_a_second_run_only_grants_access_to_another_email(self):
+        seed()
+        first = counts()
+        seed("otra@example.com")
+        # Solo hay una invitación más: los datos no se vuelven a sembrar.
+        after = counts()
+        self.assertEqual({k: after[k] - first[k] for k in after if after[k] != first[k]}, {"Invitation": 1})
+        user = User.objects.create(username="ana", email="ana@example.com")
+        seed()
+        self.assertEqual(Membership.objects.get(user=user).role, OrgRole.ADMINISTRATOR)
+
+    def test_a_second_run_renews_an_expired_invitation(self):
+        seed()
+        Invitation.objects.update(expires_at=timezone.now() - timedelta(days=1))
+        seed()
+        live = Invitation.objects.get(status="PENDING")
+        self.assertGreater(live.expires_at, timezone.now() + timedelta(days=29))
+        self.assertEqual(Invitation.objects.filter(status="REVOKED").count(), 1)
+
+    def test_the_technical_user_is_not_a_member(self):
+        seed()
+        self.assertFalse(Membership.objects.filter(user__username="demo-seed").exists())
+        # Una demo sembrada antes, con demo-seed como miembro, lo pierde al volver a ejecutar.
+        Membership.objects.create(user=User.objects.get(username="demo-seed"), organization_id=Warehouse.objects.first().organization_id,
+                                  role=OrgRole.ADMINISTRATOR)
+        seed()
+        self.assertFalse(Membership.objects.filter(user__username="demo-seed").exists())
 
     def test_account_is_professional_and_active(self):
         seed()
