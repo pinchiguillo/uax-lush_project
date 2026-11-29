@@ -57,13 +57,16 @@ resource "aws_iam_role_policy_attachment" "task_execution_base" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-# Solo puede leer los dos secretos que inyecta en el contenedor.
+# Solo puede leer los secretos que inyecta en el contenedor. El de R2 va con la clave por
+# defecto de Secrets Manager (lo comprueba secrets.tf), así que no hace falta kms:Decrypt.
 data "aws_iam_policy_document" "task_execution_secrets" {
   statement {
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
       aws_secretsmanager_secret.django_secret_key.arn,
       aws_db_instance.postgres.master_user_secret[0].secret_arn,
+      aws_secretsmanager_secret.redis_url.arn,
+      data.aws_secretsmanager_secret.r2_credentials.arn,
     ]
   }
 }
@@ -140,8 +143,8 @@ resource "aws_ecs_task_definition" "backend" {
 
     environment = [
       { name = "DJANGO_DEBUG", value = "0" },
-      # 127.0.0.1 hace falta para el healthcheck de la imagen.
-      { name = "DJANGO_ALLOWED_HOSTS", value = join(",", concat(["127.0.0.1", aws_lb.main.dns_name], var.allowed_hosts)) },
+      # 127.0.0.1 hace falta para el healthcheck de la imagen; el dominio público llega en allowed_hosts (obligatoria).
+      { name = "DJANGO_ALLOWED_HOSTS", value = "127.0.0.1,${aws_lb.main.dns_name},${var.allowed_hosts}" },
       { name = "POSTGRES_HOST", value = aws_db_instance.postgres.address },
       { name = "POSTGRES_PORT", value = tostring(aws_db_instance.postgres.port) },
       { name = "POSTGRES_DB", value = var.db_name },
@@ -154,12 +157,25 @@ resource "aws_ecs_task_definition" "backend" {
       { name = "COGNITO_JWKS_URL", value = var.cognito_jwks_url },
       # /version devuelve la release desplegada (VERSION, vía make deploy).
       { name = "APP_VERSION", value = var.image_tag },
+      # Los front que pueden llamar a la API y el enlace de los correos de invitación.
+      { name = "CORS_ALLOWED_ORIGINS", value = var.cors_allowed_origins },
+      { name = "APP_PUBLIC_URL", value = var.app_public_url },
+      # Ficheros en Cloudflare R2 por su API S3. R2 exige la región "auto".
+      { name = "S3_ENDPOINT_URL", value = var.s3_endpoint_url },
+      { name = "S3_PUBLIC_URL", value = var.s3_public_url },
+      { name = "S3_BUCKET", value = var.s3_bucket },
+      { name = "S3_REGION", value = "auto" },
     ]
 
     secrets = [
       { name = "DJANGO_SECRET_KEY", valueFrom = aws_secretsmanager_secret.django_secret_key.arn },
       # Campo "password" del JSON que guarda RDS.
       { name = "POSTGRES_PASSWORD", valueFrom = "${aws_db_instance.postgres.master_user_secret[0].secret_arn}:password::" },
+      # rediss:// con el token de Valkey (secrets.tf).
+      { name = "REDIS_URL", valueFrom = aws_secretsmanager_secret.redis_url.arn },
+      # Token de R2: campos del JSON del secreto que se crea antes del primer despliegue.
+      { name = "S3_ACCESS_KEY_ID", valueFrom = "${data.aws_secretsmanager_secret.r2_credentials.arn}:access_key_id::" },
+      { name = "S3_SECRET_ACCESS_KEY", valueFrom = "${data.aws_secretsmanager_secret.r2_credentials.arn}:secret_access_key::" },
     ]
 
     logConfiguration = {
@@ -205,6 +221,13 @@ resource "aws_ecs_service" "backend" {
   # (y el circuit breaker vuelve a la revisión anterior) en vez de dar éxito a ciegas.
   wait_for_steady_state = true
 
+  # Las tareas leen REDIS_URL al arrancar y la task definition solo lleva su ARN: si cambia el
+  # valor (token o endpoint nuevos), esto fuerza un despliegue para que la vuelvan a leer.
+  force_new_deployment = true
+  triggers = {
+    redis_url = aws_secretsmanager_secret_version.redis_url.version_id
+  }
+
   # El número de tareas lo manda el autoescalado, no Terraform.
   lifecycle {
     ignore_changes = [desired_count]
@@ -213,12 +236,17 @@ resource "aws_ecs_service" "backend" {
   # Sin estas dependencias, el servicio puede crearse antes de que exista el listener
   # HTTPS (con certificado), de que el rol pueda leer los secretos o de que la API tenga
   # permiso sobre Cognito (sin él, las acciones del backoffice darían 503 al estrenar el rol).
+  # La task definition solo apunta al ARN de cada secreto, no a su valor: sin las versiones,
+  # las tareas arrancarían sin REDIS_URL mientras ElastiCache se crea (tarda minutos) y el
+  # circuit breaker revertiría el despliegue.
   depends_on = [
     aws_lb_listener.http,
     aws_lb_listener.https,
     aws_iam_role_policy_attachment.task_execution_base,
     aws_iam_role_policy.task_execution_secrets,
     aws_iam_role_policy.task_cognito_admin,
+    aws_secretsmanager_secret_version.django_secret_key,
+    aws_secretsmanager_secret_version.redis_url,
   ]
 }
 

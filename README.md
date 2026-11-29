@@ -477,18 +477,48 @@ lo que construye este equipo.
 pide confirmación antes de cambiar nada.
 
 Hace falta `TF_STATE_BUCKET`, un bucket S3 para el estado remoto que tiene que existir
-antes del primer despliegue, las tres variables del pool de Cognito y, en `prod`, el ARN de
-un certificado ACM. El Makefile no pasa ni las de Cognito ni el certificado: van como
-`TF_VAR_cognito_issuer`, `TF_VAR_cognito_app_client_id`, `TF_VAR_cognito_jwks_url` y
-`TF_VAR_certificate_arn`:
+antes del primer despliegue, y estas variables, que el Makefile no pasa y van como `TF_VAR_*`.
+Salvo el certificado (la última, ver abajo), `make deploy` se niega a empezar si falta alguna:
+
+| Variable | Qué es |
+|---|---|
+| `TF_VAR_cognito_issuer`, `TF_VAR_cognito_app_client_id`, `TF_VAR_cognito_jwks_url` | El pool de Cognito. |
+| `TF_VAR_s3_endpoint_url`, `TF_VAR_s3_bucket`, `TF_VAR_s3_public_url` | El bucket de Cloudflare R2: endpoint de su API S3, nombre y URL pública. |
+| `TF_VAR_s3_credentials_secret_arn` | ARN completo del secreto con el token de R2 (abajo). |
+| `TF_VAR_cors_allowed_origins` | Orígenes de los front separados por comas: `https://app.ejemplo.com,https://backoffice.ejemplo.com`. |
+| `TF_VAR_app_public_url` | URL pública de la app, la del enlace de los correos de invitación. |
+| `TF_VAR_allowed_hosts` | Dominios públicos de la API separados por comas (`ALLOWED_HOSTS`), sin esquema, puerto ni ruta: `api.ejemplo.com`. 127.0.0.1 y el DNS del ALB se añaden solos. |
+| `TF_VAR_certificate_arn` | ARN de un certificado ACM. Opcional para `make deploy` (no lo comprueba), pero necesario para servir HTTPS: con él el ALB sirve HTTPS y redirige HTTP. En `prod` es obligatorio, pero lo exige Terraform (precondición del ALB, falla en el `apply`), no `make deploy`. |
 
 ```sh
 TF_VAR_cognito_issuer=https://cognito-idp.eu-west-1.amazonaws.com/<pool> \
 TF_VAR_cognito_app_client_id=<cliente> \
 TF_VAR_cognito_jwks_url=https://cognito-idp.eu-west-1.amazonaws.com/<pool>/.well-known/jwks.json \
+TF_VAR_s3_endpoint_url=https://<cuenta>.r2.cloudflarestorage.com \
+TF_VAR_s3_bucket=<bucket> \
+TF_VAR_s3_public_url=https://<dominio-público-del-bucket> \
+TF_VAR_s3_credentials_secret_arn=<arn-del-secreto> \
+TF_VAR_cors_allowed_origins=https://<app>,https://<backoffice>,https://<auth> \
+TF_VAR_app_public_url=https://<app> \
+TF_VAR_allowed_hosts=<dominio-público-de-la-api> \
 TF_VAR_certificate_arn=<arn-del-certificado> \
 make deploy TF_STATE_BUCKET=mi-bucket-de-estado PUBLISH_REGISTRY=<cuenta>.dkr.ecr.eu-west-1.amazonaws.com
 ```
+
+El token de R2 no pasa por Terraform: se crea una vez, antes del primer despliegue, en
+Secrets Manager y con la clave de cifrado por defecto (con una clave KMS propia, la tarea no
+podría leerlo). El token es de la API S3 de R2, con lectura y escritura de objetos en el bucket:
+
+```sh
+aws secretsmanager create-secret --region eu-west-1 --name lush-prod/r2-credentials \
+  --secret-string '{"access_key_id":"<id>","secret_access_key":"<secreto>"}'
+```
+
+El `ARN` que devuelve es el de `TF_VAR_s3_credentials_secret_arn`. En el plan, Terraform lee
+los metadatos del secreto (no su valor) y falla si no existe o si usa otra clave de cifrado;
+para eso, quien despliega necesita `secretsmanager:DescribeSecret`. Para rotarlo, se cambia el
+valor del secreto y se fuerza un despliegue nuevo del servicio: las tareas leen los secretos al
+arrancar.
 
 ## Infraestructura
 
@@ -578,10 +608,20 @@ antes del primer `make up`.
 - **Base**: RDS Postgres 17 en subredes privadas, cifrada, sin acceso público, con
   Multi-AZ, protección contra borrado y conexiones SSL obligatorias. La contraseña la
   genera y guarda RDS en Secrets Manager.
-- **Secretos**: `DJANGO_SECRET_KEY` en Secrets Manager, inyectado como secreto en el
-  contenedor. Nunca va en la imagen ni en el repo.
-- **Seguridad de red**: la base solo admite el puerto 5432 desde el security group de
-  las tareas; las tareas solo admiten el 8000 desde el ALB.
+- **Caché**: ElastiCache con Valkey 8 en subredes privadas, modo clúster desactivado (la
+  caché de Django no habla Redis Cluster), TLS y token de autenticación. La réplica en otra
+  zona con failover automático (`redis_multi_az`) está desactivada por defecto (cara para un
+  proyecto de clase); se activa poniéndola a true. Sin snapshots: es solo caché.
+- **Ficheros**: Cloudflare R2 por su API S3. El bucket no lo gestiona Terraform; la tarea
+  recibe su endpoint, nombre y URL pública (`S3_*`), y el token como secreto.
+- **Front**: la API recibe los orígenes de los front para CORS (`CORS_ALLOWED_ORIGINS`) y la
+  URL de la app para los correos (`APP_PUBLIC_URL`).
+- **Secretos**: en Secrets Manager, inyectados como secretos en el contenedor; nunca van en
+  la imagen ni en el repo. `DJANGO_SECRET_KEY` y `REDIS_URL` (con el token de Valkey) los
+  genera Terraform, así que su valor queda también en el estado (cifrado en S3). El token de
+  R2 lo crea quien despliega y Terraform solo conoce su ARN.
+- **Seguridad de red**: la base solo admite el puerto 5432 y Valkey el 6379, en los dos casos
+  solo desde el security group de las tareas; las tareas solo admiten el 8000 desde el ALB.
 - **Logs**: CloudWatch, 30 días de retención.
 
 ECR no lo gestiona Terraform: lo crea `make push`, para que el primer despliegue no
