@@ -514,6 +514,12 @@ A la API solo se llega por el gateway. Dos redes:
   Sin `REDIS_URL`, la caché es la memoria del proceso. ElastiCache tiene que ir con el
   modo clúster desactivado (la caché de Django no habla Redis Cluster, así que Serverless
   no sirve), y el token va url-encoded dentro de la URL.
+  Las lecturas cacheadas pasan por `common.cache.get_or_set`: si Redis no responde, leen de
+  la base de datos (con un aviso en el log) en vez de dar 500, y el proceso deja de probar
+  Redis durante 30 s. Hoy lo usan el panel y la analítica (2 min). Las listas de
+  `products` y `locations` no se cachean: con 50 000 productos el `COUNT` de la paginación
+  no compensa (medición en #63; se repite con `backend/bench/seed.py`). A partir de unos
+  200 000 por organización sí empezaría a compensar.
 - `minio`: almacenamiento S3 con volumen propio (`miniodata`), como sustituto de
   Cloudflare R2, publicado en `127.0.0.1:MINIO_PORT` (S3) y `MINIO_CONSOLE_PORT` (consola). `minio-init` crea el bucket `S3_BUCKET` al levantar y lo deja de
   lectura pública por objeto, sin listado, como un bucket público de R2. La API sube
