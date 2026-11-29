@@ -151,20 +151,20 @@ const LISTS: Partial<Record<Group, Partial<Record<keyof RawData, string>>>> = {
   receptions: { receptions: "/api/receptions" },
   transfers: { transfers: "/api/transfers" },
   counts: { counts: "/api/cycle-counts" },
+  movements: { movements: "/api/stock-movements" },
 };
 
-const MOVEMENT_DAYS = 90;
+// Histórico que la app no necesita entero: la API devuelve los abiertos y lo de los últimos 90 días (?since).
+// Los informes van aparte (/api/reports/analytics) y sus periodos no pasan de 90 días.
+const HISTORY_DAYS = 90;
+const WINDOWED = new Set<Group>(["orders", "receptions", "transfers", "counts", "movements"]);
 
 async function fetchGroup(group: Group): Promise<Partial<RawData>> {
   const entries = Object.entries(LISTS[group] ?? {}) as [keyof RawData, string][];
-  const lists = await Promise.all(entries.map(async ([key, path]) => [key, await api.list(path)] as const));
+  const since = encodeURIComponent(new Date(Date.now() - HISTORY_DAYS * 86400000).toISOString());
+  const lists = await Promise.all(entries.map(async ([key, path]) =>
+    [key, await api.list(WINDOWED.has(group) ? `${path}?since=${since}` : path)] as const));
   const found: Record<string, unknown> = Object.fromEntries(lists);
-  if (group === "movements") {
-    // Salen del más reciente al más antiguo: se corta al pasar la ventana.
-    const since = Date.now() - MOVEMENT_DAYS * 86400000;
-    const rows = await api.list<RawData["movements"][number]>("/api/stock-movements", { until: (m) => new Date(m.occurred_at).getTime() < since });
-    found.movements = rows.filter((m) => new Date(m.occurred_at).getTime() >= since);
-  }
   if (group === "people") {
     found.members = await api.list("/api/members");
     // Solo la administración ve las invitaciones: para el resto no hay ninguna que mostrar.
@@ -192,12 +192,24 @@ function publish() {
 // Pide los grupos en paralelo. Si la organización cambia mientras tanto, la respuesta es de otra y se descarta.
 async function refresh(groups: readonly Group[]) {
   const started = sessionConsumer.epoch;
-  // El stock apunta a productos, lotes y ubicaciones: se piden juntos para que el adaptador no encuentre referencias huérfanas.
-  const wanted = groups.includes("stock") ? [...new Set<Group>([...groups, "catalog", "layout"])] : groups;
-  const parts = await Promise.all(wanted.map(fetchGroup));
+  const next: RawData = Object.assign({ ...raw }, ...(await Promise.all(groups.map(fetchGroup))));
+  // El stock apunta a productos, lotes y ubicaciones: si trae alguno que no conocemos (un lote recién
+  // recibido), se piden también catálogo o almacenes, para que el adaptador no encuentre huérfanos.
+  const extra = groups.includes("stock") ? missingGroups(next).filter((group) => !groups.includes(group)) : [];
+  if (extra.length) Object.assign(next, ...(await Promise.all(extra.map(fetchGroup))));
   if (started !== sessionConsumer.epoch) return;
-  Object.assign(raw, ...parts);
+  Object.assign(raw, next);
   publish();
+}
+
+function missingGroups(data: RawData): Group[] {
+  const ids = (rows: { uuid: string }[]) => new Set(rows.map((row) => row.uuid));
+  const products = ids(data.products), lots = ids(data.lots), locations = ids(data.locations), warehouses = ids(data.warehouses);
+  const catalog = data.stockItems.some((s) => !products.has(s.product) || (s.lot !== null && !lots.has(s.lot)))
+    || data.stockPolicies.some((p) => !products.has(p.product)) || data.lotAssignments.some((a) => !lots.has(a.lot));
+  const layout = data.stockItems.some((s) => !locations.has(s.location))
+    || data.stockPolicies.some((p) => !warehouses.has(p.warehouse)) || data.lotAssignments.some((a) => !warehouses.has(a.warehouse));
+  return [...(catalog ? ["catalog" as const] : []), ...(layout ? ["layout" as const] : [])];
 }
 
 // --- Búsquedas en los datos en bruto ---
@@ -418,7 +430,8 @@ export const warehouseConsumer = {
       putaway_location: need(line.putaway_location ?? stockOf(line.product, reception.warehouse)?.location, "La ubicación de destino"),
     }));
     await post(`/api/receptions/${id}/confirm`, { lines });
-    await refresh(["receptions", "stock", "movements"]);
+    // catalog: la recepción puede rellenar la caducidad de un lote que ya existía.
+    await refresh(["catalog", "receptions", "stock", "movements"]);
   },
 
   async reportReceiptIncident(id: string, reason: string) {

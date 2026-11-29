@@ -6,13 +6,14 @@ ciclo de vida del pedido.
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
-from common.api import OrgViewSet, UuidRelatedField, UuidSerializer
+from common.api import OrgViewSet, RecentMixin, UuidRelatedField, UuidSerializer
 from common.errors import DomainError
 from common.permissions import require_role
 from organizations.models import OrgRole
@@ -96,8 +97,11 @@ class ShipSerializer(serializers.Serializer):
     tracking_reference = serializers.CharField(max_length=60, required=False, allow_blank=True, default="")
 
 
-class OrderViewSet(OrgViewSet):
+class OrderViewSet(RecentMixin, OrgViewSet):
     write_role = OrgRole.OPERATOR
+    # ?since: los pedidos sin cerrar y los creados desde esa fecha.
+    recent_field = "created_at"
+    open_q = ~Q(status__in=[OrderStatus.SHIPPED, OrderStatus.CANCELLED])
     queryset = Order.objects.select_related("warehouse").order_by("-created_at", "-id")
     serializer_class = OrderSerializer
 
@@ -146,8 +150,11 @@ class OrderViewSet(OrgViewSet):
         return self._act(request, "cancel")
 
 
-class OrderLineViewSet(OrgViewSet):
+class OrderLineViewSet(RecentMixin, OrgViewSet):
     write_role = OrgRole.OPERATOR
+    # Las líneas de los mismos pedidos que el listado de pedidos con ?since.
+    recent_field = "order__created_at"
+    open_q = ~Q(order__status__in=[OrderStatus.SHIPPED, OrderStatus.CANCELLED])
     queryset = OrderLine.objects.select_related("order", "product", "reserved_item").order_by("id")
     serializer_class = OrderLineSerializer
 

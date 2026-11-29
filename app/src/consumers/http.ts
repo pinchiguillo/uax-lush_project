@@ -30,6 +30,10 @@ const COLLISION = "The operation collided with another one; retry it.";
 const SETTINGS_VERSION = "The settings changed since they were loaded.";
 const PROTECTED = "The row is still used by other data.";
 const RETRY_DELAYS = [150, 300];
+// El máximo que admite la paginación de la API (common.api.Pagination.max_limit).
+const PAGE_SIZE = 200;
+// Peticiones a la vez por listado: lo bastante para no esperar página a página sin saturar la API.
+const PARALLEL_PAGES = 4;
 const NETWORK = "No se pudo conectar con el servidor.";
 
 type Config = {
@@ -97,17 +101,20 @@ export function createHttp(c: Config) {
     async request<T>(method: string, path: string, body?: unknown): Promise<T> {
       return parse<T>(await send(method, path, body));
     },
-    async list<T>(path: string, opts: { until?: (row: T) => boolean } = {}): Promise<T[]> {
-      const rows: T[] = [];
+    // La primera página dice cuántas hay; el resto se pide en paralelo, de PARALLEL_PAGES en PARALLEL_PAGES.
+    async list<T>(path: string): Promise<T[]> {
       const sep = path.includes("?") ? "&" : "?";
-      for (;;) {
-        const page = await this.request<{ count: number; results: T[] }>("GET", `${path}${sep}limit=200&offset=${rows.length}`);
-        for (const row of page.results) {
-          rows.push(row);
-          if (opts.until?.(row)) return rows;
-        }
-        if (rows.length >= page.count || page.results.length === 0) return rows;
+      const page = (offset: number) => this.request<{ count: number; results: T[] }>("GET", `${path}${sep}limit=${PAGE_SIZE}&offset=${offset}`);
+      const first = await page(0);
+      const rows = [...first.results];
+      // El paso es lo que de verdad devolvió el servidor, que puede dar menos filas de las pedidas.
+      const step = first.results.length;
+      const offsets: number[] = [];
+      if (step) for (let offset = step; offset < first.count; offset += step) offsets.push(offset);
+      for (let i = 0; i < offsets.length; i += PARALLEL_PAGES) {
+        for (const next of await Promise.all(offsets.slice(i, i + PARALLEL_PAGES).map(page))) rows.push(...next.results);
       }
+      return rows;
     },
     async upload<T>(path: string, file: Blob, method = "PUT"): Promise<T> {
       const form = new FormData();

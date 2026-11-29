@@ -6,6 +6,7 @@ movimiento, y esos movimientos los registran los servicios de stock desde las ac
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, serializers
 from rest_framework.decorators import action
@@ -13,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
 
 from catalog.models import Product
-from common.api import OrgReadOnlyViewSet, OrgViewSet, UuidRelatedField, UuidSerializer
+from common.api import OrgReadOnlyViewSet, OrgViewSet, RecentMixin, UuidRelatedField, UuidSerializer
 from common.permissions import require_role
 from organizations.models import ROLE_LEVEL, OrgRole
 from organizations.services import audit
@@ -23,7 +24,7 @@ from .adjustments import AdjustmentSvc
 from .counts import CountSvc
 from .imports import ImportSerializer, ImportSvc
 from .lots import LotSvc
-from .models import CountLine, CycleCount, LotAssignment, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
+from .models import CountLine, CountStatus, CycleCount, LotAssignment, StockAdjustment, StockItem, StockMovement, StockPolicy, StockStatus
 from .services import StockSvc
 
 QUANTITY = {"max_digits": 14, "decimal_places": 3, "min_value": Decimal("0.001")}
@@ -153,8 +154,10 @@ class StockPolicyViewSet(OrgViewSet):
     serializer_class = StockPolicySerializer
 
 
-class StockMovementViewSet(OrgReadOnlyViewSet):
+class StockMovementViewSet(RecentMixin, OrgReadOnlyViewSet):
     write_role = OrgRole.OPERATOR
+    # ?since: los movimientos desde esa fecha. Todos son histórico.
+    recent_field = "occurred_at"
     queryset = StockMovement.objects.select_related(
         "warehouse", "product", "lot", "from_location", "to_location", "actor"
     ).order_by("-occurred_at", "-id")
@@ -289,7 +292,10 @@ class SubmitCountSerializer(serializers.Serializer):
     quantities = serializers.DictField(child=serializers.DecimalField(max_digits=14, decimal_places=3, min_value=0))
 
 
-class CycleCountViewSet(OrgViewSet):
+class CycleCountViewSet(RecentMixin, OrgViewSet):
+    # ?since: los recuentos sin resolver y los empezados desde esa fecha.
+    recent_field = "created_at"
+    open_q = Q(status__in=[CountStatus.OPEN, CountStatus.PENDING_APPROVAL])
     # Las líneas salen de la foto y el estado lo cambian las acciones: no se edita ni se borra.
     http_method_names = ["get", "post", "head", "options"]
     write_role = OrgRole.OPERATOR

@@ -235,14 +235,16 @@ describe("carga", () => {
     expect(fetched()).toEqual(new Set([...Object.keys(LISTS), "/api/organization-settings", "/api/plan"]));
   });
 
-  it("limita los movimientos a 90 días", async () => {
+  it("el histórico se pide a la API con ?since de hace 90 días; el resto, entero", async () => {
     const { w } = await fresh();
-    const movement = (uuid: string, days: number) => ({ uuid, warehouse: "w1", movement_type: "ENTRY", product: "p1", lot: null, from_location: null, to_location: "l1", quantity: "1", actor: null, occurred_at: new Date(Date.now() - days * 86400000).toISOString(), reference: "", justification: "" });
-    data.o1.movements = [movement("recent", 1), movement("old", 120), movement("older", 200)];
-    await w.refresh(["movements"]);
-    expect(w.getSnapshot().movements.map((m) => m.id)).toEqual(["recent"]);
-    // Se corta en el primer movimiento fuera de la ventana: no sigue pidiendo páginas.
-    expect(calls.filter((c) => c.path === "/api/stock-movements")).toHaveLength(1);
+    const since = (path: string) => new URLSearchParams(calls.find((c) => c.path === path)!.query).get("since");
+    await w.refresh(["movements", "orders", "receptions", "transfers", "counts", "catalog"]);
+    for (const path of ["/api/stock-movements", "/api/orders", "/api/order-lines", "/api/receptions", "/api/transfers", "/api/cycle-counts"]) {
+      const days = (Date.now() - new Date(since(path)!).getTime()) / 86400000;
+      expect(days, path).toBeGreaterThan(89.9);
+      expect(days, path).toBeLessThan(90.1);
+    }
+    expect(since("/api/products")).toBeNull();
   });
 
   it("un refresco de stock trae también productos, lotes y ubicaciones nuevos", async () => {
@@ -252,6 +254,15 @@ describe("carga", () => {
     data.o1.stockItems.push({ uuid: "i4", location: "l1", product: "p3", lot: "lot3", on_hand: "2.000", reserved: "0.000", available: "2.000", status: "AVAILABLE" });
     await w.refresh(["stock"]);
     expect(w.getSnapshot().lots.map((l) => l.lot)).toContain("LT-3");
+    expect(fetched()).toContain("/api/lots");
+  });
+
+  it("un refresco de stock sin referencias nuevas no vuelve a pedir catálogo ni almacenes", async () => {
+    const { w } = await fresh();
+    data.o1.stockItems[0] = { ...data.o1.stockItems[0], on_hand: "7.000", available: "7.000" };
+    await w.refresh(["stock"]);
+    expect([...fetched()].sort()).toEqual(["/api/lot-assignments", "/api/stock-items", "/api/stock-policies"]);
+    expect(w.getSnapshot().items.find((i) => i.sku === "CJ-1" && i.warehouse === "MAD-01")).toBeTruthy();
   });
 
   it("sin permiso para ver las invitaciones, la lista de personas solo tiene a los miembros", async () => {

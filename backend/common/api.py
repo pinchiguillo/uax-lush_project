@@ -30,6 +30,29 @@ class Pagination(LimitOffsetPagination):
     max_limit = 200
 
 
+class RecentMixin:
+    """`?since=<fecha ISO>` en el listado: los abiertos siempre, y los cerrados desde esa fecha.
+
+    Así la app no se descarga el histórico entero. `recent_field` es la fecha que decide si un
+    cerrado es reciente; `open_q`, qué filas siguen abiertas (None: todas son histórico).
+    """
+
+    recent_field: str
+    open_q: Q | None = None
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        raw = self.request.query_params.get("since") if getattr(self, "action", None) == "list" else None
+        if raw is None:
+            return qs
+        try:
+            since = serializers.DateTimeField().run_validation(raw)
+        except serializers.ValidationError as error:
+            raise serializers.ValidationError({"since": error.detail})
+        recent = Q(**{f"{self.recent_field}__gte": since})
+        return qs.filter(recent | self.open_q if self.open_q is not None else recent)
+
+
 class UuidRelatedField(serializers.SlugRelatedField):
     """Relación que entra y sale por uuid."""
 
