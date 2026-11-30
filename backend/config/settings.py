@@ -94,6 +94,9 @@ CORS_ALLOW_HEADERS = (*default_headers, 'x-organization')
 AUTH_USER_MODEL = 'accounts.User'
 
 MIDDLEWARE = [
+    # El primero: el ALB pide /health con la IP de la tarea como Host, que no está en
+    # ALLOWED_HOSTS. Contesta antes de que CommonMiddleware valide el Host (ver core.middleware).
+    'core.middleware.HealthCheckMiddleware',
     'django.middleware.security.SecurityMiddleware',
     # Antes de CommonMiddleware y de cualquier cosa que pueda responder: el preflight
     # (OPTIONS) no lleva token y lo contesta este middleware.

@@ -59,6 +59,22 @@ class HealthTests(TestCase):
         response = self.client.get('/health')
         self.assertEqual(response.status_code, 200)
 
+    # El ALB pide /health con la IP privada de la tarea como Host, que no está en ALLOWED_HOSTS.
+    # Con un 400 el ALB daría todas las tareas por caídas y el despliegue no se estabilizaría.
+    @override_settings(ALLOWED_HOSTS=['api.example.com'])
+    def test_health_ok_con_el_host_del_balanceador(self):
+        response = self.client.get('/health', HTTP_HOST='10.40.10.23:8000')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'status': 'ok'})
+
+    # La excepción es solo /health: el resto de rutas siguen rechazando un Host desconocido.
+    @override_settings(ALLOWED_HOSTS=['api.example.com'])
+    def test_el_resto_de_rutas_siguen_validando_el_host(self):
+        for path in ('/health/deep', '/version', '/api/categories'):
+            with self.subTest(path=path), self.assertLogs('django.security.DisallowedHost', 'ERROR'):
+                response = self.client.get(path, HTTP_HOST='10.40.10.23:8000')
+            self.assertEqual(response.status_code, 400)
+
 
 class HealthDeepTests(TestCase):
     def test_health_deep_ok(self):

@@ -19,8 +19,8 @@ from django.urls import include, path
 from common.schema import SchemaView
 from core import views
 
+# /health no está aquí: lo contesta core.middleware.HealthCheckMiddleware.
 urlpatterns = [
-    path('health', views.health, name='health'),
     path('health/deep', views.health_deep, name='health-deep'),
     path('version', views.version, name='version'),
     path('api/schema', SchemaView.as_view(), name='schema'),
