@@ -64,7 +64,7 @@ data "aws_iam_policy_document" "task_execution_secrets" {
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
       aws_secretsmanager_secret.django_secret_key.arn,
-      aws_db_instance.postgres.master_user_secret[0].secret_arn,
+      aws_secretsmanager_secret.postgres_password.arn,
       aws_secretsmanager_secret.redis_url.arn,
       data.aws_secretsmanager_secret.r2_credentials.arn,
     ]
@@ -169,8 +169,8 @@ resource "aws_ecs_task_definition" "backend" {
 
     secrets = [
       { name = "DJANGO_SECRET_KEY", valueFrom = aws_secretsmanager_secret.django_secret_key.arn },
-      # Campo "password" del JSON que guarda RDS.
-      { name = "POSTGRES_PASSWORD", valueFrom = "${aws_db_instance.postgres.master_user_secret[0].secret_arn}:password::" },
+      # Secreto con la contraseña en texto plano (secrets.tf), no un JSON.
+      { name = "POSTGRES_PASSWORD", valueFrom = aws_secretsmanager_secret.postgres_password.arn },
       # rediss:// con el token de Valkey (secrets.tf).
       { name = "REDIS_URL", valueFrom = aws_secretsmanager_secret.redis_url.arn },
       # Token de R2: campos del JSON del secreto que se crea antes del primer despliegue.
@@ -221,11 +221,13 @@ resource "aws_ecs_service" "backend" {
   # (y el circuit breaker vuelve a la revisión anterior) en vez de dar éxito a ciegas.
   wait_for_steady_state = true
 
-  # Las tareas leen REDIS_URL al arrancar y la task definition solo lleva su ARN: si cambia el
-  # valor (token o endpoint nuevos), esto fuerza un despliegue para que la vuelvan a leer.
+  # Las tareas leen la contraseña de Postgres y REDIS_URL al arrancar y la task definition solo
+  # lleva sus ARN: si cambia el valor de alguno (rotar la contraseña, o token o endpoint nuevos),
+  # esto fuerza un despliegue para que los vuelvan a leer.
   force_new_deployment = true
   triggers = {
-    redis_url = aws_secretsmanager_secret_version.redis_url.version_id
+    postgres_password = aws_secretsmanager_secret_version.postgres_password.version_id
+    redis_url         = aws_secretsmanager_secret_version.redis_url.version_id
   }
 
   # El número de tareas lo manda el autoescalado, no Terraform.
@@ -237,14 +239,15 @@ resource "aws_ecs_service" "backend" {
   # HTTPS (con certificado), de que el rol pueda leer los secretos o de que la API tenga
   # permiso sobre Cognito (sin él, las acciones del backoffice darían 503 al estrenar el rol).
   # La task definition solo apunta al ARN de cada secreto, no a su valor: sin las versiones,
-  # las tareas arrancarían sin REDIS_URL mientras ElastiCache se crea (tarda minutos) y el
-  # circuit breaker revertiría el despliegue.
+  # las tareas arrancarían sin poder leer la contraseña de Postgres, o sin REDIS_URL mientras
+  # ElastiCache se crea (tarda minutos), y el circuit breaker revertiría el despliegue.
   depends_on = [
     aws_lb_listener.http,
     aws_lb_listener.https,
     aws_iam_role_policy_attachment.task_execution_base,
     aws_iam_role_policy.task_execution_secrets,
     aws_iam_role_policy.task_cognito_admin,
+    aws_secretsmanager_secret_version.postgres_password,
     aws_secretsmanager_secret_version.django_secret_key,
     aws_secretsmanager_secret_version.redis_url,
   ]
