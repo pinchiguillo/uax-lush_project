@@ -3,7 +3,22 @@ import { Link, useNavigate } from "react-router-dom";
 import { Button, PasswordField } from "../components";
 import { AuthLayout } from "../components/AuthLayout";
 import { authConsumer, useAuth } from "../consumers/auth";
+import { CognitoError } from "../consumers/cognito";
 import { useHandoff } from "./useHandoff";
+
+/** Alta en Cognito: el mensaje de error que se muestra, o null para seguir a /verify-email. */
+// Se exporta para probarla sin DOM: auth no tiene jsdom.
+// oxlint-disable-next-line react/only-export-components
+export async function trySignUp(email: string, password: string): Promise<string | null> {
+  try {
+    await authConsumer.signUp(email, password);
+    return null;
+  } catch (err) {
+    // Un correo con cuenta sigue igual que uno nuevo, como en el login y la recuperación: no se revela si existe.
+    if (err instanceof CognitoError && err.code === "UsernameExistsException") return null;
+    return err instanceof Error ? err.message : "No se ha podido crear la cuenta.";
+  }
+}
 
 export function Register() {
   const { security } = useAuth();
@@ -29,9 +44,10 @@ export function Register() {
             return;
           }
           setError("");
-          authConsumer.signUp(email, password).then(
-            () => navigate({ pathname: "/verify-email", search }, { state: { email } }),
-            (err) => setError(err instanceof Error ? err.message : "No se ha podido crear la cuenta."),
+          void trySignUp(email, password).then((message) =>
+            message === null
+              ? navigate({ pathname: "/verify-email", search }, { state: { email } })
+              : setError(message),
           );
         }}
       >
