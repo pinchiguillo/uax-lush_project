@@ -289,6 +289,10 @@ class OrgScopedMixin:
         super().initial(request, *args, **kwargs)
         if request.method not in SAFE_METHODS and self.write_role is None:
             raise MethodNotAllowed(request.method)
+        # Antes de validar ningún cuerpo: ningún almacén da más nivel que la organización, así que con un rol
+        # de organización por debajo del de escritura nada de lo que se mande puede acabar guardándose.
+        if self.write_role is not None and self.action in WRITE_ACTIONS:
+            require_role(request, self.write_role)
 
     def get_object(self):
         obj = super().get_object()
