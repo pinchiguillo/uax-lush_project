@@ -23,6 +23,9 @@ from .models import (
 )
 
 INVITATION_DAYS = 7
+# Organizaciones que puede crear cada usuario. Cualquiera puede invitar a cualquier correo, así que
+# sin tope un tercero crearía organizaciones sin fin para inundar a una víctima de invitaciones.
+MAX_ORGANIZATIONS_PER_USER = 10
 
 
 class VersionConflict(APIException):
@@ -66,6 +69,15 @@ class AccessSvc:
 
     @transaction.atomic
     def create_organization(self, user: User, name: str) -> Organization:
+        # Bloquear al usuario serializa sus altas: dos peticiones a la vez no pasan el tope juntas.
+        User.objects.select_for_update().get(pk=user.pk)
+        # Se cuentan las que ha creado, no aquellas a las que le han invitado. La auditoría solo
+        # se añade, así que nadie puede borrar su rastro para recuperar cupo.
+        created = AuditLog.objects.filter(action="organization.create", actor=user).count()
+        if created >= MAX_ORGANIZATIONS_PER_USER:
+            raise DomainError(
+                f"Has alcanzado el límite de {MAX_ORGANIZATIONS_PER_USER} organizaciones creadas por usuario."
+            )
         org = Organization.objects.create(name=name)
         Membership.objects.create(user=user, organization=org, role=OrgRole.ADMINISTRATOR)
         OrganizationSettings.objects.create(organization=org)
