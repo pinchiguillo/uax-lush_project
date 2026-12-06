@@ -115,3 +115,37 @@ class PartialUpdateTests(APITestCase):
         empty = make_location(self.wh, "W1-2")
         ok = self.client.patch(f"/api/locations/{empty.uuid}", {"zone": str(zone_other.uuid)}, format="json")
         self.assertEqual(ok.status_code, 200, ok.content)
+
+
+class RoleBeforeConstraintsTests(APITestCase):
+    """El rol se comprueba antes que los UNIQUE de la organización: si no, un 400 revelaría códigos de almacenes ocultos."""
+
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.visible = make_warehouse("W1", self.org)
+        self.hidden = make_warehouse("W2", self.org)
+        make_location(self.hidden, "HIDDEN-01")
+        self.operator = make_user("op")
+        make_member(self.operator, self.org, OrgRole.OPERATOR, {self.visible: OrgRole.OPERATOR})
+        self.client.force_login(self.operator)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+
+    def create_location(self, code):
+        return self.client.post("/api/locations", {
+            "zone": str(self.visible.zones.first().uuid), "code": code,
+            "max_weight_kg": "100", "volume_m3": "1.000",
+        }, format="json")
+
+    def test_a_user_without_write_role_gets_the_same_403_whether_or_not_the_code_exists(self):
+        taken = self.create_location("HIDDEN-01")
+        free = self.create_location("FREE-01")
+        self.assertEqual((taken.status_code, free.status_code), (403, 403))
+        self.assertEqual(taken.json(), free.json())
+
+    def test_a_manager_of_the_target_still_gets_the_400_for_a_taken_code(self):
+        manager = make_user("mgr")
+        make_member(manager, self.org, OrgRole.MANAGER, {self.visible: OrgRole.MANAGER})
+        self.client.force_login(manager)
+        response = self.create_location("HIDDEN-01")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("code", response.json())
