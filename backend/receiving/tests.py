@@ -3,6 +3,7 @@ import time
 from datetime import date
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.test import skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
@@ -10,6 +11,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
+from common.errors import DomainError
 from common.testing import (
     CommittingTestCase, make_location, make_lot, make_member, make_organization, make_product, make_user,
     make_warehouse,
@@ -18,7 +20,7 @@ from inventory.models import MovementType, StockItem, StockMovement
 from inventory.services import StockSvc
 from organizations.models import OrgRole
 from receiving.api import MAX_LINES
-from receiving.models import Reception, ReceptionStatus
+from receiving.models import INCIDENT_REASON_MAX_LENGTH, Reception, ReceptionStatus
 from receiving.services import ReceptionSvc
 from warehouses.models import Dock
 
@@ -166,6 +168,22 @@ class ReceptionTests(ReceptionCase):
         body["lines"][0]["putaway_location"] = str(self.foreign_loc.uuid)
         self.assertEqual(self.client.post(f"/api/receptions/{reception.uuid}/confirm", body, format="json").status_code, 400)
         self.assertFalse(StockMovement.objects.exists())
+
+    def test_incident_reason_has_a_length_cap(self):
+        # Sin tope, el motivo se guardaba entero y volvía en cada lista y detalle de recepciones.
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        url = f"/api/receptions/{reception.uuid}/incident"
+        too_long = "x" * (INCIDENT_REASON_MAX_LENGTH + 1)
+        self.assertEqual(self.client.post(url, {"reason": too_long}, format="json").status_code, 400)
+        with self.assertRaises(DomainError):
+            ReceptionSvc().report_incident(reception, too_long, self.user)
+        reception.refresh_from_db()
+        self.assertEqual((reception.status, reception.incident_reason), (ReceptionStatus.EXPECTED, ""))
+        reception.incident_reason = too_long
+        with self.assertRaises(ValidationError):
+            reception.full_clean(exclude=["supplier", "dock", "received_by"])
+        exact = "x" * INCIDENT_REASON_MAX_LENGTH
+        self.assertEqual(self.client.post(url, {"reason": exact}, format="json").status_code, 200)
 
     def test_incident_needs_a_reason_and_only_from_expected(self):
         reception = Reception.objects.get(uuid=self.create().json()["uuid"])

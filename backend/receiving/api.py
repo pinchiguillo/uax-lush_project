@@ -16,7 +16,7 @@ from organizations.models import OrgRole
 from warehouses.api import check_inbound_dock
 from warehouses.models import Location
 
-from .models import Reception, ReceptionLine, ReceptionStatus
+from .models import INCIDENT_REASON_MAX_LENGTH, Reception, ReceptionLine, ReceptionStatus
 from .services import ReceptionSvc
 
 QUANTITY = {"max_digits": 14, "decimal_places": 3}
@@ -79,7 +79,8 @@ class ConfirmSerializer(serializers.Serializer):
 
 
 class IncidentSerializer(serializers.Serializer):
-    reason = serializers.CharField()
+    # El texto se guarda en la recepción y vuelve en cada lista y detalle de recepciones.
+    reason = serializers.CharField(max_length=INCIDENT_REASON_MAX_LENGTH)
 
 
 class ReceptionViewSet(RecentMixin, OrgViewSet):
