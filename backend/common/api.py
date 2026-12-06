@@ -72,6 +72,10 @@ class UuidRelatedField(serializers.SlugRelatedField):
         return scoped(qs, access) if access else qs.none()
 
 
+# Las acciones estándar de escritura del viewset; las demás (@action) piden su propio rol.
+WRITE_ACTIONS = ("create", "update", "partial_update")
+
+
 class UuidSerializer(serializers.ModelSerializer):
     """Serializer base: las relaciones van por uuid y el modelo comprueba sus restricciones antes de guardar."""
 
@@ -90,6 +94,7 @@ class UuidSerializer(serializers.ModelSerializer):
         candidate = copy(self.instance) if self.instance is not None else self.Meta.model()
         for name, value in attrs.items():
             setattr(candidate, name, value)
+        self._require_write_role(candidate)
         try:
             candidate.validate_constraints()
         except DjangoValidationError as error:
@@ -100,6 +105,22 @@ class UuidSerializer(serializers.ModelSerializer):
                 errors[api_settings.NON_FIELD_ERRORS_KEY] = errors.pop(NON_FIELD_ERRORS)
             raise serializers.ValidationError(errors)
         return attrs
+
+    def _require_write_role(self, candidate):
+        """El rol de escritura va antes que los UNIQUE: un 400 «ya existe» revelaría códigos de almacenes ocultos.
+
+        Es la misma comprobación que hacen perform_create y perform_update tras guardar, adelantada.
+        Solo en el serializer de la petición (los anidados, las líneas, no tienen almacén propio) y solo al
+        crear o editar: las acciones de cada recurso piden su propio rol.
+        """
+        view, request = self.context.get("view"), self.context.get("request")
+        role = getattr(view, "write_role", None)
+        if self.parent is not None or role is None or getattr(view, "action", None) not in WRITE_ACTIONS:
+            return
+        creating = self.instance is None
+        require_role(request, role, view._warehouse_of(candidate, creating))
+        if not creating:
+            require_role(request, role, view._origin_warehouse)
 
     def update(self, instance, validated_data):
         # Solo se escriben los campos cambiados: guardar la fila entera pisaría lo que otra petición
@@ -268,6 +289,10 @@ class OrgScopedMixin:
         super().initial(request, *args, **kwargs)
         if request.method not in SAFE_METHODS and self.write_role is None:
             raise MethodNotAllowed(request.method)
+        # Antes de validar ningún cuerpo: ningún almacén da más nivel que la organización, así que con un rol
+        # de organización por debajo del de escritura nada de lo que se mande puede acabar guardándose.
+        if self.write_role is not None and self.action in WRITE_ACTIONS:
+            require_role(request, self.write_role)
 
     def get_object(self):
         obj = super().get_object()

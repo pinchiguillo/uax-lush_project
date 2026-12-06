@@ -6,7 +6,9 @@ from unittest import mock
 
 from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
 from inventory.models import StockItem
+from orders.models import Order
 from organizations.models import OrgRole
+from transfers.models import Transfer
 from warehouses.api import LocationViewSet
 from warehouses.models import Dock, Location, Zone
 
@@ -115,3 +117,92 @@ class PartialUpdateTests(APITestCase):
         empty = make_location(self.wh, "W1-2")
         ok = self.client.patch(f"/api/locations/{empty.uuid}", {"zone": str(zone_other.uuid)}, format="json")
         self.assertEqual(ok.status_code, 200, ok.content)
+
+
+class RoleBeforeConstraintsTests(APITestCase):
+    """El rol se comprueba antes que los UNIQUE de la organización: si no, un 400 revelaría códigos de almacenes ocultos."""
+
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.visible = make_warehouse("W1", self.org)
+        self.hidden = make_warehouse("W2", self.org)
+        make_location(self.hidden, "HIDDEN-01")
+        self.operator = make_user("op")
+        make_member(self.operator, self.org, OrgRole.OPERATOR, {self.visible: OrgRole.OPERATOR})
+        self.client.force_login(self.operator)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(self.org.uuid))
+
+    def create_location(self, code):
+        return self.client.post("/api/locations", {
+            "zone": str(self.visible.zones.first().uuid), "code": code,
+            "max_weight_kg": "100", "volume_m3": "1.000",
+        }, format="json")
+
+    def test_a_user_without_write_role_gets_the_same_403_whether_or_not_the_code_exists(self):
+        taken = self.create_location("HIDDEN-01")
+        free = self.create_location("FREE-01")
+        self.assertEqual((taken.status_code, free.status_code), (403, 403))
+        self.assertEqual(taken.json(), free.json())
+
+    def test_a_manager_of_the_target_still_gets_the_400_for_a_taken_code(self):
+        manager = make_user("mgr")
+        make_member(manager, self.org, OrgRole.MANAGER, {self.visible: OrgRole.MANAGER})
+        self.client.force_login(manager)
+        response = self.create_location("HIDDEN-01")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("code", response.json())
+
+    def test_a_user_below_the_write_role_is_refused_before_the_body_is_read(self):
+        viewer = make_user("view")
+        make_member(viewer, self.org, OrgRole.VIEWER, {self.visible: OrgRole.VIEWER})
+        self.client.force_login(viewer)
+        # Un cuerpo vacío sería un 400 por los campos que faltan; el rol va antes.
+        self.assertEqual(self.client.post("/api/locations", {}, format="json").status_code, 403)
+        # Igual para una ubicación oculta que para una que no existe.
+        hidden = Location.objects.get(code="HIDDEN-01")
+        for uuid in (hidden.uuid, "00000000-0000-4000-8000-000000000000"):
+            self.assertEqual(self.client.patch(f"/api/locations/{uuid}", {}, format="json").status_code, 403)
+
+    def test_probing_a_code_by_patch_is_refused_with_the_same_403(self):
+        # F32: PATCH de una ubicación visible con el código de otra que no se ve.
+        mine = make_location(self.visible, "MINE-01")
+        taken = self.client.patch(f"/api/locations/{mine.uuid}", {"code": "HIDDEN-01"}, format="json")
+        free = self.client.patch(f"/api/locations/{mine.uuid}", {"code": "FREE-01"}, format="json")
+        self.assertEqual((taken.status_code, free.status_code), (403, 403))
+        self.assertEqual(taken.json(), free.json())
+
+    def test_probing_a_warehouse_code_is_refused_with_the_same_403(self):
+        taken = self.client.post("/api/warehouses", {"code": "W2", "name": "x"}, format="json")
+        free = self.client.post("/api/warehouses", {"code": "W9", "name": "x"}, format="json")
+        self.assertEqual((taken.status_code, free.status_code), (403, 403))
+        self.assertEqual(taken.json(), free.json())
+
+    def test_probing_a_transfer_code_is_refused_with_the_same_403(self):
+        Transfer.objects.create(
+            organization=self.org, code="TR-HIDDEN", source_warehouse=self.hidden,
+            target_warehouse=make_warehouse("W3", self.org),
+            pickup_at="2026-12-01T10:00:00Z", expected_arrival_at="2026-12-02T10:00:00Z",
+        )
+        body = {"source_warehouse": str(self.visible.uuid), "target_warehouse": str(self.hidden.uuid), "lines": []}
+        taken = self.client.post("/api/transfers", {**body, "code": "TR-HIDDEN"}, format="json")
+        free = self.client.post("/api/transfers", {**body, "code": "TR-FREE"}, format="json")
+        self.assertEqual((taken.status_code, free.status_code), (403, 403))
+        self.assertEqual(taken.json(), free.json())
+
+    def test_probing_an_order_external_id_is_refused_with_the_same_403(self):
+        # F29: el id externo es único por organización y canal, también entre almacenes ocultos.
+        viewer = make_user("view")
+        make_member(viewer, self.org, OrgRole.VIEWER, {self.visible: OrgRole.VIEWER})
+        self.client.force_login(viewer)
+        Order.objects.create(
+            warehouse=self.hidden, code="O-HIDDEN", cutoff_at="2026-12-01T10:00:00Z", destination_address="x",
+            channel="shop", external_id="EXT-1",
+        )
+        body = {
+            "warehouse": str(self.visible.uuid), "cutoff_at": "2026-12-01T10:00:00Z", "destination_address": "x",
+            "channel": "shop", "lines": [],
+        }
+        taken = self.client.post("/api/orders", {**body, "code": "O-A", "external_id": "EXT-1"}, format="json")
+        free = self.client.post("/api/orders", {**body, "code": "O-B", "external_id": "EXT-2"}, format="json")
+        self.assertEqual((taken.status_code, free.status_code), (403, 403))
+        self.assertEqual(taken.json(), free.json())
