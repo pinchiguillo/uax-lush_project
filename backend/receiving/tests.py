@@ -61,6 +61,34 @@ class ReceptionCase(APITestCase):
 
 
 class ReceptionTests(ReceptionCase):
+    def test_create_caps_the_number_of_nested_lines(self):
+        # Sin tope, cada línea costaba varias consultas de validación antes de comprobar el rol.
+        line = {"product": str(self.p1.uuid), "expected_qty": "1"}
+        body = {
+            "warehouse": str(self.wh.uuid), "code": "RC-MAX", "expected_at": "2026-12-01T10:00:00Z",
+            "lines": [line] * (MAX_LINES + 1),
+        }
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post("/api/receptions", body, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["lines"]["non_field_errors"][0].count(str(MAX_LINES)), 1)
+        self.assertLess(len(queries), 20)
+        self.assertFalse(Reception.objects.exists())
+
+    def test_listing_receptions_does_not_query_per_line(self):
+        def listing_queries():
+            with CaptureQueriesContext(connection) as queries:
+                self.assertEqual(self.client.get("/api/receptions").status_code, 200)
+            return len(queries)
+
+        self.create("RC-A", lines=[{"product": str(self.p1.uuid), "expected_qty": "1", "putaway_location": str(self.loc.uuid)}])
+        few = listing_queries()
+        self.create("RC-B", lines=[
+            {"product": str(p.uuid), "expected_qty": "1", "putaway_location": str(self.loc.uuid)}
+            for p in (self.p1, self.p2) * 3
+        ])
+        self.assertEqual(listing_queries(), few)
+
     def test_confirm_reception_creates_entries_per_line(self):
         reception = Reception.objects.get(uuid=self.create().json()["uuid"])
         response = self.client.post(

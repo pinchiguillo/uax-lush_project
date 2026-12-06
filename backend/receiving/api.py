@@ -38,7 +38,7 @@ class ReceptionSerializer(DocumentSerializer):
     location_field = "putaway_location"
     warehouse_field = "warehouse"
     scope_fields = ("warehouse",)
-    lines = ReceptionLineSerializer(many=True)
+    lines = ReceptionLineSerializer(many=True, max_length=MAX_LINES)
 
     class Meta:
         model = Reception
@@ -87,7 +87,9 @@ class ReceptionViewSet(RecentMixin, OrgViewSet):
     # ?since: las pendientes y con incidencia, y las previstas o recibidas desde esa fecha.
     recent_fields = ("expected_at", "received_at")
     open_q = ~Q(status=ReceptionStatus.RECEIVED)
-    queryset = Reception.objects.select_related("warehouse", "dock").prefetch_related("lines").order_by("-id")
+    queryset = Reception.objects.select_related("warehouse", "dock").prefetch_related(
+        "lines__product", "lines__putaway_location"
+    ).order_by("-id")
     serializer_class = ReceptionSerializer
 
     def perform_destroy(self, instance):
