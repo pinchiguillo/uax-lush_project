@@ -68,6 +68,15 @@ class ConfirmLineSerializer(serializers.Serializer):
 class ConfirmSerializer(serializers.Serializer):
     lines = ConfirmLineSerializer(many=True, allow_empty=False, max_length=MAX_LINES)
 
+    def to_internal_value(self, data):
+        # Las repetidas se rechazan antes de resolver ninguna: cada una costaría dos consultas para acabar en un 400.
+        lines = data.get("lines") if isinstance(data, dict) else None
+        if isinstance(lines, list) and len(lines) <= MAX_LINES:
+            uuids = [item.get("line") for item in lines if isinstance(item, dict) and isinstance(item.get("line"), str)]
+            if len(set(uuids)) != len(uuids):
+                raise serializers.ValidationError({"lines": ["Cada línea debe aparecer una sola vez."]})
+        return super().to_internal_value(data)
+
 
 class IncidentSerializer(serializers.Serializer):
     reason = serializers.CharField()

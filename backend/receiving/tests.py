@@ -118,6 +118,20 @@ class ReceptionTests(ReceptionCase):
         self.assertEqual(empty.status_code, 400)
         self.assertIn("lines", empty.json())
 
+    def test_confirm_rejects_a_repeated_line_without_resolving_any(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        line = self.confirm_body(reception)["lines"][0]
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(
+                f"/api/receptions/{reception.uuid}/confirm", {"lines": [line] * MAX_LINES}, format="json"
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"lines": ["Cada línea debe aparecer una sola vez."]})
+        # Solo la sesión, la pertenencia y la recepción: ninguna línea ni ubicación se consulta.
+        self.assertLess(len(queries), 10)
+        reception.refresh_from_db()
+        self.assertEqual(reception.status, ReceptionStatus.EXPECTED)
+
     def test_confirm_into_a_location_of_another_warehouse_is_400(self):
         reception = Reception.objects.get(uuid=self.create().json()["uuid"])
         body = self.confirm_body(reception)
