@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
@@ -63,6 +64,12 @@ class ConfirmLineSerializer(serializers.Serializer):
     lot_code = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
     expires_at = serializers.DateField(required=False, allow_null=True, default=None)
     putaway_location = UuidRelatedField(queryset=Location.objects.all())
+
+    def validate_expires_at(self, value):
+        # Lo recibido ya caducado no entra como stock; y una fecha pasada en un lote compartido lo dejaría invendible.
+        if value is not None and value < timezone.localdate():
+            raise serializers.ValidationError("La caducidad no puede ser una fecha pasada.")
+        return value
 
 
 class ConfirmSerializer(serializers.Serializer):

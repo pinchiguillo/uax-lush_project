@@ -1,6 +1,6 @@
 """Recepciones: líneas anidadas, confirmar con entradas de stock e incidencias."""
 import time
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -12,6 +12,8 @@ from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
 from common.errors import DomainError
+
+from catalog.models import Lot
 from common.testing import (
     CommittingTestCase, make_location, make_lot, make_member, make_organization, make_product, make_user,
     make_warehouse,
@@ -56,7 +58,7 @@ class ReceptionCase(APITestCase):
     def confirm_body(self, reception, qty1="10", qty2="0"):
         l1, l2 = reception.lines.order_by("id")
         return {"lines": [
-            {"line": str(l1.uuid), "received_qty": qty1, "lot_code": "L1", "expires_at": "2027-01-01",
+            {"line": str(l1.uuid), "received_qty": qty1, "lot_code": "L1", "expires_at": (timezone.localdate() + timedelta(days=365)).isoformat(),
              "putaway_location": str(self.loc.uuid)},
             {"line": str(l2.uuid), "received_qty": qty2, "putaway_location": str(self.loc2.uuid)},
         ]}
@@ -159,6 +161,29 @@ class ReceptionTests(ReceptionCase):
         self.assertEqual(response.json(), {"lines": ["Cada línea debe aparecer una sola vez."]})
         # Solo la sesión, la pertenencia y la recepción: ninguna línea ni ubicación se consulta.
         self.assertLess(len(queries), 10)
+
+    def test_confirm_rejects_a_past_expiry_and_changes_nothing(self):
+        # F18: una fecha pasada en el lote de la entrada lo dejaba caducado en todos los almacenes.
+        make_lot(self.p1, "L1")
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        body = self.confirm_body(reception)
+        body["lines"][0]["expires_at"] = "2000-01-01"
+        response = self.client.post(f"/api/receptions/{reception.uuid}/confirm", body, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("expires_at", response.json()["lines"]["0"])
+        self.assertIsNone(Lot.objects.get(lot_code="L1").expires_at)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_an_operator_cannot_fix_the_expiry_of_a_lot_stocked_in_another_warehouse_by_confirming(self):
+        lot = make_lot(self.p1, "L1")
+        StockItem.objects.create(location=self.foreign_loc, product=self.p1, lot=lot, on_hand=D("5"))
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        response = self.client.post(
+            f"/api/receptions/{reception.uuid}/confirm", self.confirm_body(reception, "1", "0"), format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        lot.refresh_from_db()
+        self.assertIsNone(lot.expires_at)
         reception.refresh_from_db()
         self.assertEqual(reception.status, ReceptionStatus.EXPECTED)
 
