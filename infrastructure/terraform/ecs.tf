@@ -136,13 +136,14 @@ resource "aws_ecs_task_definition" "backend" {
     image     = "${var.image_registry}/lush-backend:${var.image_tag}"
     essential = true
 
-    portMappings = [{ containerPort = 8000, protocol = "tcp" }]
-
+    # Solo escucha en local: el tráfico entra por el contenedor "proxy" (puerto 8000).
     readonlyRootFilesystem = true
     mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
 
     environment = [
       { name = "DJANGO_DEBUG", value = "0" },
+      # gunicorn solo en local; nginx (contenedor "proxy") escucha en el 8000 que ve el ALB.
+      { name = "GUNICORN_BIND", value = "127.0.0.1:8001" },
       # 127.0.0.1 hace falta para el healthcheck de la imagen; el dominio público llega en allowed_hosts (obligatoria).
       { name = "DJANGO_ALLOWED_HOSTS", value = "127.0.0.1,${aws_lb.main.dns_name},${var.allowed_hosts}" },
       { name = "POSTGRES_HOST", value = aws_db_instance.postgres.address },
@@ -186,6 +187,35 @@ resource "aws_ecs_task_definition" "backend" {
         awslogs-stream-prefix = "backend"
       }
     }
+    },
+    # Proxy delante de gunicorn (F11): lee la petición entera antes de pasarla, así un cliente
+    # lento no retiene hilos de la API. La configuración es infrastructure/nginx/prod.conf y entra
+    # por entorno porque no hay imagen propia ni disco de escritura salvo /tmp.
+    {
+      name      = "proxy"
+      image     = "nginxinc/nginx-unprivileged:1.28-alpine"
+      essential = true
+
+      portMappings = [{ containerPort = 8000, protocol = "tcp" }]
+
+      readonlyRootFilesystem = true
+      mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
+
+      # Arranca con la tarea; mientras gunicorn aplica migraciones, responde 502 y el ALB espera
+      # (health_check_grace_period_seconds del servicio).
+      dependsOn = [{ containerName = "backend", condition = "START" }]
+
+      environment = [{ name = "NGINX_CONF", value = file("${path.module}/../nginx/prod.conf") }]
+      command     = ["sh", "-c", "printf '%s' \"$NGINX_CONF\" > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.backend.name
+          awslogs-region        = var.region
+          awslogs-stream-prefix = "proxy"
+        }
+      }
   }])
 }
 
@@ -211,7 +241,7 @@ resource "aws_ecs_service" "backend" {
 
   load_balancer {
     target_group_arn = aws_lb_target_group.backend.arn
-    container_name   = "backend"
+    container_name   = "proxy"
     container_port   = 8000
   }
 
