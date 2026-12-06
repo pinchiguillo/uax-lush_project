@@ -89,7 +89,8 @@ class LocationSerializer(UuidSerializer):
 
 
 class BlockSerializer(serializers.Serializer):
-    reason = serializers.CharField()
+    # Mismo tope que el motivo de bloqueo de personas (staff.api): el texto va a la ubicación y al audit log.
+    reason = serializers.CharField(max_length=2000)
 
 
 class WarehouseViewSet(OrgViewSet):
