@@ -33,6 +33,11 @@ from .validators import nif_error, normalize_tax_id
 
 ADMIN = OrgRole.ADMINISTRATOR
 
+# Invitaciones pendientes que devuelve /api/me. Cada una firma el logo de su organización y
+# cualquiera puede invitar a cualquier correo, así que sin tope un tercero haría que /api/me
+# de timeout. Se listan las más antiguas: al aceptar o rechazar, entran las siguientes.
+ME_MAX_PENDING_INVITATIONS = 20
+
 
 def logo_url(org):
     return signed_url(org.logo.name) if org.logo else None
@@ -87,7 +92,7 @@ def me_payload(user):
     if user.email:
         invitations = Invitation.objects.filter(
             email__iexact=user.email, status=InvitationStatus.PENDING, expires_at__gt=timezone.now()
-        ).select_related("organization").order_by("created_at")
+        ).select_related("organization").order_by("created_at", "pk")[:ME_MAX_PENDING_INVITATIONS]
     return {
         "uuid": user.uuid, "username": user.username, "email": user.email,
         "first_name": user.first_name, "last_name": user.last_name,

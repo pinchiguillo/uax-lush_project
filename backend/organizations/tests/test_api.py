@@ -85,6 +85,23 @@ class MeTests(ApiCase):
         self.login(ana)
         self.assertEqual(self.client.get("/api/me").json()["pending_invitations"], [])
 
+    def test_me_caps_the_pending_invitations_and_keeps_the_oldest_first(self):
+        # F10: un tercero puede crear organizaciones e invitar a la víctima sin tope, y /api/me
+        # cargaba y firmaba el logo de todas.
+        ana = make_user_with_email("ana", "ana@lush.test")
+        start = timezone.now()
+        invitations = [
+            Invitation.objects.create(
+                organization=make_organization(f"Org {i:02}"), email="ana@lush.test", role=VIEWER,
+                invited_by=self.admin, expires_at=start + timedelta(days=7), created_at=start + timedelta(minutes=i),
+            )
+            for i in range(25)
+        ]
+        self.login(ana)
+        listed = self.client.get("/api/me").json()["pending_invitations"]
+        self.assertEqual(len(listed), 20)
+        self.assertEqual([i["uuid"] for i in listed], [str(i.uuid) for i in invitations[:20]])
+
     def test_a_user_without_email_has_no_pending_invitations(self):
         Invitation.objects.create(
             organization=self.org, email="a@lush.test", role=VIEWER, invited_by=self.admin,
