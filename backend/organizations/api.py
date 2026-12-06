@@ -14,6 +14,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from accounts.models import User
@@ -395,12 +396,28 @@ class InvitationSerializer(serializers.ModelSerializer):
         return clean
 
 
+class InvitationCreateThrottle(UserRateThrottle):
+    """10 invitaciones nuevas por minuto y usuario. La tasa va aquí y no en settings.py: solo la usa esta vista.
+
+    El contador vive en la caché por defecto (Redis en producción), así que vale igual con varias tareas.
+    """
+
+    scope = "invitation_create"
+    rate = "10/min"
+
+
 class InvitationViewSet(RequireAdmin, OrgViewSet):
     write_role = ADMIN
     admin_reads = True
     http_method_names = ["get", "post", "head", "options"]
     queryset = Invitation.objects.order_by("-created_at", "-pk")
     serializer_class = InvitationSerializer
+
+    def get_throttles(self):
+        # Solo al crear: listar, revocar y reenviar no inundan a nadie con invitaciones nuevas.
+        if self.action == "create":
+            return [InvitationCreateThrottle()]
+        return super().get_throttles()
 
     def perform_create(self, serializer):
         serializer.instance = AccessSvc().create_invitation(

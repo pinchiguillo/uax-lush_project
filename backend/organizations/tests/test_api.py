@@ -150,6 +150,21 @@ class OrganizationTests(ApiCase):
         entry = self.actions("organization.create").get()
         self.assertEqual((entry.target_ref, entry.organization_id, entry.actor_id), (str(org.uuid), org.pk, ana.pk))
 
+    def test_a_user_cannot_create_more_than_ten_organizations(self):
+        # F10: sin tope, un tercero crea organizaciones e invita a la víctima hasta que su /api/me da timeout.
+        ana = make_user("ana")
+        self.client.force_login(ana)
+        for i in range(10):
+            response = self.client.post("/api/organizations", {"name": f"Org {i}"}, format="json")
+            self.assertEqual(response.status_code, 201, response.content)
+        response = self.client.post("/api/organizations", {"name": "Org 10"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("10 organizaciones", response.json()["detail"])
+        self.assertFalse(Organization.objects.filter(name="Org 10").exists())
+        # El tope es por usuario, y entrar en una organización por invitación no cuenta.
+        self.client.force_login(make_user("bea"))
+        self.assertEqual(self.client.post("/api/organizations", {"name": "De Bea"}, format="json").status_code, 201)
+
     def test_create_organization_with_a_blank_name_is_400(self):
         self.assertEqual(self.client.post("/api/organizations", {"name": " "}, format="json").status_code, 400)
         self.assertEqual(Organization.objects.count(), 1)
