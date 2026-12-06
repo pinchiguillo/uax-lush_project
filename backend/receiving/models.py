@@ -8,6 +8,10 @@ from catalog.models import Product, Supplier
 from inventory.models import ZERO
 from warehouses.models import Dock, Location, Warehouse
 
+# Tope del motivo de una incidencia. Lo usan la API (IncidentSerializer) y ReceptionSvc.report_incident,
+# para que tampoco se salte quien llame al servicio directamente.
+INCIDENT_REASON_MAX_LENGTH = 500
+
 
 class ReceptionStatus(models.TextChoices):
     EXPECTED = "EXPECTED"
