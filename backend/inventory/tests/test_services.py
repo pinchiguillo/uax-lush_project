@@ -149,6 +149,34 @@ class StockServiceTests(TestCase):
         lot.refresh_from_db()
         self.assertEqual(lot.expires_at, date(2030, 1, 1))
 
+    def test_entry_cannot_fill_the_expiry_of_a_lot_that_has_stock_in_another_warehouse(self):
+        # Los lotes son de la organización: una entrada de un almacén no fija la caducidad de los demás.
+        lot = make_lot(self.product, "L1")
+        other = make_warehouse("WH2")
+        StockItem.objects.create(location=make_location(other, "WH2-A-01"), product=self.product, lot=lot, on_hand=D("5"))
+        with self.assertRaisesMessage(DomainError, "existencias en otros almacenes"):
+            self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        lot.refresh_from_db()
+        self.assertIsNone(lot.expires_at)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_entry_can_fill_the_expiry_of_a_lot_whose_stock_is_only_in_this_warehouse(self):
+        lot = make_lot(self.product, "L1")
+        StockItem.objects.create(location=self.a2, product=self.product, lot=lot, on_hand=D("5"))
+        other = make_warehouse("WH2")
+        StockItem.objects.create(location=make_location(other, "WH2-A-01"), product=self.product, lot=lot, on_hand=D("0"))
+        self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        lot.refresh_from_db()
+        self.assertEqual(lot.expires_at, date(2030, 1, 1))
+
+    def test_entry_cannot_fill_an_empty_expiry_with_a_past_date(self):
+        lot = make_lot(self.product, "L1")
+        yesterday = timezone.localdate() - timedelta(days=1)
+        with self.assertRaisesMessage(DomainError, "una caducidad ya pasada"):
+            self.enter("1", lot_code="L1", expires_at=yesterday)
+        lot.refresh_from_db()
+        self.assertIsNone(lot.expires_at)
+
     def test_entry_with_a_different_expiry_is_refused_and_changes_nothing(self):
         lot = make_lot(self.product, "L1", date(2030, 1, 1))
         with self.assertRaisesMessage(LotExpiryMismatch, "El lote L1 caduca el 2030-01-01, no el 2031-01-01"):

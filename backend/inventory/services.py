@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.utils import timezone
 
 from catalog.models import Lot, Product
 from common.errors import DomainError, status_label
@@ -62,6 +63,7 @@ class StockSvc:
                 # las filas de stock que lo referencian con clave ajena.
                 lot = Lot.objects.select_for_update(of=("self",), no_key=True).get(pk=lot.pk)
                 if not lot.expires_at:
+                    self._check_can_fill_expiry(lot, warehouse, expires_at)
                     lot.expires_at = expires_at
                     lot.save(update_fields=["expires_at"])
                 elif lot.expires_at != expires_at:
@@ -73,6 +75,20 @@ class StockSvc:
             movement_type, warehouse, product, lot, quantity, actor,
             to_location=location, reference=reference,
         )
+
+    @staticmethod
+    def _check_can_fill_expiry(lot: Lot, warehouse: Warehouse, expires_at) -> None:
+        """Rellenar la caducidad de un lote existente afecta a todos los almacenes que lo tienen.
+
+        Editar un lote exige MANAGER de la organización; una entrada de un almacén no debe poder saltárselo.
+        """
+        if expires_at < timezone.localdate():
+            raise DomainError(f"El lote {lot.lot_code} no puede quedar con una caducidad ya pasada ({expires_at})")
+        elsewhere = StockItem.objects.filter(lot=lot, on_hand__gt=0).exclude(location__zone__warehouse=warehouse)
+        if elsewhere.exists():
+            raise DomainError(
+                f"El lote {lot.lot_code} tiene existencias en otros almacenes: su caducidad la fija un gestor de la organización"
+            )
 
     # ---------------------------------------------------------------- salidas
     @transaction.atomic
