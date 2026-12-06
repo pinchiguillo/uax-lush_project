@@ -20,6 +20,8 @@ from .models import Reception, ReceptionLine, ReceptionStatus
 from .services import ReceptionSvc
 
 QUANTITY = {"max_digits": 14, "decimal_places": 3}
+# Tope de líneas por petición: cada una cuesta consultas y las valida el servidor antes de actuar.
+MAX_LINES = 500
 
 
 class ReceptionLineSerializer(UuidSerializer):
@@ -64,7 +66,7 @@ class ConfirmLineSerializer(serializers.Serializer):
 
 
 class ConfirmSerializer(serializers.Serializer):
-    lines = ConfirmLineSerializer(many=True)
+    lines = ConfirmLineSerializer(many=True, allow_empty=False, max_length=MAX_LINES)
 
 
 class IncidentSerializer(serializers.Serializer):

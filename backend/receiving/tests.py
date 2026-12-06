@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from django.db import connection, transaction
 from django.test import skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
@@ -16,6 +17,7 @@ from common.testing import (
 from inventory.models import MovementType, StockItem, StockMovement
 from inventory.services import StockSvc
 from organizations.models import OrgRole
+from receiving.api import MAX_LINES
 from receiving.models import Reception, ReceptionStatus
 from receiving.services import ReceptionSvc
 from warehouses.models import Dock
@@ -101,6 +103,20 @@ class ReceptionTests(ReceptionCase):
         reception.refresh_from_db()
         self.assertEqual(reception.status, ReceptionStatus.EXPECTED)
         self.assertFalse(StockMovement.objects.exists())
+
+    def test_confirm_caps_the_number_of_lines_before_resolving_any(self):
+        # Sin tope, miles de líneas ocupaban un worker con dos consultas por línea.
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        line = self.confirm_body(reception)["lines"][0]
+        url = f"/api/receptions/{reception.uuid}/confirm"
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(url, {"lines": [line] * (MAX_LINES + 1)}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["lines"]["non_field_errors"][0].count(str(MAX_LINES)), 1)
+        self.assertLess(len(queries), 20)
+        empty = self.client.post(url, {"lines": []}, format="json")
+        self.assertEqual(empty.status_code, 400)
+        self.assertIn("lines", empty.json())
 
     def test_confirm_into_a_location_of_another_warehouse_is_400(self):
         reception = Reception.objects.get(uuid=self.create().json()["uuid"])
