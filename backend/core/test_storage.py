@@ -6,6 +6,7 @@ import uuid
 from unittest import mock, skipUnless
 from urllib.parse import urlsplit
 
+import boto3
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, default_storage, storages
@@ -73,6 +74,15 @@ class StorageConfigTests(SimpleTestCase):
         del env['S3_SIGNING_ENDPOINT_URL']
         with override_settings(**s3_settings(**env)):
             self.assertEqual(urlsplit(signed_url('a.png')).netloc, 'cuenta.r2.cloudflarestorage.com')
+
+    def test_firmar_varias_urls_reutiliza_el_cliente(self):
+        # F7: antes se creaba un cliente boto3 nuevo (con su sesión) por cada URL, y /api/me
+        # firma una por invitación.
+        with override_settings(**s3_settings(**COMPOSE_ENV)):
+            with mock.patch('common.storage.boto3.client', wraps=boto3.client) as crear_cliente:
+                for nombre in ('a.png', 'b.png', 'c.png'):
+                    signed_url(nombre)
+        self.assertEqual(crear_cliente.call_count, 1)
 
     def test_en_disco_la_url_firmada_es_la_normal(self):
         self.assertEqual(signed_url('fotos/a.png'), default_storage.url('fotos/a.png'))
