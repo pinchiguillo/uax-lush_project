@@ -1,7 +1,9 @@
 """Traspasos: validación, reserva, ciclo completo entre almacenes, permisos y cancelación."""
 from decimal import Decimal
 
+from django.db import connection
 from django.test import skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 from rest_framework.exceptions import ValidationError
 
@@ -14,6 +16,7 @@ from common.testing import (
 from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
 from inventory.services import StockSvc
 from organizations.models import OrgRole
+from transfers.api import MAX_LINES
 from transfers.models import Transfer, TransferLine, TransferStatus
 from transfers.services import TransferSvc
 
@@ -63,6 +66,39 @@ class TransferCase(APITestCase):
 
 
 class TransferTests(TransferCase):
+    def test_create_caps_the_number_of_nested_lines(self):
+        # Sin tope, cada línea costaba consultas de validación antes de que perform_create comprobase MANAGER.
+        line = {"product": str(self.product.uuid), "quantity": "1", "target_location": str(self.dst_loc.uuid)}
+        body = {
+            "code": "TR-MAX", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+            "lines": [line] * (MAX_LINES + 1),
+        }
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post("/api/transfers", body, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["lines"]["non_field_errors"][0].count(str(MAX_LINES)), 1)
+        self.assertLess(len(queries), 20)
+        self.assertFalse(Transfer.objects.exists())
+
+    def test_listing_transfers_does_not_query_per_line(self):
+        def listing_queries():
+            with CaptureQueriesContext(connection) as queries:
+                self.assertEqual(self.client.get("/api/transfers").status_code, 200)
+            return len(queries)
+
+        line = {"product": str(self.product.uuid), "quantity": "1", "target_location": str(self.dst_loc.uuid)}
+
+        def create(code, count):
+            body = {"code": code, "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+                    "lines": [line] * count}
+            self.assertEqual(self.client.post("/api/transfers", body, format="json").status_code, 201)
+
+        create("TR-A", 1)
+        few = listing_queries()
+        Transfer.objects.all().delete()
+        create("TR-B", 6)
+        self.assertEqual(listing_queries(), few)
+
     def test_transfer_records_creator(self):
         response = self.client.post("/api/transfers", {
             "code": "TR-9", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
