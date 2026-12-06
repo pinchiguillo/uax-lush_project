@@ -80,6 +80,21 @@ class TransferTests(TransferCase):
         self.assertLess(len(queries), 20)
         self.assertFalse(Transfer.objects.exists())
 
+    def test_validate_does_not_query_per_line(self):
+        def validate_queries(transfer):
+            with CaptureQueriesContext(connection) as queries:
+                self.assertEqual(self.client.get(f"/api/transfers/{transfer.uuid}/validate").status_code, 200)
+            return len(queries)
+
+        few = validate_queries(self.transfer("1"))
+        line = {"product": str(self.product.uuid), "quantity": "1", "target_location": str(self.dst_loc.uuid)}
+        many = self.client.post("/api/transfers", {
+            "code": "TR-MANY", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+            "lines": [line] * 20,
+        }, format="json")
+        self.assertEqual(many.status_code, 201)
+        self.assertEqual(validate_queries(Transfer.objects.get(code="TR-MANY")), few)
+
     def test_listing_transfers_does_not_query_per_line(self):
         def listing_queries():
             with CaptureQueriesContext(connection) as queries:
