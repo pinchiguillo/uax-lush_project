@@ -3,6 +3,7 @@ import time
 from datetime import date
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 from django.test import skipUnlessDBFeature
 from django.utils import timezone
@@ -120,6 +121,9 @@ class ReceptionTests(ReceptionCase):
             ReceptionSvc().report_incident(reception, too_long, self.user)
         reception.refresh_from_db()
         self.assertEqual((reception.status, reception.incident_reason), (ReceptionStatus.EXPECTED, ""))
+        reception.incident_reason = too_long
+        with self.assertRaises(ValidationError):
+            reception.full_clean(exclude=["supplier", "dock", "received_by"])
         exact = "x" * INCIDENT_REASON_MAX_LENGTH
         self.assertEqual(self.client.post(url, {"reason": exact}, format="json").status_code, 200)
 
