@@ -283,6 +283,12 @@ STATIC_URL = 'static/'
 # Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
 APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
 
+# Límites de subida, fijados a propósito (F11). Solo hay multipart en las imágenes (logo y foto de
+# producto, 2 MB máx.): los ficheros pequeños se quedan en memoria y los mayores van a disco.
+# DATA_UPLOAD_MAX_MEMORY_SIZE acota lo que Django lee en memoria sin contar ficheros.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
+
 # Solo JSON: el renderer navegable de DRF usa templates.
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
