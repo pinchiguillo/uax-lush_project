@@ -103,13 +103,13 @@ class StockOperationTests(StockApiCase):
     def test_block_reason_has_a_length_limit(self):
         # F8: el motivo se guarda en la ubicación y en el audit log, y no tenía tope.
         url = f"/api/locations/{self.loc.uuid}/block"
-        response = self.client.post(url, {"reason": "x" * 2001}, format="json")
+        response = self.client.post(url, {"reason": "x" * 501}, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertIn("reason", response.json())
         self.loc.refresh_from_db()
         self.assertEqual((self.loc.status, self.loc.block_reason), ("AVAILABLE", ""))
         # El tope exacto sí vale.
-        response = self.client.post(url, {"reason": "x" * 2000}, format="json")
+        response = self.client.post(url, {"reason": "x" * 500}, format="json")
         self.assertEqual(response.status_code, 200)
 
 

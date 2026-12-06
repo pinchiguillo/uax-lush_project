@@ -15,7 +15,7 @@ from organizations.models import OrgRole
 from organizations.services import audit, lock_organization
 from staff.plans import limits
 
-from .models import Dock, DockDirection, Location, Warehouse, Zone
+from .models import BLOCK_REASON_MAX_LENGTH, Dock, DockDirection, Location, Warehouse, Zone
 
 
 def check_inbound_dock(dock, warehouse, field: str = "dock"):
@@ -89,8 +89,8 @@ class LocationSerializer(UuidSerializer):
 
 
 class BlockSerializer(serializers.Serializer):
-    # Mismo tope que el motivo de bloqueo de personas (staff.api): el texto va a la ubicación y al audit log.
-    reason = serializers.CharField(max_length=2000)
+    # El texto va a la ubicación, al audit log y vuelve en cada lista de ubicaciones.
+    reason = serializers.CharField(max_length=BLOCK_REASON_MAX_LENGTH)
 
 
 class WarehouseViewSet(OrgViewSet):

@@ -81,6 +81,26 @@ class DockTests(APITestCase):
         self.assertFalse(Dock.objects.exists())
 
 
+class LocationBlockModelTests(APITestCase):
+    """F8: el tope del motivo también vale para quien llame al modelo sin pasar por la API."""
+
+    def setUp(self):
+        self.org = make_organization("Acme")
+        self.loc = make_location(make_warehouse("W1", self.org), "W1-1")
+        self.user = make_user("op")
+
+    def test_a_reason_over_the_limit_is_refused_and_nothing_is_saved(self):
+        with self.assertRaises(ValueError):
+            self.loc.block("x" * 501, self.user)
+        self.loc.refresh_from_db()
+        self.assertEqual((self.loc.status, self.loc.block_reason), ("AVAILABLE", ""))
+
+    def test_a_reason_at_the_limit_is_saved(self):
+        self.loc.block("x" * 500, self.user)
+        self.loc.refresh_from_db()
+        self.assertEqual((self.loc.status, len(self.loc.block_reason)), ("BLOCKED", 500))
+
+
 class PartialUpdateTests(APITestCase):
     def setUp(self):
         self.org = make_organization("Acme")

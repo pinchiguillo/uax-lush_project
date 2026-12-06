@@ -4,6 +4,10 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
+# Tope del motivo de un bloqueo. Lo usan la API (BlockSerializer) y Location.block, para que
+# tampoco se salte quien llame al modelo directamente.
+BLOCK_REASON_MAX_LENGTH = 500
+
 
 class Warehouse(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
@@ -121,10 +125,13 @@ class Location(models.Model):
         return self.status == LocationStatus.BLOCKED
 
     def block(self, reason: str, actor) -> None:
-        if not reason.strip():
+        reason = reason.strip()
+        if not reason:
             raise ValueError("Un bloqueo necesita un motivo")
+        if len(reason) > BLOCK_REASON_MAX_LENGTH:
+            raise ValueError(f"El motivo del bloqueo no puede pasar de {BLOCK_REASON_MAX_LENGTH} caracteres")
         self.status = LocationStatus.BLOCKED
-        self.block_reason = reason.strip()
+        self.block_reason = reason
         self.blocked_by = actor
         self.save(update_fields=["status", "block_reason", "blocked_by"])
 
