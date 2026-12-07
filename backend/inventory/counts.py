@@ -77,7 +77,12 @@ class CountSvc:
             if line.counted_qty != line.expected_qty
         ]
         # Todas las ubicaciones de golpe y en orden de pk, y luego las filas también en ese orden.
-        self._stock._lock_locations(line.location_id for line in changed)
+        locations = self._stock._lock_locations(line.location_id for line in changed)
+        # Releídas ya bloqueadas: una ubicación, o su zona, pudo pasar a otro almacén con el recuento abierto,
+        # y quien aprueba solo tiene rol en el del recuento (como _lock_location en StockSvc).
+        moved = sorted(loc.code for loc in locations.values() if loc.zone.warehouse_id != locked.warehouse_id)
+        if moved:
+            raise DomainError(f"Estas ubicaciones ya no están en el almacén del recuento: {', '.join(moved)}")
         rows = sorted(
             ((self._stock._get_or_create_item(l.location, l.product, l.lot), l) for l in changed),
             key=lambda row: row[0].pk,

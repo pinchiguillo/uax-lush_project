@@ -8,6 +8,7 @@ from audit.models import AuditLog
 from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
 from inventory.models import CountStatus, CycleCount, MovementType, StockItem, StockMovement
 from organizations.models import OrgRole
+from warehouses.models import Location, Zone
 
 D = Decimal
 
@@ -181,3 +182,34 @@ class CountTests(CountCase):
         count = self.count()
         self.assertEqual(self.client.patch(f"/api/cycle-counts/{count.uuid}", {"code": "Y"}, format="json").status_code, 405)
         self.assertEqual(self.client.delete(f"/api/cycle-counts/{count.uuid}").status_code, 405)
+
+
+class MovedLocationTests(CountCase):
+    """F16: aprobar no cambia stock en una ubicación que ya no está en el almacén del recuento."""
+
+    def setUp(self):
+        super().setUp()
+        # Con 0 unidades la API deja pasar la ubicación, o su zona, a otro almacén con el recuento abierto.
+        StockItem.objects.filter(pk=self.item.pk).update(on_hand=D("0"))
+        self.other = make_warehouse("W2", self.org)
+        self.pending = self.count()
+        self.assertEqual(self.submit(self.pending, "5").status_code, 200)
+
+    def assert_approval_refused(self):
+        # El MANAGER solo lo es del almacén del recuento: no puede crear stock en W2.
+        response = self.act(self.pending, "approve", self.manager)
+        self.assertEqual(response.status_code, 400, response.content)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.on_hand, D("0"))
+        self.assertFalse(StockMovement.objects.exists())
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, CountStatus.PENDING_APPROVAL)
+
+    def test_location_moved_to_a_zone_of_another_warehouse(self):
+        Location.objects.filter(pk=self.loc.pk).update(zone=self.other.zones.get())
+        self.assert_approval_refused()
+
+    def test_zone_moved_to_another_warehouse(self):
+        # Con otro nombre: W2 ya tiene su zona «Storage» y el nombre es único por almacén.
+        Zone.objects.filter(pk=self.zone.pk).update(warehouse=self.other, name="Traída de WH")
+        self.assert_approval_refused()
