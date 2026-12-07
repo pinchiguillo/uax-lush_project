@@ -282,7 +282,8 @@ class CycleCountSerializer(UuidSerializer):
 
 
 class RejectedCountSerializer(CycleCountSerializer):
-    recount = serializers.UUIDField(read_only=True)
+    # Vacío si no quedaba nada que repetir en el almacén (CountSvc.reject).
+    recount = serializers.UUIDField(read_only=True, allow_null=True)
 
     class Meta(CycleCountSerializer.Meta):
         fields = [*CycleCountSerializer.Meta.fields, "recount"]
@@ -333,7 +334,7 @@ class CycleCountViewSet(RecentMixin, OrgViewSet):
         body = RejectionSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         rejected, recount = CountSvc().reject(count, request.user, body.validated_data["reason"])
-        rejected.recount = recount.uuid
+        rejected.recount = recount.uuid if recount else None
         return Response(RejectedCountSerializer(rejected, context=self.get_serializer_context()).data)
 
 

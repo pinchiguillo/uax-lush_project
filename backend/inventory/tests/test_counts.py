@@ -1,5 +1,6 @@
 """Recuentos cíclicos: foto, envío, aprobación con corrección de stock y rechazo con nuevo recuento."""
 from decimal import Decimal
+from unittest import mock
 
 from rest_framework.test import APITestCase
 
@@ -7,6 +8,7 @@ from alerts.models import Alert, AlertType
 from audit.models import AuditLog
 from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
 from inventory.models import CountStatus, CycleCount, MovementType, StockItem, StockMovement
+from inventory.services import StockSvc
 from organizations.models import OrgRole
 from warehouses.models import Location, Zone
 
@@ -195,6 +197,10 @@ class MovedLocationTests(CountCase):
         self.pending = self.count()
         self.assertEqual(self.submit(self.pending, "5").status_code, 200)
 
+    def move_zone(self):
+        # Con otro nombre: W2 ya tiene su zona «Storage» y el nombre es único por almacén.
+        Zone.objects.filter(pk=self.zone.pk).update(warehouse=self.other, name="Traída de WH")
+
     def assert_approval_refused(self):
         # El MANAGER solo lo es del almacén del recuento: no puede crear stock en W2.
         response = self.act(self.pending, "approve", self.manager)
@@ -205,11 +211,47 @@ class MovedLocationTests(CountCase):
         self.pending.refresh_from_db()
         self.assertEqual(self.pending.status, CountStatus.PENDING_APPROVAL)
 
+    def assert_rejected_and_countable_from_w2(self, zone):
+        # Sin salida, el recuento seguiría vivo y sus líneas impedirían contar esas ubicaciones desde W2.
+        response = self.act(self.pending, "reject", self.manager, {"reason": "Ubicación trasladada"})
+        self.assertEqual((response.status_code, response.json()["recount"]), (200, None), response.content)
+        self.pending.refresh_from_db()
+        self.assertEqual(self.pending.status, CountStatus.REJECTED)
+        self.assertIsNotNone(Alert.objects.get().resolved_at)
+        admin = make_user("adm")
+        make_member(admin, self.org, OrgRole.ADMINISTRATOR)
+        self.login(admin)
+        response = self.client.post("/api/cycle-counts", {
+            "warehouse": str(self.other.uuid), "code": "W2-1", "zone": str(zone.uuid)}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+
     def test_location_moved_to_a_zone_of_another_warehouse(self):
         Location.objects.filter(pk=self.loc.pk).update(zone=self.other.zones.get())
         self.assert_approval_refused()
+        self.assert_rejected_and_countable_from_w2(self.other.zones.get())
 
     def test_zone_moved_to_another_warehouse(self):
-        # Con otro nombre: W2 ya tiene su zona «Storage» y el nombre es único por almacén.
-        Zone.objects.filter(pk=self.zone.pk).update(warehouse=self.other, name="Traída de WH")
+        self.move_zone()
         self.assert_approval_refused()
+        self.assert_rejected_and_countable_from_w2(self.zone)
+
+    def test_a_zone_moved_right_after_the_locations_are_locked_is_refused_too(self):
+        # La zona no se bloqueaba con las ubicaciones: un traslado confirmado justo después pasaba la comprobación.
+        lock = StockSvc._lock_locations
+
+        def lock_and_move(ids):
+            locked = lock(ids)
+            self.move_zone()
+            return locked
+
+        with mock.patch.object(StockSvc, "_lock_locations", staticmethod(lock_and_move)):
+            self.assert_approval_refused()
+
+    def test_a_moved_location_does_not_stop_recounting_what_stays(self):
+        other = make_location(self.wh, "WH-A-02")
+        StockItem.objects.create(location=other, product=self.product, on_hand=D("3"))
+        Location.objects.filter(pk=self.loc.pk).update(zone=self.other.zones.get())
+        response = self.act(self.pending, "reject", self.manager, {"reason": "Ubicación trasladada"})
+        self.assertEqual(response.status_code, 200, response.content)
+        recount = CycleCount.objects.get(uuid=response.json()["recount"])
+        self.assertEqual([line.location for line in recount.lines.all()], [other])
