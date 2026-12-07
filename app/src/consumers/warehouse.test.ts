@@ -484,6 +484,18 @@ describe("recepciones y expediciones", () => {
     await expect(w.launchPickingWave("BCN-02")).rejects.toThrow("No hay expediciones pendientes");
   });
 
+  it("parte en olas de 500 los pedidos pendientes, el tope de la API", async () => {
+    const { w } = await fresh();
+    data.o1.orders = Array.from({ length: 1001 }, (_, i) => ({ ...data.o1.orders[0], uuid: `p${i}`, code: `P-${i}` }));
+    await w.load();
+    calls = [];
+    routes["POST /api/orders/picking-waves"] = () => [];
+    await w.launchPickingWave("all");
+    const waves = calls.filter((c) => c.method === "POST" && c.path === "/api/orders/picking-waves").map((c) => c.body as { orders: string[] });
+    expect(waves.map((wave) => wave.orders.length)).toEqual([500, 500, 1]);
+    expect(waves.flatMap((wave) => wave.orders)).toEqual(data.o1.orders.map((o) => o.uuid));
+  });
+
   it("avanza una orden según su estado: ola, picking y empaquetado, expedición", async () => {
     const { w } = await fresh();
     routes["POST /api/orders/picking-waves"] = () => [];
