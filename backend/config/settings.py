@@ -321,6 +321,10 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_CLASSES': [
         'common.throttling.WriteRateThrottle',
     ],
+    # F12: un proxy delante (el ALB en producción, el gateway nginx en desarrollo) añade al final de
+    # X-Forwarded-For la IP real del cliente; lo anterior lo escribe el cliente y no cuenta. Sin
+    # esto, el límite por IP vería siempre la IP del proxy: un solo contador para todos.
+    'NUM_PROXIES': 1,
     'EXCEPTION_HANDLER': 'common.api.exception_handler',
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }

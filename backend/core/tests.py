@@ -15,6 +15,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 
 from common.testing import make_member, make_organization
 from config.settings import load_env_file
+from core.views import reset_health_cache
 from organizations.models import OrgRole
 
 SMOKE_URL = os.environ.get('SMOKE_URL')
@@ -111,6 +112,8 @@ class HealthDeepTests(TestCase):
         with patch('django.db.backends.base.base.BaseDatabaseWrapper.cursor', side_effect=falla_solo_la_primera):
             with self.assertLogs('core.views', level='WARNING'):
                 self.assertEqual(self.client.get('/health/deep').status_code, 503)
+            # El 503 se reutiliza unos segundos (F12): se simula que ya han pasado.
+            reset_health_cache()
             self.assertEqual(self.client.get('/health/deep').status_code, 200)
 
     @override_settings(CACHES=REDIS_CAIDO)

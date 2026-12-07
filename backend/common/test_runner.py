@@ -11,6 +11,9 @@ from django.core.cache import caches
 from django.core.cache.backends.locmem import LocMemCache
 from django.test.runner import DiscoverRunner
 
+from common import throttling
+from core import views
+
 
 class IsolatedCacheRunner(DiscoverRunner):
     def get_resultclass(self):
@@ -21,6 +24,9 @@ class IsolatedCacheRunner(DiscoverRunner):
                 default = caches["default"]
                 if isinstance(default, LocMemCache):
                     default.clear()
+                # Estado en memoria del proceso que también sobrevive de un test al siguiente.
+                throttling.reset()
+                views.reset_health_cache()
                 super().startTest(test)
 
         return Result

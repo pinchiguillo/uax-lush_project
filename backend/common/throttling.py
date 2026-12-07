@@ -9,7 +9,7 @@ import time
 
 from redis.exceptions import RedisError
 from rest_framework.permissions import SAFE_METHODS
-from rest_framework.throttling import UserRateThrottle
+from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +17,12 @@ logger = logging.getLogger(__name__)
 # petición esperaría el socket_timeout (2 s). Como common.cache.RETRY_AFTER.
 RETRY_AFTER = 30
 _skip_until = 0.0
+
+
+def reset():
+    """Vuelve a consultar Redis ya (para los tests)."""
+    global _skip_until
+    _skip_until = 0.0
 
 
 class FailOpenMixin:
@@ -32,6 +38,18 @@ class FailOpenMixin:
             logger.warning("Redis no responde; sin límite de peticiones durante %s s", RETRY_AFTER)
             _skip_until = time.monotonic() + RETRY_AFTER
             return True
+
+
+class PublicRateThrottle(FailOpenMixin, AnonRateThrottle):
+    """Límite por IP a los endpoints sin sesión (/health/deep, /version).
+
+    La IP es la última de X-Forwarded-For (REST_FRAMEWORK['NUM_PROXIES'] = 1): lo que la precede lo
+    escribe el cliente, y el ALB añade al final la IP con la que se conectó. 30 por minuto sobran
+    para una monitorización; ningún front llama a estos endpoints.
+    """
+
+    scope = "public"
+    rate = "30/min"
 
 
 class WriteRateThrottle(FailOpenMixin, UserRateThrottle):
