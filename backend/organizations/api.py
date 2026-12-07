@@ -22,6 +22,7 @@ from common.api import OrgAutoSchema, OrgViewSet, UuidSerializer, UuidViewSet
 from common.images import clear_image, replace_image
 from common.permissions import OrganizationMember, require_role
 from common.storage import signed_url
+from common.throttling import FailOpenMixin
 from staff.plans import PROVINCES
 from warehouses.models import Warehouse
 
@@ -396,7 +397,7 @@ class InvitationSerializer(serializers.ModelSerializer):
         return clean
 
 
-class InvitationCreateThrottle(UserRateThrottle):
+class InvitationCreateThrottle(FailOpenMixin, UserRateThrottle):
     """10 invitaciones nuevas por minuto y usuario. La tasa va aquí y no en settings.py: solo la usa esta vista.
 
     El contador vive en la caché por defecto (Redis en producción), así que vale igual con varias tareas.
@@ -415,8 +416,9 @@ class InvitationViewSet(RequireAdmin, OrgViewSet):
 
     def get_throttles(self):
         # Solo al crear: listar, revocar y reenviar no inundan a nadie con invitaciones nuevas.
+        # Se suma al límite general de escrituras, no lo sustituye.
         if self.action == "create":
-            return [InvitationCreateThrottle()]
+            return [*super().get_throttles(), InvitationCreateThrottle()]
         return super().get_throttles()
 
     def perform_create(self, serializer):
