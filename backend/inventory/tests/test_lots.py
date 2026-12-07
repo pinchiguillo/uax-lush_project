@@ -5,13 +5,14 @@ from decimal import Decimal
 
 from django.db import connection
 from django.test import skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
 from common.errors import DomainError
 from common.testing import (
-    CommittingTestCase, make_location, make_lot, make_member, make_organization, make_product, make_user,
-    make_warehouse,
+    CommittingTestCase, audit_writes, make_location, make_lot, make_member, make_organization, make_product,
+    make_user, make_warehouse,
 )
 from inventory.lots import LotSvc
 from inventory.models import (
@@ -89,6 +90,19 @@ class HoldTests(LotCase):
         # La segunda vez el lote más próximo ya está retenido: pasa al siguiente.
         self.post("lots/fefo", warehouse=str(self.wh.uuid))
         self.assertEqual(LotAssignment.objects.filter(stock_item=far).count(), 1)
+
+    def test_fefo_and_assign_audit_every_hold_with_one_pass_over_the_audit_head(self):
+        # F5/F19: una entrada por retención, pero un solo bloqueo de la cabeza global para todas.
+        for lot, request in ((self.soon, lambda: self.post("lots/fefo")),
+                             (self.later, lambda: self.lot_action(self.later, "assign"))):
+            stock(self.loc, self.product, lot, "4")
+            stock(self.loc2, self.product, lot, "6")
+            with CaptureQueriesContext(connection) as queries:
+                response = request()
+            self.assertEqual((response.status_code, len(response.json())), (201, 2), response.content)
+            self.assertEqual(audit_writes(queries), (1, 1))
+        self.assertEqual((self.audited("lot.fefo").count(), self.audited("lot.assign").count()), (2, 2))
+        self.assertIsNone(AuditLog.first_broken())
 
     def test_expired_or_held_lot_is_skipped(self):
         expired = make_lot(self.product, "OLD", TODAY - timedelta(days=1))
