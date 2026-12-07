@@ -2,8 +2,11 @@ from datetime import UTC, datetime
 from importlib import import_module
 
 from django.test import TestCase
+from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
+from common.testing import make_member, make_organization, make_user, make_warehouse
+from organizations.models import OrgRole
 
 
 class ReasonHashTests(TestCase):
@@ -33,3 +36,26 @@ class ReasonHashTests(TestCase):
         AuditLog.append(action="x.y", target_ref="item:1", reason="motivo")
         with self.assertRaises(RuntimeError):
             revert(apps, None)
+
+
+class TenantAuditApiTests(APITestCase):
+    """F15: la auditoría de la organización no deja ver la cadena global (seq y prev_hash)."""
+
+    def setUp(self):
+        org, other = make_organization("Acme"), make_organization("Otra")
+        warehouse = make_warehouse("W1", org)
+        viewer = make_user("view")
+        make_member(viewer, org, OrgRole.VIEWER, {warehouse: OrgRole.VIEWER})
+        # Entre las dos de Acme hay dos de otra organización: el salto de seq lo delataría.
+        for owner in (org, other, other, org):
+            AuditLog.append(action="x.y", target_ref="t", organization_id=owner.pk,
+                            warehouse_id=warehouse.pk if owner == org else None)
+        self.client.force_login(viewer)
+        self.client.credentials(HTTP_X_ORGANIZATION=str(org.uuid))
+
+    def test_entries_and_dashboard_activity_do_not_carry_seq_or_prev_hash(self):
+        rows = self.client.get("/api/audit-logs").json()["results"]
+        activity = self.client.get("/api/dashboard").json()["recent_activity"]
+        self.assertEqual((len(rows), len(activity)), (2, 2))
+        for row in rows + activity:
+            self.assertEqual(sorted(row), ["action", "actor", "hash", "occurred_at", "target_ref", "uuid", "warehouse"])
