@@ -30,7 +30,7 @@ export function VerifyEmail() {
       <Badge tone="primary">Verificación pendiente</Badge>
       <h1 className="mt-4">Confirma tu correo</h1>
       <p className="muted mt-2 mb-6">
-        Te hemos enviado un código de activación. Introdúcelo para activar tu cuenta.
+        Si el correo es nuevo, te llegará un código de activación. Introdúcelo para activar tu cuenta.
       </p>
       <form
         onSubmit={(e) => {

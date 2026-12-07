@@ -15,7 +15,11 @@ export async function trySignUp(email: string, password: string): Promise<string
     return null;
   } catch (err) {
     // Un correo con cuenta sigue igual que uno nuevo, como en el login y la recuperación: no se revela si existe.
-    if (err instanceof CognitoError && err.code === "UsernameExistsException") return null;
+    if (err instanceof CognitoError && err.code === "UsernameExistsException") {
+      // Si la cuenta no está confirmada le llega un código nuevo; si lo está, el fallo se calla.
+      await authConsumer.resendConfirmationCode(email).catch(() => {});
+      return null;
+    }
     return err instanceof Error ? err.message : "No se ha podido crear la cuenta.";
   }
 }

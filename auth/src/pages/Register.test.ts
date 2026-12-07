@@ -26,6 +26,16 @@ describe("registro", () => {
     expect(await outcome(fail("UsernameExistsException"))).toBeNull();
   });
 
+  it("un correo que ya tiene cuenta recibe un código nuevo, y si falla no cambia nada", async () => {
+    for (const resend of [ok({}), fail("InvalidParameterException")]) {
+      fetchMock.mockReset().mockResolvedValueOnce(fail("UsernameExistsException")).mockResolvedValueOnce(resend);
+      expect(await trySignUp("a@b.c", "pass1234")).toBeNull();
+      const [, init] = fetchMock.mock.calls.at(-1)!;
+      expect(init.headers["X-Amz-Target"]).toBe("AWSCognitoIdentityProviderService.ResendConfirmationCode");
+      expect(JSON.parse(init.body)).toMatchObject({ Username: "a@b.c" });
+    }
+  });
+
   it("los demás errores se siguen mostrando", async () => {
     expect(await outcome(fail("InvalidPasswordException"))).toBe(
       "La contraseña no cumple los requisitos de seguridad.",
