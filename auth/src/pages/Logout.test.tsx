@@ -1,7 +1,7 @@
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Logout, fromOwnApp, logOut } from "./Logout";
+import { Logout, autoLogout, fromOwnApp, logOut } from "./Logout";
 
 const KEY = "estiba-auth-v3";
 let store: Map<string, string>;
@@ -40,8 +40,25 @@ describe("cierre de sesión", () => {
     expect(renderFrom("https://evil.example/")).toMatch(/<button[^>]*>Cerrar sesión<\/button>/);
   });
 
-  it("desde la app cierra sin preguntar, como antes", () => {
+  it("desde la app no pinta la confirmación", () => {
     expect(renderFrom("http://localhost:5190/")).toBe("");
+  });
+
+  it("al abrirse desde otra web no revoca el token ni borra la sesión", async () => {
+    const navigate = vi.fn();
+    await autoLogout("https://evil.example/", navigate, "");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(store.has(KEY)).toBe(true);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("al abrirse desde la app revoca el token sin preguntar, como antes", async () => {
+    const navigate = vi.fn();
+    await autoLogout("http://localhost:5190/", navigate, "?state=abc");
+    const [, init] = fetchMock.mock.calls.at(-1)!;
+    expect(init.headers["X-Amz-Target"]).toBe("AWSCognitoIdentityProviderService.RevokeToken");
+    expect(store.has(KEY)).toBe(false);
+    expect(navigate).toHaveBeenCalledWith({ pathname: "/login", search: "?state=abc" }, { replace: true });
   });
 
   it.each(["http://localhost:5190/", "http://localhost:5191/organizaciones"])("%s es de app o backoffice", (ref) => {

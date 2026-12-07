@@ -24,15 +24,23 @@ export function fromOwnApp(referrer: string) {
   }
 }
 
+/** Lo que hace /logout al abrirse: solo cierra sin preguntar si se llega desde app o backoffice. */
+// Se exporta para probar la decisión sin DOM: el efecto que la llama no corre en los tests.
+// oxlint-disable-next-line react/only-export-components
+export async function autoLogout(referrer: string, navigate: NavigateFunction, search: string) {
+  if (fromOwnApp(referrer)) await logOut(navigate, search);
+}
+
 // Desde app o backoffice se cierra sin preguntar, como antes. Desde otra web (o sin Referer) se pide
 // un clic: si no, cualquier página podría cerrar la sesión de otro (CSRF). No se pide siempre porque
 // quien no pulsara el segundo botón dejaría la sesión abierta y /login la reanudaría.
 export function Logout() {
   const navigate = useNavigate();
   const { search } = useHandoff();
-  const confirm = !fromOwnApp(globalThis.document?.referrer ?? "");
+  const referrer = globalThis.document?.referrer ?? "";
+  const confirm = !fromOwnApp(referrer);
   useEffect(() => {
-    if (!confirm) void logOut(navigate, search);
+    void autoLogout(referrer, navigate, search);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   if (!confirm) return null;
