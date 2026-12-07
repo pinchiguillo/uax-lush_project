@@ -6,6 +6,18 @@ import { authConsumer } from "../consumers/auth";
 import { CognitoError } from "../consumers/cognito";
 import { useHandoff } from "./useHandoff";
 
+// Cuenta ya confirmada (NotAuthorized), correo nuevo con un código erróneo (CodeMismatch) o sin cuenta
+// (UserNotFound): el mismo mensaje, para que /verify-email no revele si el correo tiene cuenta.
+const SAME_MESSAGE = ["NotAuthorizedException", "CodeMismatchException", "UserNotFoundException"];
+
+/** Mensaje que se muestra si ConfirmSignUp falla. */
+// Se exporta para probarla sin DOM: auth no tiene jsdom.
+// oxlint-disable-next-line react/only-export-components
+export function confirmError(err: unknown): string {
+  if (err instanceof CognitoError && SAME_MESSAGE.includes(err.code)) return "El código no es correcto o ha caducado.";
+  return err instanceof Error ? err.message : "No se ha podido confirmar el correo.";
+}
+
 export function VerifyEmail() {
   const navigate = useNavigate();
   const { search } = useHandoff();
@@ -29,7 +41,7 @@ export function VerifyEmail() {
               if (err instanceof CognitoError && err.code === "ExpiredCodeException") {
                 return navigate({ pathname: "/expired-link", search });
               }
-              setError(err instanceof Error ? err.message : "No se ha podido confirmar el correo.");
+              setError(confirmError(err));
             },
           );
         }}
