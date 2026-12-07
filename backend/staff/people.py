@@ -14,6 +14,7 @@ from rest_framework.response import Response
 
 from accounts import cognito_admin
 from accounts.models import User
+from audit.models import AuditLog
 from common.errors import Conflict
 from common.permissions import HasStaffRole, staff_roles
 from organizations.models import (
@@ -143,8 +144,13 @@ class PersonViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Backoffice
                 change(person, serializer.validated_data)
             for operation, params in operations:
                 cognito_admin.call(operation, person, **params)
-            for organization in person.memberships.values_list("organization_id", flat=True):
-                record(request, action_name, str(person.uuid), organization, serializer.validated_data["reason"])
+            # Una entrada por organización, con una sola vuelta por la cabeza de la auditoría: la persona decide
+            # de cuántas es miembro.
+            AuditLog.append_many([
+                {"action": action_name, "target_ref": str(person.uuid), "actor_id": request.user.pk,
+                 "organization_id": organization, "reason": serializer.validated_data["reason"]}
+                for organization in person.memberships.values_list("organization_id", flat=True)
+            ])
         return Response(BackofficePersonSerializer(people().get(pk=person.pk)).data)
 
     @extend_schema(request=BackofficeReasonSerializer, responses=BackofficePersonSerializer)
