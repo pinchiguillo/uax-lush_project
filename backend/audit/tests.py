@@ -93,7 +93,7 @@ class HeadLockTimeoutTests(CommittingTestCase):
 
 
 class TenantAuditApiTests(APITestCase):
-    """F15: la auditoría de la organización no deja ver la cadena global (seq y prev_hash)."""
+    """F15: la auditoría de la organización no deja ver la cadena global (seq, prev_hash ni hash)."""
 
     def setUp(self):
         org, other = make_organization("Acme"), make_organization("Otra")
@@ -107,9 +107,11 @@ class TenantAuditApiTests(APITestCase):
         self.client.force_login(viewer)
         self.client.credentials(HTTP_X_ORGANIZATION=str(org.uuid))
 
-    def test_entries_and_dashboard_activity_do_not_carry_seq_or_prev_hash(self):
+    def test_entries_and_dashboard_activity_do_not_carry_the_chain(self):
+        # Ni el hash: con dos entradas seguidas de la organización (dos «enter») el prev_hash de la segunda es el
+        # hash de la primera, y el seq y los pk, enteros pequeños, salen por fuerza bruta.
         rows = self.client.get("/api/audit-logs").json()["results"]
         activity = self.client.get("/api/dashboard").json()["recent_activity"]
         self.assertEqual((len(rows), len(activity)), (2, 2))
         for row in rows + activity:
-            self.assertEqual(sorted(row), ["action", "actor", "hash", "occurred_at", "target_ref", "uuid", "warehouse"])
+            self.assertEqual(sorted(row), ["action", "actor", "occurred_at", "target_ref", "uuid", "warehouse"])
