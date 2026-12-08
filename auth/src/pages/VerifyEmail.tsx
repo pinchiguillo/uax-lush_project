@@ -68,10 +68,17 @@ export function VerifyEmail() {
           Activar cuenta
         </Button>
       </form>
+      {/* Quien ya tenía cuenta no recibe código: se le orienta sin revelar si el correo la tiene. */}
       <div className="auth-foot">
+        Si ya tenías cuenta,{" "}
         <Link className="text-link" to={{ pathname: "/login", search }}>
-          Ir al inicio de sesión
+          inicia sesión
+        </Link>{" "}
+        o{" "}
+        <Link className="text-link" to={{ pathname: "/forgot-password", search }}>
+          recupera tu contraseña
         </Link>
+        .
       </div>
     </AuthLayout>
   );
