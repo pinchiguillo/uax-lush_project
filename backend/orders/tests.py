@@ -1,15 +1,20 @@
 """Pedidos: ola de picking, picking, empaquetado, envío, cancelación y edición solo en PENDING."""
 from decimal import Decimal
+from uuid import uuid4
 
+from django.db import connection
 from django.test import skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from audit.models import AuditLog
 from common.errors import DomainError
 from common.testing import (
-    CommittingTestCase, make_location, make_member, make_organization, make_product, make_user, make_warehouse, run_race,
+    CommittingTestCase, audit_writes, make_location, make_member, make_organization, make_product, make_user,
+    make_warehouse, run_race,
 )
 from inventory.models import MovementType, StockItem, StockMovement
+from orders.api import MAX_WAVE_ORDERS
 from orders.models import Order, OrderLine, OrderStatus
 from orders.services import OrderService
 from organizations.models import OrgRole
@@ -82,6 +87,26 @@ class LifecycleTests(OrderCase):
         for action in ("order.wave", "order.picking", "order.pack", "order.ship"):
             entry = AuditLog.objects.get(action=action)
             self.assertEqual((entry.target_ref, entry.warehouse), (str(order.uuid), self.wh), action)
+
+    def test_wave_audits_every_order_with_one_pass_over_the_audit_head(self):
+        # F5/F20: una entrada por pedido, pero un solo bloqueo de la cabeza global para toda la ola.
+        orders = [self.order(f"O-{n}", "2") for n in range(3)]
+        with CaptureQueriesContext(connection) as queries:
+            response = self.wave(*orders)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(audit_writes(queries), (1, 1))
+        entries = AuditLog.objects.filter(action="order.wave").order_by("seq")
+        self.assertEqual([(e.target_ref, e.warehouse) for e in entries], [(str(o.uuid), self.wh) for o in orders])
+        self.assertEqual(set(Order.objects.values_list("status", flat=True)), {OrderStatus.PICKING})
+        self.assertIsNone(AuditLog.first_broken())
+
+    def test_wave_has_a_cap_checked_before_reading_any_order(self):
+        # F20/F24: el tope salta en la validación del cuerpo, antes de bloquear pedidos o stock.
+        response = self.client.post("/api/orders/picking-waves", {
+            "warehouse": str(self.wh.uuid), "orders": [str(uuid4()) for _ in range(MAX_WAVE_ORDERS + 1)],
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("orders", response.json())
 
     def test_illegal_transition_is_400(self):
         order = self.order()

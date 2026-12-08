@@ -77,7 +77,19 @@ class CountSvc:
             if line.counted_qty != line.expected_qty
         ]
         # Todas las ubicaciones de golpe y en orden de pk, y luego las filas también en ese orden.
-        self._stock._lock_locations(line.location_id for line in changed)
+        ids = {line.location_id for line in changed}
+        self._stock._lock_locations(ids)
+        # Quien aprueba solo tiene rol en el almacén del recuento, y una ubicación, o su zona, pudo pasar a otro con
+        # el recuento abierto. Con las ubicaciones ya bloqueadas, una consulta nueva relee y bloquea sus zonas: ve los
+        # traslados confirmados mientras tanto, y ninguno más se confirma hasta el commit.
+        moved = sorted(
+            loc.code for loc in Location.objects.select_related("zone").select_for_update(no_key=True, of=("zone",))
+            .filter(pk__in=ids) if loc.zone.warehouse_id != locked.warehouse_id
+        )
+        if moved:
+            raise DomainError(
+                f"Estas ubicaciones ya no están en el almacén del recuento: {', '.join(moved)}. Recházalo para repetirlo."
+            )
         rows = sorted(
             ((self._stock._get_or_create_item(l.location, l.product, l.lot), l) for l in changed),
             key=lambda row: row[0].pk,
@@ -96,19 +108,26 @@ class CountSvc:
         return locked
 
     @transaction.atomic
-    def reject(self, count: CycleCount, actor, reason: str) -> tuple[CycleCount, CycleCount]:
-        """Rechaza el recuento y abre otro igual, con una foto nueva, para repetirlo."""
+    def reject(self, count: CycleCount, actor, reason: str) -> tuple[CycleCount, CycleCount | None]:
+        """Rechaza el recuento y abre otro igual, con una foto nueva, para repetirlo.
+
+        Si al alcance ya no le quedan existencias en el almacén (su zona o sus ubicaciones pasaron a otro), no hay
+        nada que repetir y solo se rechaza: si no, un recuento que approve no acepta se quedaría sin salida.
+        """
         locked = self._locked(count, CountStatus.PENDING_APPROVAL)
         locked.status = CountStatus.REJECTED
         locked.rejection_reason = reason
         locked.save(update_fields=["status", "rejection_reason"])
         self._resolve_alert(locked)
-        n = 1
-        while CycleCount.objects.filter(warehouse=locked.warehouse, code=f"{locked.code}-R{n}").exists():
-            n += 1
-        recount = self.start(
-            warehouse=locked.warehouse, code=f"{locked.code}-R{n}", actor=actor, zone=locked.zone, aisle=locked.aisle
-        )
+        scope = {"zone": locked.zone} if locked.zone is not None else {"aisle": locked.aisle}
+        recount = None
+        if StockItem.objects.filter(location__in=Location.objects.filter(zone__warehouse=locked.warehouse, **scope)).exists():
+            n = 1
+            while CycleCount.objects.filter(warehouse=locked.warehouse, code=f"{locked.code}-R{n}").exists():
+                n += 1
+            recount = self.start(
+                warehouse=locked.warehouse, code=f"{locked.code}-R{n}", actor=actor, zone=locked.zone, aisle=locked.aisle
+            )
         audit("count.reject", locked, actor, locked.warehouse.organization, warehouse_id=locked.warehouse_id)
         return locked, recount
 
