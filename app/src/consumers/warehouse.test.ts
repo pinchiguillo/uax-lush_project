@@ -735,6 +735,15 @@ describe("borrador de traspaso", () => {
     expect(tab.size).toBe(0);
   });
 
+  it("borra al cargar el borrador antiguo que quedó en localStorage, y nada más", async () => {
+    vi.resetModules();
+    const { local } = browser();
+    local.set("estiba-transfer-draft", JSON.stringify({ originWh: "MAD-01", destWh: "BCN-02", lines: [{ sku: "X", qty: 3 }] }));
+    local.set("estiba-theme", "dark");
+    await import("./warehouse");
+    expect([...local.keys()]).toEqual(["estiba-theme"]);
+  });
+
   it("otra persona en el mismo navegador no recupera el borrador", async () => {
     const { w, session } = await fresh();
     browser();

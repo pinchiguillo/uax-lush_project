@@ -259,6 +259,8 @@ let analyticsRequest = 0;
 type TransferDraft = { originWh: string; destWh: string; carrier: string; vehicleType: string; pickupDate: string };
 // En sessionStorage muere con la pestaña, y con dueño: en la misma pestaña otra persona u organización no lo recupera.
 const TRANSFER_DRAFT_KEY = "estiba-transfer-draft";
+// Antes iba en localStorage, sin dueño y sin caducar: lo que quedó de entonces se borra al cargar la app.
+try { localStorage.removeItem(TRANSFER_DRAFT_KEY); } catch { /* sin almacenamiento: no hay borrador antiguo */ }
 const draftOwner = () => {
   const { user, activeOrgId } = sessionConsumer.getSnapshot();
   return `${user.email}|${activeOrgId}`;
