@@ -43,8 +43,14 @@ recuperación de contraseña salen en `docker compose -f infrastructure/compose.
 
 `auth/` usa estas operaciones con `fetch`: `InitiateAuth` (`USER_PASSWORD_AUTH` y
 `REFRESH_TOKEN_AUTH`), `RespondToAuthChallenge`, `ForgotPassword`, `ConfirmForgotPassword`,
-`SignUp`, `ConfirmSignUp` y `RevokeToken`. No usa `GlobalSignOut` (cognito-local no lo tiene).
+`SignUp`, `ConfirmSignUp`, `ResendConfirmationCode` y `RevokeToken`. No usa `GlobalSignOut`
+(cognito-local no lo tiene).
 La 5.3.0 sí trae `/oauth2`, pero no se usa: el cliente no tiene `CallbackURLs`.
+
+La 5.3.0 no implementa `ResendConfirmationCode`: responde «Unsupported x-amz-target header»
+y el registro se traga el error a propósito. En local, registrarse con un correo que ya tiene
+cuenta no reenvía ningún código ni muestra ningún error. No es un fallo de `auth/`: Cognito
+sí tiene esa operación.
 
 ## Datos
 
