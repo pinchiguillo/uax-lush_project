@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from catalog.models import Lot
 from common.errors import DomainError
-from organizations.services import audit
+from organizations.services import audit, audit_many
 
 from .models import (
     AdjustmentReason, AdjustmentStatus, LotAssignment, MovementType, StockAdjustment, StockItem, StockStatus,
@@ -114,10 +114,9 @@ class LotSvc:
             item.reserve(quantity)
             item.save(update_fields=["reserved"])
             holds.append(LotAssignment.objects.create(stock_item=item, quantity=quantity, assigned_by=actor))
-        # La auditoría bloquea AuditHead, así que va la última.
-        for hold, item in zip(holds, chosen):
-            warehouse = item.location.zone.warehouse
-            audit(action, hold, actor, warehouse.organization, warehouse_id=warehouse.pk)
+        # La auditoría bloquea AuditHead, así que va la última y de una vez para todas las retenciones.
+        audit_many(action, [(hold, item.location.zone.warehouse_id) for hold, item in zip(holds, chosen)],
+                   actor, chosen[0].location.zone.warehouse.organization)
         return holds
 
     def _lock_lot(self, lot: Lot, warehouse) -> list[StockItem]:

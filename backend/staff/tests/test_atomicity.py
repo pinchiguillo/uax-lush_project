@@ -82,7 +82,8 @@ class AuditFailureRollsBackTests(APITestCase):
     def test_no_write_survives_a_failed_audit(self):
         writes = self.writes()
         before = self.state()
-        with mock.patch.object(AuditLog, "append", side_effect=RuntimeError("audit down")):
+        # append_many es la entrada común: append delega en él y los lotes lo llaman directamente.
+        with mock.patch.object(AuditLog, "append_many", side_effect=RuntimeError("audit down")):
             for method, path, body in writes:
                 with self.subTest(method=method, path=path), self.assertRaises(RuntimeError):
                     getattr(self.client, method)(path, body, format="json")
@@ -104,7 +105,7 @@ class AuditFailureRollsBackTests(APITestCase):
             ("delete", f"{BASE}/organizations/{self.org.uuid}/owner-transfer", {}),
             ("post", f"{BASE}/invitations/{invitation.uuid}/resend", {"reason": "motivo"}),
         ]
-        with mock.patch.object(AuditLog, "append", side_effect=RuntimeError("audit down")):
+        with mock.patch.object(AuditLog, "append_many", side_effect=RuntimeError("audit down")):
             for method, path, body in writes:
                 with self.subTest(method=method, path=path), self.assertRaises(RuntimeError):
                     getattr(self.client, method)(path, body, format="json")

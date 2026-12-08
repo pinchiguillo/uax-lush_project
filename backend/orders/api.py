@@ -23,6 +23,9 @@ from warehouses.models import Warehouse
 from .models import Order, OrderLine, OrderStatus
 from .services import OrderService
 
+# Tope de pedidos por ola: cada uno reserva sus líneas una a una en la misma petición (F20/F24).
+MAX_WAVE_ORDERS = 500
+
 
 def lock_pending(*order_ids) -> None:
     """Bloquea los pedidos (en orden de pk) y exige PENDING: el estado de la petición pudo cambiar al leerlo."""
@@ -86,7 +89,7 @@ class OrderLineSerializer(UuidSerializer):
 
 class WaveSerializer(serializers.Serializer):
     warehouse = UuidRelatedField(queryset=Warehouse.objects.all())
-    orders = serializers.ListField(child=serializers.UUIDField(), allow_empty=False)
+    orders = serializers.ListField(child=serializers.UUIDField(), allow_empty=False, max_length=MAX_WAVE_ORDERS)
 
 
 class PickingSerializer(serializers.Serializer):

@@ -4,13 +4,15 @@ from unittest import mock
 from botocore.exceptions import EndpointConnectionError
 from django.conf import settings
 from django.core import mail
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts import cognito_admin
 from accounts.models import CognitoIdentity, User
 from audit.models import AuditLog
-from common.testing import make_member, make_organization, make_user, make_warehouse
+from common.testing import audit_writes, make_member, make_organization, make_user, make_warehouse
 from organizations.models import Invitation, LegalChangeRequest, OrgRole, WarehouseAccess, WarehouseRole
 from warehouses.models import Warehouse
 
@@ -87,6 +89,15 @@ class AccessActionTests(PeopleTestCase):
         self.assertEqual(self.post("password-reset").status_code, 409)
         self.assertEqual(self.post("unblock").json()["status"], "ACTIVE")
         self.cognito.admin_enable_user.assert_called_once_with(UserPoolId=mock.ANY, Username="lucia-sub")
+        self.assertIsNone(AuditLog.first_broken())
+
+    def test_every_organization_is_audited_with_one_pass_over_the_audit_head(self):
+        # F5: la persona sube N creando organizaciones; el bucle no debe pasar N veces por la cabeza global.
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(self.post("close-sessions").status_code, 200)
+        self.assertEqual(audit_writes(queries), (1, 1))
+        self.assertEqual(self.entries(), [("security.sessions_closed", "Acme", "SOP-0007 lo pide"),
+                                          ("security.sessions_closed", "Bravo", "SOP-0007 lo pide")])
         self.assertIsNone(AuditLog.first_broken())
 
     def test_if_cognito_fails_nothing_changes(self):

@@ -4,13 +4,17 @@ from datetime import UTC
 from uuid import uuid4
 
 from django.conf import settings
-from django.db import models, transaction
+from django.db import OperationalError, connection, models, transaction
 from django.utils import timezone
+from rest_framework.exceptions import APIException
 
 from common.append_only import AppendOnlyModel
 from warehouses.models import Warehouse
 
 GENESIS = "0" * 64
+# Lo más que una transacción espera la cabeza de la cadena (Postgres): mejor un 409 que un worker parado.
+LOCK_TIMEOUT = "5s"
+LOCK_NOT_AVAILABLE = "55P03"
 
 
 class AuditHead(models.Model):
@@ -19,6 +23,14 @@ class AuditHead(models.Model):
     id = models.PositiveSmallIntegerField(primary_key=True, default=1)
     last_seq = models.BigIntegerField(default=0)
     last_hash = models.CharField(max_length=64, default=GENESIS)
+
+
+class AuditHeadBusy(APIException):
+    """La cabeza siguió bloqueada más de LOCK_TIMEOUT. La app y el backoffice reintentan este 409 por su texto."""
+
+    status_code = 409
+    default_detail = "La operación ha chocado con otra; vuelve a intentarla."
+    default_code = "conflict"
 
 
 class AuditLog(AppendOnlyModel):
@@ -59,18 +71,40 @@ class AuditLog(AppendOnlyModel):
         return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     @classmethod
-    @transaction.atomic
     def append(cls, *, action: str, target_ref: str, actor_id=None, warehouse_id=None, **fields) -> "AuditLog":
-        head = AuditHead.objects.select_for_update().get_or_create(pk=1)[0]
-        entry = cls(
-            seq=head.last_seq + 1, actor_id=actor_id, warehouse_id=warehouse_id,
-            action=action, target_ref=target_ref, prev_hash=head.last_hash, **fields,
-        )
-        entry.hash = entry.compute_hash()
-        entry.save()
-        head.last_seq, head.last_hash = entry.seq, entry.hash
-        head.save(update_fields=["last_seq", "last_hash"])
-        return entry
+        return cls.append_many([dict(
+            action=action, target_ref=target_ref, actor_id=actor_id, warehouse_id=warehouse_id, **fields,
+        )])[0]
+
+    @classmethod
+    def append_many(cls, entries: list[dict]) -> list["AuditLog"]:
+        """Añade las entradas en orden con una sola vuelta por la cabeza: un bloqueo, un INSERT y un UPDATE.
+
+        La cabeza es la misma para todas las organizaciones y sigue bloqueada hasta el commit, así que un
+        lote se audita al final y de una vez, nunca entrada a entrada dentro de un bucle.
+        """
+        if not entries:
+            return []
+        try:
+            with transaction.atomic():
+                if connection.vendor == "postgresql":
+                    # is_local: dura hasta el final de la transacción exterior, en la que la auditoría va la última.
+                    with connection.cursor() as cursor:
+                        cursor.execute("SELECT set_config('lock_timeout', %s, true)", [LOCK_TIMEOUT])
+                head = AuditHead.objects.select_for_update().get_or_create(pk=1)[0]
+                chain, prev_hash = [], head.last_hash
+                for seq, fields in enumerate(entries, start=head.last_seq + 1):
+                    entry = cls(seq=seq, prev_hash=prev_hash, **fields)
+                    entry.hash = prev_hash = entry.compute_hash()
+                    chain.append(entry)
+                cls.objects.bulk_create(chain)
+                head.last_seq, head.last_hash = chain[-1].seq, chain[-1].hash
+                head.save(update_fields=["last_seq", "last_hash"])
+        except OperationalError as error:
+            if getattr(error.__cause__, "sqlstate", None) == LOCK_NOT_AVAILABLE:
+                raise AuditHeadBusy from error
+            raise
+        return chain
 
     @classmethod
     def first_broken(cls) -> int | None:

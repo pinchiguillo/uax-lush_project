@@ -159,6 +159,8 @@ const LISTS: Partial<Record<Group, Partial<Record<keyof RawData, string>>>> = {
 // panel que cuentan pedidos o recepciones lo dicen en su etiqueta.
 const HISTORY_DAYS = 90;
 const WINDOWED = new Set<Group>(["orders", "receptions", "transfers", "counts", "movements"]);
+// Tope de pedidos por ola de la API (MAX_WAVE_ORDERS en backend/orders/api.py).
+const MAX_WAVE_ORDERS = 500;
 
 async function fetchGroup(group: Group): Promise<Partial<RawData>> {
   const entries = Object.entries(LISTS[group] ?? {}) as [keyof RawData, string][];
@@ -454,7 +456,12 @@ export const warehouseConsumer = {
       .filter((wave) => wave.orders.length);
     if (!waves.length) throw Error("No hay expediciones pendientes para lanzar.");
     try {
-      for (const wave of waves) await post("/api/orders/picking-waves", wave);
+      // Por encima del tope, en varias olas: cada una es atómica por separado, como ya lo es cada almacén.
+      for (const wave of waves) {
+        for (let i = 0; i < wave.orders.length; i += MAX_WAVE_ORDERS) {
+          await post("/api/orders/picking-waves", { ...wave, orders: wave.orders.slice(i, i + MAX_WAVE_ORDERS) });
+        }
+      }
     } finally {
       await refresh(["orders", "stock"]);
     }

@@ -57,6 +57,16 @@ def make_lot(product: Product, code: str, expires: date | None = None) -> Lot:
     return Lot.objects.create(product=product, lot_code=code, expires_at=expires)
 
 
+def audit_writes(queries) -> tuple[int, int]:
+    """(UPDATE de AuditHead, INSERT en AuditLog) entre unas consultas capturadas con CaptureQueriesContext.
+
+    Cada UPDATE de la cabeza es una vuelta por el bloqueo global de la cadena de auditoría.
+    """
+    sql = [query["sql"] for query in queries]
+    return (sum(s.startswith('UPDATE "audit_audithead"') for s in sql),
+            sum(s.startswith('INSERT INTO "audit_auditlog"') for s in sql))
+
+
 class CommittingTestCase(TransactionTestCase):
     """Para tests que necesitan commits reales, como los que usan hilos.
 
