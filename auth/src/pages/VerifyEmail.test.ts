@@ -21,7 +21,7 @@ const message = (type: string) => {
 };
 
 describe("verificación de correo", () => {
-  it.each(["NotAuthorizedException", "CodeMismatchException", "UserNotFoundException"])(
+  it.each(["NotAuthorizedException", "CodeMismatchException", "UserNotFoundException", "ExpiredCodeException"])(
     "%s da el mismo mensaje: no revela si el correo tiene cuenta",
     async (type) => {
       expect(await message(type)).toBe("El código no es correcto o ha caducado.");

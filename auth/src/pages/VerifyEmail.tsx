@@ -6,9 +6,10 @@ import { authConsumer } from "../consumers/auth";
 import { CognitoError } from "../consumers/cognito";
 import { useHandoff } from "./useHandoff";
 
-// Cuenta ya confirmada (NotAuthorized), correo nuevo con un código erróneo (CodeMismatch) o sin cuenta
-// (UserNotFound): el mismo mensaje, para que /verify-email no revele si el correo tiene cuenta.
-const SAME_MESSAGE = ["NotAuthorizedException", "CodeMismatchException", "UserNotFoundException"];
+// Cuenta ya confirmada (NotAuthorized), correo nuevo con un código erróneo (CodeMismatch), sin cuenta
+// (UserNotFound) o código caducado (ExpiredCode, que solo da una cuenta existente): el mismo mensaje, para que
+// /verify-email no revele si el correo tiene cuenta.
+const SAME_MESSAGE = ["NotAuthorizedException", "CodeMismatchException", "UserNotFoundException", "ExpiredCodeException"];
 
 /** Mensaje que se muestra si ConfirmSignUp falla. */
 // Se exporta para probarla sin DOM: auth no tiene jsdom.
@@ -37,12 +38,7 @@ export function VerifyEmail() {
           e.preventDefault();
           authConsumer.confirmSignUp(email, code).then(
             () => navigate({ pathname: "/login", search }),
-            (err) => {
-              if (err instanceof CognitoError && err.code === "ExpiredCodeException") {
-                return navigate({ pathname: "/expired-link", search });
-              }
-              setError(confirmError(err));
-            },
+            (err) => setError(confirmError(err)),
           );
         }}
       >
