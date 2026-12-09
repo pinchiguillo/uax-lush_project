@@ -711,16 +711,55 @@ describe("ajustes y datos legales", () => {
 });
 
 describe("borrador de traspaso", () => {
-  it("es lo único que se guarda en el navegador", async () => {
+  // localStorage y sessionStorage por separado: el borrador no debe sobrevivir a la pestaña.
+  const browser = () => {
+    const fake = (store: Map<string, string>) => ({ getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    const local = new Map<string, string>();
+    const tab = new Map<string, string>();
+    vi.stubGlobal("localStorage", fake(local));
+    vi.stubGlobal("sessionStorage", fake(tab));
+    return { local, tab };
+  };
+  const draft = (w: Awaited<ReturnType<typeof fresh>>["w"]) => ({
+    originWh: "MAD-01", destWh: "BCN-02", carrier: "", vehicleType: "", pickupDate: "2026-03-10", lines: [{ ...w.getSnapshot().transferSeed[0], qty: 3 }],
+  });
+
+  it("es lo único que se guarda en el navegador y solo dura lo que la pestaña", async () => {
     const { w } = await fresh();
-    const store = new Map<string, string>();
-    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
-    const line = w.getSnapshot().transferSeed[0];
-    w.saveTransferDraft({ originWh: "MAD-01", destWh: "BCN-02", carrier: "", vehicleType: "", pickupDate: "2026-03-10", lines: [{ ...line, qty: 3 }] });
-    expect([...store.keys()]).toEqual(["estiba-transfer-draft"]);
-    expect(w.restoreTransferDraft().lines).toEqual([{ ...line, qty: 3 }]);
+    const { local, tab } = browser();
+    w.saveTransferDraft(draft(w));
+    expect(local.size).toBe(0);
+    expect([...tab.keys()]).toEqual(["estiba-transfer-draft"]);
+    expect(w.restoreTransferDraft().lines).toEqual(draft(w).lines);
     w.clearTransferDraft();
-    expect(store.size).toBe(0);
+    expect(tab.size).toBe(0);
+  });
+
+  it("borra al cargar el borrador antiguo que quedó en localStorage, y nada más", async () => {
+    vi.resetModules();
+    const { local } = browser();
+    local.set("estiba-transfer-draft", JSON.stringify({ originWh: "MAD-01", destWh: "BCN-02", lines: [{ sku: "X", qty: 3 }] }));
+    local.set("estiba-theme", "dark");
+    await import("./warehouse");
+    expect([...local.keys()]).toEqual(["estiba-theme"]);
+  });
+
+  it("otra persona en el mismo navegador no recupera el borrador", async () => {
+    const { w, session } = await fresh();
+    browser();
+    w.saveTransferDraft(draft(w));
+    routes["GET /api/me"] = () => ({ ...me(["o1"]), email: "otra@x.es" });
+    await session.load();
+    expect(() => w.restoreTransferDraft()).toThrow("No hay un borrador válido guardado.");
+  });
+
+  it("otra organización no recupera el borrador", async () => {
+    const { w, session } = await fresh(["o1", "o2"]);
+    browser();
+    w.saveTransferDraft(draft(w));
+    await session.selectOrganization("o2");
+    await vi.waitFor(() => expect(w.getSnapshot().transferSeed).not.toHaveLength(0));
+    expect(() => w.restoreTransferDraft()).toThrow("No hay un borrador válido guardado.");
   });
 });
 

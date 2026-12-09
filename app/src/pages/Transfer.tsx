@@ -129,10 +129,10 @@ export function Transfer() {
     try {
       warehouseConsumer.saveTransferDraft({ originWh, destWh, carrier, vehicleType, pickupDate, lines });
       setMessage(
-        "Borrador guardado en este navegador. No se ha enviado al servidor.",
+        "Borrador guardado en esta pestaña. No se ha enviado al servidor.",
       );
     } catch {
-      setMessage("No se pudo guardar el borrador en este navegador.");
+      setMessage("No se pudo guardar el borrador en esta pestaña.");
     }
   };
   const restore = () => {

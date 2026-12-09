@@ -257,6 +257,14 @@ export function canManageGeneralSettings(state: WarehouseState, auth = sessionCo
 let analyticsRequest = 0;
 
 type TransferDraft = { originWh: string; destWh: string; carrier: string; vehicleType: string; pickupDate: string };
+// En sessionStorage muere con la pestaña, y con dueño: en la misma pestaña otra persona u organización no lo recupera.
+const TRANSFER_DRAFT_KEY = "estiba-transfer-draft";
+// Antes iba en localStorage, sin dueño y sin caducar: lo que quedó de entonces se borra al cargar la app.
+try { localStorage.removeItem(TRANSFER_DRAFT_KEY); } catch { /* sin almacenamiento: no hay borrador antiguo */ }
+const draftOwner = () => {
+  const { user, activeOrgId } = sessionConsumer.getSnapshot();
+  return `${user.email}|${activeOrgId}`;
+};
 
 export const warehouseConsumer = {
   getSnapshot: () => snapshot,
@@ -547,15 +555,15 @@ export const warehouseConsumer = {
   },
 
   saveTransferDraft(draft: TransferDraft & { lines: import("../types").TransferLine[] }) {
-    localStorage.setItem("estiba-transfer-draft", JSON.stringify({ ...draft, lines: draft.lines.map(({ sku, qty }) => ({ sku, qty })) }));
+    sessionStorage.setItem(TRANSFER_DRAFT_KEY, JSON.stringify({ ...draft, owner: draftOwner(), lines: draft.lines.map(({ sku, qty }) => ({ sku, qty })) }));
   },
   clearTransferDraft() {
-    try { localStorage.removeItem("estiba-transfer-draft"); } catch { /* sin almacenamiento: no hay borrador que borrar */ }
+    try { sessionStorage.removeItem(TRANSFER_DRAFT_KEY); } catch { /* sin almacenamiento: no hay borrador que borrar */ }
   },
   restoreTransferDraft() {
-    let saved: (TransferDraft & { lines?: { sku: string; qty: number }[] }) | null = null;
-    try { saved = JSON.parse(localStorage.getItem("estiba-transfer-draft") || "null"); } catch { /* se trata como borrador no válido */ }
-    if (!saved || !Array.isArray(saved.lines)) throw Error("No hay un borrador válido guardado.");
+    let saved: (TransferDraft & { owner?: string; lines?: { sku: string; qty: number }[] }) | null = null;
+    try { saved = JSON.parse(sessionStorage.getItem(TRANSFER_DRAFT_KEY) || "null"); } catch { /* se trata como borrador no válido */ }
+    if (!saved || saved.owner !== draftOwner() || !Array.isArray(saved.lines)) throw Error("No hay un borrador válido guardado.");
     const lines = saved.lines.map((line) => {
       const base = snapshot.transferSeed.find((item) => item.sku === line.sku);
       if (!base || !Number.isInteger(line.qty) || line.qty < 0) throw Error("Borrador no válido.");

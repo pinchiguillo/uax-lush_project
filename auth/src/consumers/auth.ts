@@ -130,6 +130,7 @@ export const authConsumer = {
   confirmForgotPassword: cognito.confirmForgotPassword,
   signUp: cognito.signUp,
   confirmSignUp: cognito.confirmSignUp,
+  resendConfirmationCode: cognito.resendConfirmationCode,
   /** RevokeToken y borrado local aunque la revocación falle. */
   async logout() {
     const stored = read();
