@@ -1,0 +1,15 @@
+# Floci en tu ordenador: docker compose up -d
+services:
+  floci:
+    image: floci/floci:latest
+    container_name: floci
+    ports:
+      - "4566:4566"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock # Floci lanza ECS, RDS y ElastiCache como contenedores
+      - ./floci-data:/app/data                    # el estado sobrevive a reinicios
+    environment:
+      # Descomenta para que los security groups y las políticas IAM se apliquen de verdad:
+      # FLOCI_NETWORK_SECURITY_GROUP_ENFORCEMENT_ENABLED: "true"
+      # FLOCI_SERVICES_IAM_ENFORCEMENT_ENABLED: "true"
+      FLOCI_SERVICES_BACKUP_JOB_COMPLETION_DELAY_SECONDS: "3"

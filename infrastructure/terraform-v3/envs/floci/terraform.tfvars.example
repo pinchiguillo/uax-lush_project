@@ -1,0 +1,15 @@
+# Copia este fichero como terraform.tfvars y ajústalo.
+
+# 1) Primera prueba, sin Cloudflare: la app arranca sola, sin túnel.
+enable_tunnel = false
+
+# 2) Con túnel real (Cloudflare Zero Trust > Networks > Tunnels > Create > copia el token):
+# enable_tunnel = true
+# El token NO va aquí: export TF_VAR_cloudflare_tunnel_token="eyJh..."
+
+# 3) Tu imagen de Django (local o en el ECR de Floci) y su puerto:
+# app_image = "almacenes-django:dev"
+# app_port  = 8000
+
+# 4) Si Floci da error con las NACL, desactívalas:
+# enable_nacls = false
