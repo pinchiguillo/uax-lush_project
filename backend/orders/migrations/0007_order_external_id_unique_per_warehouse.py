@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('orders', '0006_alter_order_order_code_unique_per_warehouse_and_more'),
         ('organizations', '0006_alter_invitation_invitation_one_pending_per_org_email_and_more'),
-        ('warehouses', '0006_location_warehouse_and_code_unique_per_warehouse'),
+        ('warehouses', '0007_location_code_unique_per_warehouse'),
     ]
 
     operations = [

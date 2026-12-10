@@ -9,7 +9,7 @@ class Migration(migrations.Migration):
     dependencies = [
         ('organizations', '0006_alter_invitation_invitation_one_pending_per_org_email_and_more'),
         ('transfers', '0004_alter_transfer_transfer_code_unique_per_org_and_more'),
-        ('warehouses', '0006_location_warehouse_and_code_unique_per_warehouse'),
+        ('warehouses', '0007_location_code_unique_per_warehouse'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
