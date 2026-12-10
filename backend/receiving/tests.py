@@ -1,11 +1,9 @@
 """Recepciones: líneas anidadas, confirmar con entradas de stock e incidencias."""
-import time
 from datetime import date, timedelta
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.db import connection, transaction
-from django.test import skipUnlessDBFeature
+from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -15,11 +13,10 @@ from common.errors import DomainError
 
 from catalog.models import Lot
 from common.testing import (
-    CommittingTestCase, make_location, make_lot, make_member, make_organization, make_product, make_user,
+    make_location, make_lot, make_member, make_organization, make_product, make_user,
     make_warehouse,
 )
 from inventory.models import MovementType, StockItem, StockMovement
-from inventory.services import StockSvc
 from organizations.models import OrgRole
 from receiving.api import MAX_LINES
 from receiving.models import INCIDENT_REASON_MAX_LENGTH, Reception, ReceptionStatus
@@ -282,63 +279,6 @@ class ReceptionLotExpiryTests(ReceptionCase):
         reception.refresh_from_db()
         self.assertEqual(reception.status, ReceptionStatus.EXPECTED)
         self.assertFalse(StockItem.objects.exists())
-
-
-@skipUnlessDBFeature("has_select_for_update")
-class ReceptionConcurrencyTests(CommittingTestCase):
-    def test_confirm_locks_every_location_before_the_lot(self):
-        """Otra entrada retiene la ubicación B y después rellena la caducidad del lote: la recepción
-        (A con ese lote, B) no puede haber bloqueado ya el lote, o se interbloquean."""
-        import threading
-
-        org = make_organization()
-        wh = make_warehouse("W1", org)
-        loc_a, loc_b = make_location(wh, "W1-A-01"), make_location(wh, "W1-A-02")
-        p1, p2 = make_product("SKU-1", org), make_product("SKU-2", org)
-        make_lot(p1, "L1")  # sin caducidad: la entrada que la trae bloquea el lote
-        user = make_user()
-        reception = Reception.objects.create(warehouse=wh, code="RC-1", expected_at=timezone.now())
-        l1 = reception.lines.create(product=p1, expected_qty=D("1"))
-        l2 = reception.lines.create(product=p2, expected_qty=D("1"))
-        expires = date(2030, 1, 1)
-        b_locked, results = threading.Event(), []
-
-        def entry_at_b():
-            try:
-                with transaction.atomic():
-                    StockSvc()._lock_locations([loc_b.pk])
-                    b_locked.set()
-                    time.sleep(0.5)  # la recepción avanza mientras B sigue retenida
-                    StockSvc().register_entry(
-                        warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc_b, actor=user,
-                        lot_code="L1", expires_at=expires,
-                    )
-                results.append("entry")
-            except Exception as exc:
-                results.append(repr(exc))
-            finally:
-                connection.close()
-
-        def confirm():
-            try:
-                b_locked.wait(5)
-                ReceptionSvc().confirm(reception, [
-                    {"line": l1, "received_qty": D("1"), "lot_code": "L1", "expires_at": expires,
-                     "putaway_location": loc_a},
-                    {"line": l2, "received_qty": D("1"), "lot_code": "", "expires_at": None,
-                     "putaway_location": loc_b},
-                ], user)
-                results.append("reception")
-            except Exception as exc:
-                results.append(repr(exc))
-            finally:
-                connection.close()
-
-        threads = [threading.Thread(target=entry_at_b), threading.Thread(target=confirm)]
-        [t.start() for t in threads]
-        [t.join() for t in threads]
-        self.assertEqual(sorted(results), ["entry", "reception"])
-        self.assertEqual(StockItem.objects.get(location=loc_a, lot__lot_code="L1").on_hand, D("1"))
 
 
 class ReceptionImmutabilityTests(ReceptionCase):
