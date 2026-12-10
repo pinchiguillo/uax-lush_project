@@ -88,6 +88,9 @@ class ConfirmSerializer(serializers.Serializer):
         # Las repetidas se rechazan antes de resolver ninguna: cada una costaría dos consultas para acabar en un 400.
         lines = data.get("lines") if isinstance(data, dict) else None
         if isinstance(lines, list) and len(lines) <= MAX_LINES:
+            # Solo texto: UUIDField acepta también un entero, que este filtro no sabría comparar.
+            if any(isinstance(item, dict) and "line" in item and not isinstance(item["line"], str) for item in lines):
+                raise serializers.ValidationError({"lines": ["Cada línea se indica con su uuid como texto."]})
             uuids = [
                 _canonical_uuid(item["line"]) for item in lines
                 if isinstance(item, dict) and isinstance(item.get("line"), str)

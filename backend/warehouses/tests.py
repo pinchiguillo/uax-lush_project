@@ -10,7 +10,7 @@ from orders.models import Order
 from organizations.models import OrgRole
 from transfers.models import Transfer
 from warehouses.api import LocationViewSet
-from warehouses.models import Dock, Location, Zone
+from warehouses.models import Dock, Location, Zone, ZoneType
 
 
 class WarehouseSettingsTests(APITestCase):
@@ -117,6 +117,18 @@ class PartialUpdateTests(APITestCase):
         empty = make_location(self.wh, "W1-2")
         ok = self.client.patch(f"/api/locations/{empty.uuid}", {"zone": str(zone_other.uuid)}, format="json")
         self.assertEqual(ok.status_code, 200, ok.content)
+        empty.refresh_from_db()
+        self.assertEqual(empty.warehouse, self.other)
+
+    def test_a_zone_with_locations_cannot_change_warehouse(self):
+        # Sus ubicaciones guardan el almacén para el UNIQUE del código: quedarían con el antiguo.
+        zone = Zone.objects.create(warehouse=self.wh, zone_type=ZoneType.STORAGE, name="Z2")
+        Location.objects.create(zone=zone, code="Z2-01", max_weight_kg=Decimal("1"), volume_m3=Decimal("1"))
+        url = f"/api/zones/{zone.uuid}"
+        moved = self.client.patch(url, {"warehouse": str(self.other.uuid)}, format="json")
+        self.assertEqual((moved.status_code, "warehouse" in moved.json()), (400, True), moved.content)
+        zone.locations.all().delete()
+        self.assertEqual(self.client.patch(url, {"warehouse": str(self.other.uuid)}, format="json").status_code, 200)
 
 
 class RoleBeforeConstraintsTests(APITestCase):
@@ -171,15 +183,17 @@ class RoleBeforeConstraintsTests(APITestCase):
 
     def test_an_org_manager_who_is_operator_in_the_warehouse_gets_the_same_403(self):
         # F14: pasa initial() por su rol de organización; solo lo para _require_write_role, antes de los UNIQUE.
+        # TAKEN-01 está en su propio almacén: sin _require_write_role sería un 400 «ya existe», no un 403.
         user = make_user("orgmgr")
         make_member(user, self.org, OrgRole.MANAGER, {self.visible: OrgRole.OPERATOR})
         self.client.force_login(user)
-        taken = self.create_location("HIDDEN-01")
+        make_location(self.visible, "TAKEN-01")
+        taken = self.create_location("TAKEN-01")
         free = self.create_location("FREE-01")
         self.assertEqual((taken.status_code, free.status_code), (403, 403))
         self.assertEqual(taken.json(), free.json())
         mine = make_location(self.visible, "MINE-01")
-        taken = self.client.patch(f"/api/locations/{mine.uuid}", {"code": "HIDDEN-01"}, format="json")
+        taken = self.client.patch(f"/api/locations/{mine.uuid}", {"code": "TAKEN-01"}, format="json")
         free = self.client.patch(f"/api/locations/{mine.uuid}", {"code": "FREE-01"}, format="json")
         self.assertEqual((taken.status_code, free.status_code), (403, 403))
         self.assertEqual(taken.json(), free.json())

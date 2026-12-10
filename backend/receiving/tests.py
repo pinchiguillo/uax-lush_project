@@ -1,4 +1,5 @@
 """Recepciones: líneas anidadas, confirmar con entradas de stock e incidencias."""
+import uuid
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -166,6 +167,11 @@ class ReceptionTests(ReceptionCase):
         response = self.client.post(f"/api/receptions/{reception.uuid}/confirm", {"lines": [line, upper]}, format="json")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"lines": ["Cada línea debe aparecer una sola vez."]})
+        # Como entero, UUIDField lo aceptaría y se saltaría el filtro: solo vale como texto.
+        as_int = {**line, "line": uuid.UUID(line["line"]).int}
+        response = self.client.post(f"/api/receptions/{reception.uuid}/confirm", {"lines": [line, as_int]}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"lines": ["Cada línea se indica con su uuid como texto."]})
 
     def test_confirm_rejects_a_past_expiry_and_changes_nothing(self):
         # F18: una fecha pasada en el lote de la entrada lo dejaba caducado en todos los almacenes.

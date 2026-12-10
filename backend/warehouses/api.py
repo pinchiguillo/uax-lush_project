@@ -60,10 +60,10 @@ class ZoneSerializer(UuidSerializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
         warehouse = attrs.get("warehouse")
-        if self.instance and warehouse and warehouse != self.instance.warehouse and StockItem.objects.filter(
-            location__zone=self.instance, on_hand__gt=0
-        ).exists():
-            raise serializers.ValidationError({"warehouse": ["La zona tiene existencias: no puede cambiar de almacén."]})
+        # Con ubicaciones (y por tanto con existencias) la zona no cambia de almacén: sus ubicaciones guardan
+        # el almacén para su UNIQUE y quedarían con el antiguo. Se mueven una a una, por LocationSerializer.
+        if self.instance and warehouse and warehouse != self.instance.warehouse and self.instance.locations.exists():
+            raise serializers.ValidationError({"warehouse": ["La zona tiene ubicaciones: no puede cambiar de almacén."]})
         return attrs
 
 

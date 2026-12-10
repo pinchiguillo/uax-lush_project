@@ -86,8 +86,9 @@ export function Transfer() {
     !lines.some((l) => l.sku === seed.sku) &&
     state.items.some((i) => i.warehouse === originWh && i.sku === seed.sku && i.disp > 0));
   const [submitting, setSubmitting] = useState(false);
-  const [pendingTransfer, setPendingTransfer] = useState<{ code: string; status: TransferRecord["status"] } | null>(null);
-  const confirmingTransfer = transfersList.find((transfer) => transfer.code === pendingTransfer?.code);
+  // Por id: el código solo es único en el almacén de origen.
+  const [pendingTransfer, setPendingTransfer] = useState<{ id: string; status: TransferRecord["status"] } | null>(null);
+  const confirmingTransfer = transfersList.find((transfer) => transfer.id === pendingTransfer?.id);
   const totals = transferTotals(currentLines);
   const overCapacity = !!palletCapacity && totals.pallets > palletCapacity;
 
@@ -281,7 +282,7 @@ export function Transfer() {
             <div className="p-5 space-y-4">
               {transfersList.filter((tr) => tr.status !== "Recibido").map((tr) => (
                 <div
-                  key={tr.code}
+                  key={tr.id}
                   className="pb-3 border-b border-line text-sm"
                 >
                   <div className="flex justify-between items-center">
@@ -710,7 +711,7 @@ export function Transfer() {
               </thead>
               <tbody>
                 {transfersList.map((t) => (
-                  <tr key={t.code}>
+                  <tr key={t.id}>
                     <td>{t.code}</td>
                     <td>{t.origin}</td>
                     <td>{t.destination}</td>
@@ -722,7 +723,7 @@ export function Transfer() {
                         t.status,
                       ) ? (
                         <Button
-                          onClick={() => setPendingTransfer({ code: t.code, status: t.status })}
+                          onClick={() => setPendingTransfer({ id: t.id, status: t.status })}
                         >
                           {t.status === "En preparación" ||
                           t.status === "Sin recoger"
@@ -742,7 +743,7 @@ export function Transfer() {
       </div>
 
       {pendingTransfer && confirmingTransfer && <OperationConfirmation
-        key={`${pendingTransfer.code}:${pendingTransfer.status}`}
+        key={`${pendingTransfer.id}:${pendingTransfer.status}`}
         title={pendingTransfer.status === "En tránsito" ? "Confirmar recepción" : "Confirmar recogida"}
         details={[
           { label: "Traspaso", value: confirmingTransfer.code },
