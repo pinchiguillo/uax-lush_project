@@ -1,4 +1,5 @@
 """Permisos del backoffice: cerrado por defecto y por rol de staff."""
+from django.core.exceptions import ImproperlyConfigured
 from rest_framework.test import APITestCase
 
 from common.permissions import HasStaffRole, IsStaff
@@ -62,7 +63,7 @@ class RoleTests(APITestCase):
         self.assertFalse(IsStaff().has_permission(request, None))
 
     def test_an_unknown_role_is_a_programming_error(self):
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(ImproperlyConfigured):
             HasStaffRole("staff:root")
 
     def test_the_catalog_cannot_be_written(self):
