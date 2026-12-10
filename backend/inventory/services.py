@@ -8,6 +8,7 @@ from django.utils import timezone
 from catalog.models import Lot, Product
 from common.errors import DomainError, status_label
 from common.events import EventBus, bus as default_bus
+from transfers.models import TransferLine, TransferStatus
 from warehouses.models import Location, LocationStatus, Warehouse
 
 from .events import StockMovementRecorded
@@ -85,7 +86,11 @@ class StockSvc:
         if expires_at < timezone.localdate():
             raise DomainError(f"El lote {lot.lot_code} no puede quedar con una caducidad ya pasada ({expires_at})")
         elsewhere = StockItem.objects.filter(lot=lot, on_hand__gt=0).exclude(location__zone__warehouse=warehouse)
-        if elsewhere.exists():
+        # Lo recogido ya no está en el origen ni aún en el destino: sin esto, el destino heredaría la caducidad.
+        in_transit = TransferLine.objects.filter(
+            transfer__status=TransferStatus.IN_TRANSIT, reserved_item__lot=lot
+        ).exclude(transfer__target_warehouse=warehouse)
+        if elsewhere.exists() or in_transit.exists():
             raise DomainError(
                 f"El lote {lot.lot_code} tiene existencias en otros almacenes: su caducidad la fija un gestor de la organización"
             )

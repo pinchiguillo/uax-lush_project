@@ -19,6 +19,7 @@ from inventory.models import (
 )
 from inventory.services import InsufficientStock, LocationBlocked, LotExpiryMismatch, NoSingleLocation, StockSvc
 from catalog.models import Lot
+from transfers.models import Transfer, TransferLine, TransferStatus
 from warehouses.models import Location
 
 D = Decimal
@@ -159,6 +160,31 @@ class StockServiceTests(TestCase):
         lot.refresh_from_db()
         self.assertIsNone(lot.expires_at)
         self.assertFalse(StockMovement.objects.exists())
+
+    def in_transit(self, lot, source, target):
+        # Recogido: el origen queda a 0 y el destino aún no lo tiene.
+        item = StockItem.objects.create(location=make_location(source, f"{source.code}-A-09"), product=self.product,
+                                        lot=lot, on_hand=D("0"))
+        transfer = Transfer.objects.create(organization=self.wh.organization, code="TR-1", source_warehouse=source,
+                                           target_warehouse=target, status=TransferStatus.IN_TRANSIT)
+        TransferLine.objects.create(transfer=transfer, product=self.product, quantity=D("5"), reserved_item=item,
+                                    target_location=make_location(target, f"{target.code}-A-08"))
+
+    def test_entry_cannot_fill_the_expiry_of_a_lot_in_transit_to_another_warehouse(self):
+        lot = make_lot(self.product, "L1")
+        org = self.wh.organization
+        self.in_transit(lot, make_warehouse("WH2", org), make_warehouse("WH3", org))
+        with self.assertRaisesMessage(DomainError, "existencias en otros almacenes"):
+            self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        lot.refresh_from_db()
+        self.assertIsNone(lot.expires_at)
+
+    def test_entry_can_fill_the_expiry_of_a_lot_in_transit_to_this_warehouse(self):
+        lot = make_lot(self.product, "L1")
+        self.in_transit(lot, make_warehouse("WH2", self.wh.organization), self.wh)
+        self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        lot.refresh_from_db()
+        self.assertEqual(lot.expires_at, date(2030, 1, 1))
 
     def test_entry_can_fill_the_expiry_of_a_lot_whose_stock_is_only_in_this_warehouse(self):
         lot = make_lot(self.product, "L1")

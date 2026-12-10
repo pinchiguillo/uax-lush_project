@@ -1,4 +1,5 @@
 """Capa HTTP de las recepciones. Las líneas van anidadas y el estado solo lo cambian las acciones."""
+import uuid
 from decimal import Decimal
 
 from django.db import transaction
@@ -72,6 +73,14 @@ class ConfirmLineSerializer(serializers.Serializer):
         return value
 
 
+def _canonical_uuid(value: str) -> str:
+    # Mayúsculas, sin guiones o entre llaves son el mismo UUID. Lo que no es UUID lo rechaza luego el campo.
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return value
+
+
 class ConfirmSerializer(serializers.Serializer):
     lines = ConfirmLineSerializer(many=True, allow_empty=False, max_length=MAX_LINES)
 
@@ -79,7 +88,10 @@ class ConfirmSerializer(serializers.Serializer):
         # Las repetidas se rechazan antes de resolver ninguna: cada una costaría dos consultas para acabar en un 400.
         lines = data.get("lines") if isinstance(data, dict) else None
         if isinstance(lines, list) and len(lines) <= MAX_LINES:
-            uuids = [item.get("line") for item in lines if isinstance(item, dict) and isinstance(item.get("line"), str)]
+            uuids = [
+                _canonical_uuid(item["line"]) for item in lines
+                if isinstance(item, dict) and isinstance(item.get("line"), str)
+            ]
             if len(set(uuids)) != len(uuids):
                 raise serializers.ValidationError({"lines": ["Cada línea debe aparecer una sola vez."]})
         return super().to_internal_value(data)

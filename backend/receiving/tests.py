@@ -162,6 +162,14 @@ class ReceptionTests(ReceptionCase):
         # Solo la sesión, la pertenencia y la recepción: ninguna línea ni ubicación se consulta.
         self.assertLess(len(queries), 10)
 
+    def test_confirm_rejects_the_same_line_written_in_another_form(self):
+        reception = Reception.objects.get(uuid=self.create().json()["uuid"])
+        line = self.confirm_body(reception)["lines"][0]
+        upper = {**line, "line": line["line"].upper()}
+        response = self.client.post(f"/api/receptions/{reception.uuid}/confirm", {"lines": [line, upper]}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"lines": ["Cada línea debe aparecer una sola vez."]})
+
     def test_confirm_rejects_a_past_expiry_and_changes_nothing(self):
         # F18: una fecha pasada en el lote de la entrada lo dejaba caducado en todos los almacenes.
         make_lot(self.p1, "L1")
