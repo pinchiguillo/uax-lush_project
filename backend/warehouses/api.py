@@ -68,6 +68,8 @@ class ZoneSerializer(UuidSerializer):
 
 
 class LocationSerializer(UuidSerializer):
+    scope_fields = ("warehouse",)
+
     class Meta:
         model = Location
         fields = [

@@ -35,7 +35,13 @@ class TransferSerializer(DocumentSerializer):
     line_model = TransferLine
     location_field = "target_location"
     warehouse_field = "target_warehouse"
+    scope_fields = ("source_warehouse",)
     lines = TransferLineSerializer(many=True, max_length=MAX_LINES)
+
+    def get_validators(self):
+        # Sin el UniqueTogetherValidator que DRF genera para (source_warehouse, code): el UNIQUE lo prueba
+        # validate_constraints, después del rol de escritura y con el error en `code`.
+        return []
 
     class Meta:
         model = Transfer

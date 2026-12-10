@@ -86,7 +86,8 @@ export const toAnalytics = (raw: RawAnalytics): Analytics => ({
 // Los pallets de una línea son los que hacen falta para su cantidad; sin dato de palé no se cuentan.
 const pallets = (quantity: number, perPallet: number | null) => (perPallet ? Math.ceil(quantity / perPallet) : 0);
 
-// El código de una ubicación se guarda como <ALMACÉN>-<visible> para ser único en la organización.
+// El código de una ubicación se guarda como <ALMACÉN>-<visible>. La API solo exige que sea único en su almacén;
+// el prefijo se mantiene para que las etiquetas digan de qué almacén son.
 export const visibleCode = (code: string, warehouseCode: string) =>
   code.startsWith(`${warehouseCode}-`) ? code.slice(warehouseCode.length + 1) : code;
 

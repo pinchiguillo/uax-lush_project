@@ -2,7 +2,7 @@
 from rest_framework.test import APITestCase
 
 from decimal import Decimal
-from unittest import expectedFailure, mock
+from unittest import mock
 
 from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
 from inventory.models import StockItem
@@ -144,13 +144,19 @@ class RoleBeforeConstraintsTests(APITestCase):
         self.assertEqual((taken.status_code, free.status_code), (403, 403))
         self.assertEqual(taken.json(), free.json())
 
-    def test_a_manager_of_the_target_still_gets_the_400_for_a_taken_code(self):
+    def test_a_manager_only_collides_with_codes_of_their_own_warehouse(self):
+        # El código es único por almacén: el de un almacén oculto no choca, así que no se puede sondear.
         manager = make_user("mgr")
         make_member(manager, self.org, OrgRole.MANAGER, {self.visible: OrgRole.MANAGER})
         self.client.force_login(manager)
+        self.assertEqual(self.create_location("HIDDEN-01").status_code, 201)
         response = self.create_location("HIDDEN-01")
         self.assertEqual(response.status_code, 400)
         self.assertIn("code", response.json())
+        mine = make_location(self.visible, "MINE-01")
+        self.assertEqual(
+            self.client.patch(f"/api/locations/{mine.uuid}", {"code": "FREE-01"}, format="json").status_code, 200
+        )
 
     def test_a_user_below_the_write_role_is_refused_before_the_body_is_read(self):
         viewer = make_user("view")
@@ -204,11 +210,20 @@ class RoleBeforeConstraintsTests(APITestCase):
         self.assertEqual((taken.status_code, free.status_code), (403, 403))
         self.assertEqual(taken.json(), free.json())
 
-    # F29 sigue abierto para OPERATOR (#109): el UNIQUE (organization, channel, external_id) es de la
-    # organización y un OPERATOR ya tiene rol de escritura en pedidos. Cerrarlo exige un UNIQUE por almacén,
-    # que obliga a revisar la idempotencia del webhook. Al arreglarlo, quitar expectedFailure.
-    @expectedFailure
+    def test_a_manager_cannot_probe_a_transfer_code_of_a_hidden_source(self):
+        # El código es único por almacén de origen: el de un traspaso que sale de un almacén oculto no choca.
+        target = make_warehouse("W3", self.org)
+        Transfer.objects.create(organization=self.org, code="TR-HIDDEN", source_warehouse=self.hidden, target_warehouse=target)
+        manager = make_user("mgr")
+        make_member(manager, self.org, OrgRole.MANAGER, {self.visible: OrgRole.MANAGER, target: OrgRole.VIEWER})
+        self.client.force_login(manager)
+        body = {"source_warehouse": str(self.visible.uuid), "target_warehouse": str(target.uuid), "lines": []}
+        taken = self.client.post("/api/transfers", {**body, "code": "TR-HIDDEN"}, format="json")
+        free = self.client.post("/api/transfers", {**body, "code": "TR-FREE"}, format="json")
+        self.assertEqual((taken.status_code, free.status_code), (201, 201))
+
     def test_an_operator_cannot_probe_an_order_external_id_of_a_hidden_warehouse(self):
+        # F29: el id externo es único por almacén, así que el de un almacén oculto no choca.
         Order.objects.create(
             warehouse=self.hidden, code="O-HIDDEN", cutoff_at="2026-12-01T10:00:00Z", destination_address="x",
             channel="shop", external_id="EXT-1",
@@ -219,5 +234,7 @@ class RoleBeforeConstraintsTests(APITestCase):
         }
         taken = self.client.post("/api/orders", {**body, "code": "O-A", "external_id": "EXT-1"}, format="json")
         free = self.client.post("/api/orders", {**body, "code": "O-B", "external_id": "EXT-2"}, format="json")
-        # La respuesta no puede depender de si el id existe en un almacén que no ve.
-        self.assertEqual(taken.status_code, free.status_code)
+        self.assertEqual((taken.status_code, free.status_code), (201, 201))
+        # En su propio almacén el id sí choca.
+        again = self.client.post("/api/orders", {**body, "code": "O-C", "external_id": "EXT-2"}, format="json")
+        self.assertEqual(again.status_code, 400)

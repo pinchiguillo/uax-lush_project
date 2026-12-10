@@ -216,13 +216,15 @@ class TransferTests(TransferCase):
         self.assertEqual(self.create().status_code, 403)
         self.assertFalse(Transfer.objects.exists())
 
-    def test_warehouses_must_differ_and_code_is_unique_per_org(self):
+    def test_warehouses_must_differ_and_code_is_unique_per_source_warehouse(self):
         body = {"code": "TR-9", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.src.uuid), "lines": []}
         self.assertEqual(self.client.post("/api/transfers", body, format="json").status_code, 400)
         self.transfer()
         response = self.create()
         self.assertEqual(response.status_code, 400)
         self.assertIn("code", response.json())
+        # El mismo código desde otro origen es otro traspaso.
+        Transfer.objects.create(organization=self.org, code="TR-1", source_warehouse=self.dst, target_warehouse=self.src)
 
     def test_lines_must_target_the_target_warehouse_and_only_edit_while_draft(self):
         wrong = self.client.post("/api/transfers", {
