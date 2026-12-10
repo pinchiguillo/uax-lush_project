@@ -49,7 +49,7 @@ class RecentMixin:
         try:
             since = serializers.DateTimeField().run_validation(raw)
         except serializers.ValidationError as error:
-            raise serializers.ValidationError({"since": error.detail})
+            raise serializers.ValidationError({"since": error.detail}) from error
         keep = Q()
         for field in self.recent_fields:
             keep |= Q(**{f"{field}__gte": since})
@@ -98,7 +98,7 @@ class UuidSerializer(serializers.ModelSerializer):
             # Django llama __all__ a los errores del objeto entero. DRF los llama non_field_errors.
             if NON_FIELD_ERRORS in errors:
                 errors[api_settings.NON_FIELD_ERRORS_KEY] = errors.pop(NON_FIELD_ERRORS)
-            raise serializers.ValidationError(errors)
+            raise serializers.ValidationError(errors) from error
         return attrs
 
     def update(self, instance, validated_data):
