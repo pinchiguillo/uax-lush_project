@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // Manejadores de la interfaz con un DOM real: el resto de tests renderiza a texto y no puede pulsar nada.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionLoadError } from "./App";
 import { ImageUpload } from "./components/ImageUpload";
 import { warehouseConsumer } from "./consumers/warehouse";
 import { Reports } from "./pages/Reports";
+import { useDebouncedValue } from "./ui/components";
 
 afterEach(() => {
   cleanup();
@@ -65,5 +66,32 @@ describe("Reintentar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
     expect(load.mock.calls).toEqual([first]);
     await warehouseConsumer.mutate((s) => { s.analyticsError = null; });
+  });
+});
+
+describe("useDebouncedValue", () => {
+  it("espera el retardo antes de devolver el valor nuevo", () => {
+    vi.useFakeTimers();
+    try {
+      const { result, rerender } = renderHook(({ q }) => useDebouncedValue(q, 150), { initialProps: { q: "a" } });
+      rerender({ q: "ab" });
+      expect(result.current).toBe("a");
+      act(() => vi.advanceTimersByTime(150));
+      expect(result.current).toBe("ab");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sin retardo devuelve el valor nuevo en el mismo render", () => {
+    let renders = 0;
+    const { result, rerender } = renderHook(({ q }) => {
+      renders += 1;
+      return useDebouncedValue(q, 0);
+    }, { initialProps: { q: "a" } });
+    renders = 0;
+    rerender({ q: "ab" });
+    expect(result.current).toBe("ab");
+    expect(renders).toBe(1);
   });
 });

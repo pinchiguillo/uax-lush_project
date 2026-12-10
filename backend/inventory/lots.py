@@ -115,7 +115,8 @@ class LotSvc:
             item.save(update_fields=["reserved"])
             holds.append(LotAssignment.objects.create(stock_item=item, quantity=quantity, assigned_by=actor))
         # La auditoría bloquea AuditHead, así que va la última y de una vez para todas las retenciones.
-        audit_many(action, [(hold, item.location.zone.warehouse_id) for hold, item in zip(holds, chosen)],
+        # strict: si holds y chosen dejaran de ir a la par, falla en vez de auditar menos retenciones.
+        audit_many(action, [(hold, item.location.zone.warehouse_id) for hold, item in zip(holds, chosen, strict=True)],
                    actor, chosen[0].location.zone.warehouse.organization)
         return holds
 

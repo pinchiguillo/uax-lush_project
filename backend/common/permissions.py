@@ -1,6 +1,7 @@
 """Permisos de la API: pertenencia a la organización de la cabecera y roles mínimos."""
 from uuid import UUID
 
+from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Prefetch
 from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission
@@ -87,7 +88,9 @@ def HasStaffRole(*roles: str) -> type[BasePermission]:  # noqa: N802 (se usa com
     """Permiso que exige alguno de `roles`; staff:admin pasa siempre."""
     allowed = {*roles, "staff:admin"}
     unknown = allowed - set(STAFF_ROLES)
-    assert not unknown, f"Unknown staff roles: {unknown}"
+    # No un assert: con `python -O` desaparece y un rol mal escrito dejaría la vista solo para staff:admin.
+    if unknown:
+        raise ImproperlyConfigured(f"Unknown staff roles: {unknown}")
 
     class _HasStaffRole(BasePermission):
         message = ROLE_DENIED

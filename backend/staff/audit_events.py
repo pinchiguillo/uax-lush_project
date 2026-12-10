@@ -109,31 +109,49 @@ class AuditEventViewSet(mixins.ListModelMixin, BackofficeViewSet):
             qs = qs.filter(organization__uuid=organization)
         if actor := uuid_param(self.request, "actor"):
             qs = qs.filter(actor__uuid=actor)
-        if params.get("type"):
-            prefixes = [prefix for prefix, kind in TYPES.items() if kind == params["type"]]
-            qs = qs.filter(Q(action__regex=rf"^({'|'.join(prefixes)})\.") if prefixes else Q(pk__in=[]))
-        if params.get("since"):
-            try:
-                qs = qs.filter(occurred_at__gte=datetime.fromisoformat(params["since"]))
-            except ValueError:
-                raise serializers.ValidationError({"since": ["Usa una fecha o fecha y hora ISO."]}) from None
-        if params.get("before"):
-            # Cursor de «Cargar más»: lo nuevo entra por la cabeza y correría un offset.
-            try:
-                qs = qs.filter(seq__lt=int(params["before"]))
-            except ValueError:
-                raise serializers.ValidationError({"before": ["Usa un seq entero."]}) from None
         if params.get("staff") in ("1", "true"):
             qs = qs.filter(actor__groups__name__in=STAFF_ROLES).distinct()
-        if q := text_param(self.request, "q"):
-            # También por quien actuó y por la persona afectada (su uuid es el target_ref).
-            people = User.objects.filter(Q(email__icontains=q) | Q(first_name__icontains=q)
-                                         | Q(last_name__icontains=q) | Q(username__icontains=q))
-            refs = [str(u) for u in people.values_list("uuid", flat=True)]
-            sessions = [str(u) for u in SupportSession.objects.filter(person__in=people).values_list("uuid", flat=True)]
-            qs = qs.filter(Q(action__icontains=q) | Q(target_ref__icontains=q) | Q(reason__icontains=q)
-                           | Q(organization__name__icontains=q) | Q(actor__in=people) | Q(target_ref__in=refs + sessions))
+        # Un filtro por método: cada uno se lee y se prueba por separado.
+        for apply_filter in (self._by_type, self._by_since, self._by_before, self._by_text):
+            qs = apply_filter(qs, params)
         return qs
+
+    @staticmethod
+    def _by_type(qs, params):
+        if not params.get("type"):
+            return qs
+        prefixes = [prefix for prefix, kind in TYPES.items() if kind == params["type"]]
+        return qs.filter(Q(action__regex=rf"^({'|'.join(prefixes)})\.") if prefixes else Q(pk__in=[]))
+
+    @staticmethod
+    def _by_since(qs, params):
+        if not params.get("since"):
+            return qs
+        try:
+            return qs.filter(occurred_at__gte=datetime.fromisoformat(params["since"]))
+        except ValueError:
+            raise serializers.ValidationError({"since": ["Usa una fecha o fecha y hora ISO."]}) from None
+
+    @staticmethod
+    def _by_before(qs, params):
+        # Cursor de «Cargar más»: lo nuevo entra por la cabeza y correría un offset.
+        if not params.get("before"):
+            return qs
+        try:
+            return qs.filter(seq__lt=int(params["before"]))
+        except ValueError:
+            raise serializers.ValidationError({"before": ["Usa un seq entero."]}) from None
+
+    def _by_text(self, qs, params):
+        if not (q := text_param(self.request, "q")):
+            return qs
+        # También por quien actuó y por la persona afectada (su uuid es el target_ref).
+        people = User.objects.filter(Q(email__icontains=q) | Q(first_name__icontains=q)
+                                     | Q(last_name__icontains=q) | Q(username__icontains=q))
+        refs = [str(u) for u in people.values_list("uuid", flat=True)]
+        sessions = [str(u) for u in SupportSession.objects.filter(person__in=people).values_list("uuid", flat=True)]
+        return qs.filter(Q(action__icontains=q) | Q(target_ref__icontains=q) | Q(reason__icontains=q)
+                         | Q(organization__name__icontains=q) | Q(actor__in=people) | Q(target_ref__in=refs + sessions))
 
     def get_serializer(self, *args, **kwargs):
         page = args[0] if args else None
