@@ -3,12 +3,10 @@ from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
-from django.utils import timezone
 
 from catalog.models import Lot, Product
 from common.errors import DomainError, status_label
 from common.events import EventBus, bus as default_bus
-from transfers.models import TransferLine, TransferStatus
 from warehouses.models import Location, LocationStatus, Warehouse
 
 from .events import StockMovementRecorded
@@ -59,16 +57,12 @@ class StockSvc:
             if expires_at and lot.expires_at != expires_at:
                 if lot.expires_at:
                     raise LotExpiryMismatch(f"El lote {lot_code} caduca el {lot.expires_at}, no el {expires_at}")
-                # Solo se bloquea el lote si hay que rellenarlo (y después de la ubicación, nunca antes): así
-                # las entradas que no lo modifican no retienen su bloqueo hasta el commit. no_key: no frena
-                # las filas de stock que lo referencian con clave ajena.
-                lot = Lot.objects.select_for_update(of=("self",), no_key=True).get(pk=lot.pk)
-                if not lot.expires_at:
-                    self._check_can_fill_expiry(lot, warehouse, expires_at)
-                    lot.expires_at = expires_at
-                    lot.save(update_fields=["expires_at"])
-                elif lot.expires_at != expires_at:
-                    raise LotExpiryMismatch(f"El lote {lot_code} caduca el {lot.expires_at}, no el {expires_at}")
+                # Una entrada nunca rellena la caducidad de un lote que ya existía: el lote es de la organización
+                # y la caducidad la fija un gestor editándolo. La regla no mira el stock de otros almacenes,
+                # así que aceptar o rechazar no revela nada de los que no se ven.
+                raise LotExpiryMismatch(
+                    f"El lote {lot_code} ya existe sin caducidad: la fija un gestor de la organización desde el lote"
+                )
         item = self._locked_item(location, product, lot)
         item.increase(quantity)
         item.save(update_fields=["on_hand"])
@@ -76,24 +70,6 @@ class StockSvc:
             movement_type, warehouse, product, lot, quantity, actor,
             to_location=location, reference=reference,
         )
-
-    @staticmethod
-    def _check_can_fill_expiry(lot: Lot, warehouse: Warehouse, expires_at) -> None:
-        """Rellenar la caducidad de un lote existente afecta a todos los almacenes que lo tienen.
-
-        Editar un lote exige MANAGER de la organización; una entrada de un almacén no debe poder saltárselo.
-        """
-        if expires_at < timezone.localdate():
-            raise DomainError(f"El lote {lot.lot_code} no puede quedar con una caducidad ya pasada ({expires_at})")
-        elsewhere = StockItem.objects.filter(lot=lot, on_hand__gt=0).exclude(location__zone__warehouse=warehouse)
-        # Lo recogido ya no está en el origen ni aún en el destino: sin esto, el destino heredaría la caducidad.
-        in_transit = TransferLine.objects.filter(
-            transfer__status=TransferStatus.IN_TRANSIT, reserved_item__lot=lot
-        ).exclude(transfer__target_warehouse=warehouse)
-        if elsewhere.exists() or in_transit.exists():
-            raise DomainError(
-                f"El lote {lot.lot_code} tiene existencias en otros almacenes: su caducidad la fija un gestor de la organización"
-            )
 
     # ---------------------------------------------------------------- salidas
     @transaction.atomic
