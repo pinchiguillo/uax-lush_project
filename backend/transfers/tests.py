@@ -313,7 +313,10 @@ class TransferConcurrencyTests(CommittingTestCase):
         TransferLine.objects.create(
             transfer=transfer, product=product, quantity=D("8"), target_location=make_location(dst, "DST-A-01")
         )
-        exit_ = lambda: StockSvc().register_exit(warehouse=src, sku="SKU-1", quantity=D("5"), actor=user)
+
+        def exit_():
+            return StockSvc().register_exit(warehouse=src, sku="SKU-1", quantity=D("5"), actor=user)
+
         # 8 + 5 > 10: solo cabe una. El rechazo de confirm es un ValidationError (o DomainError al reservar).
         results = run_race(lambda: TransferSvc().confirm(transfer, user), exit_)
         failures = [r for r in results if isinstance(r, Exception)]
