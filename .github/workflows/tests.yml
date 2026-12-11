@@ -47,3 +47,19 @@ jobs:
 
       - name: Auditoría de dependencias
         run: make audit
+
+  # La imagen de producción del backend, solo en main (o en el PR que va a main) y solo
+  # si pasan los tests, el lint y la auditoría. No se sube a ningún registro.
+  imagen:
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+    needs: [tests, audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Construir
+        run: make build-backend
+
+      - name: Comprobar que arranca
+        run: make check-backend
