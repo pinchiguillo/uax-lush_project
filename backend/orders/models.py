@@ -43,11 +43,12 @@ class Order(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["warehouse", "code"], name="order_code_unique_per_warehouse",
                 violation_error_message="Ya existe un pedido con este código en el almacén."),
-            # Un webhook entregado dos veces no puede crear dos pedidos.
+            # Un pedido de un canal no se crea dos veces. Por almacén y no por organización: si no, quien crea
+            # un pedido sabría si el id externo existe en un almacén que no ve.
             models.UniqueConstraint(
-                fields=["organization", "channel", "external_id"],
+                fields=["warehouse", "channel", "external_id"],
                 condition=~Q(external_id=""),
-                name="order_external_id_unique_per_org_channel",
+                name="order_external_id_unique_per_warehouse_channel",
                 violation_error_message="Ya existe un pedido con este id externo en este canal.",
             ),
         ]

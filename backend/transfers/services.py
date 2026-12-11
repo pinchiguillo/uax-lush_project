@@ -1,9 +1,10 @@
 """Traspasos entre almacenes: reservan en origen, sacan al recoger y entran en destino al recibir."""
 from django.db import transaction
+from django.db.models import F, Sum
 from rest_framework import serializers
 
 from common.errors import DomainError, status_label
-from inventory.models import MovementType, StockItem, StockPolicy
+from inventory.models import ZERO, MovementType, StockItem, StockPolicy
 from inventory.services import StockSvc
 from organizations.services import audit
 
@@ -17,14 +18,23 @@ class TransferSvc:
     def validate_lines(self, transfer: Transfer) -> list[dict]:
         """Error si la línea supera el disponible en origen; aviso si deja el origen bajo su mínimo."""
         issues = []
-        for line in transfer.lines.select_related("product"):
-            available = StockItem.objects.in_warehouse(transfer.source_warehouse_id).filter(
-                product=line.product
-            ).available_total()
-            policy = StockPolicy.objects.filter(product=line.product, warehouse=transfer.source_warehouse_id).first()
-            if line.quantity > available:
+        lines = list(transfer.lines.select_related("product"))
+        products = {line.product_id for line in lines}
+        # Una consulta por tabla y no dos por línea: el disponible de cada producto y su política en origen.
+        available = dict(
+            StockItem.objects.in_warehouse(transfer.source_warehouse_id).sellable().filter(product__in=products)
+            .order_by().values("product").annotate(total=Sum(F("on_hand") - F("reserved"))).values_list("product", "total")
+        )
+        policies = {
+            policy.product_id: policy
+            for policy in StockPolicy.objects.filter(product__in=products, warehouse=transfer.source_warehouse_id)
+        }
+        for line in lines:
+            free = available.get(line.product_id) or ZERO
+            policy = policies.get(line.product_id)
+            if line.quantity > free:
                 issues.append({"line": line.uuid, "level": "error", "code": "exceeds_available"})
-            elif policy and policy.is_below_min(available - line.quantity):
+            elif policy and policy.is_below_min(free - line.quantity):
                 issues.append({"line": line.uuid, "level": "warning", "code": "below_min"})
         return issues
 

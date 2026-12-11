@@ -340,6 +340,16 @@ describe("inventario", () => {
     expect(calls.find((c) => `${c.method} ${c.path}` === route)!.body).toEqual(body);
   });
 
+  it("busca la ubicación dentro del almacén: el código solo es único en su almacén", async () => {
+    const { w } = await fresh();
+    // Mismo código en otro almacén, antes en la lista: no debe ganar.
+    data.o1.locations.unshift({ uuid: "l9", zone: "z2", code: "MAD-01-A01-1", aisle: "A01", status: "AVAILABLE" });
+    await w.refresh(["layout"]);
+    routes["POST /api/stock-movements/entries"] = () => ({});
+    await w.registerMovement({ sku: "CJ-1", warehouse: "MAD-01", type: "Recepción", qty: 1, origin: "A01-1", destination: "A01-1", note: "" });
+    expect(sent("POST", "/api/stock-movements/entries").body).toMatchObject({ location: "l1" });
+  });
+
   it("un ajuste sin motivo se rechaza en español antes de llamar a la API", async () => {
     const { w } = await fresh();
     await expect(w.registerMovement({ sku: "CJ-1", warehouse: "MAD-01", type: "Ajuste", qty: -1, origin: "A01-1", destination: "A01-1", note: "  " })).rejects.toThrow("Indica el motivo del ajuste.");

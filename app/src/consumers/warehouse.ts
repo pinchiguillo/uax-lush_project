@@ -224,8 +224,11 @@ const need = <T>(row: T | undefined, what: string): T => {
 };
 const warehouseByCode = (code: string) => need(raw.warehouses.find((w) => w.code === code), `El almacén ${code}`);
 const productBySku = (sku: string) => need(raw.products.find((p) => p.sku === sku), `El artículo ${sku}`);
-const locationAt = (warehouse: string, visible: string) =>
-  need(raw.locations.find((l) => l.code === `${warehouse}-${visible}`), `La ubicación ${visible} de ${warehouse}`);
+// El código solo es único en su almacén: se busca dentro del almacén pedido, no en toda la organización.
+const locationAt = (warehouse: string, visible: string) => {
+  const zones = new Set(raw.zones.filter((z) => z.warehouse === warehouseByCode(warehouse).uuid).map((z) => z.uuid));
+  return need(raw.locations.find((l) => zones.has(l.zone) && l.code === `${warehouse}-${visible}`), `La ubicación ${visible} de ${warehouse}`);
+};
 const dockId = (warehouseId: string, code: string) => raw.docks.find((d) => d.warehouse === warehouseId && d.code === code)?.uuid ?? null;
 const warehouseOfLocation = (locationId: string) => raw.zones.find((z) => z.uuid === raw.locations.find((l) => l.uuid === locationId)?.zone)?.warehouse;
 // La existencia con más unidades de un producto en un almacén (ubicación opcional).

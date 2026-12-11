@@ -143,11 +143,30 @@ class StockServiceTests(TestCase):
         movement = self.svc.relocate(stock_item_id=item.pk, to_location=self.a2, quantity=D("4"), actor=self.user)
         self.assertEqual(self.events, [StockMovementRecorded(movement.pk, self.wh.pk, self.product.pk, "RELOCATION")])
 
-    def test_entry_fills_an_empty_expiry_of_an_existing_lot(self):
+    def test_entry_never_fills_the_empty_expiry_of_an_existing_lot(self):
+        # El lote es de la organización: su caducidad la fija un gestor editándolo, no una entrada de un almacén.
         lot = make_lot(self.product, "L1")
-        self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        with self.assertRaisesMessage(LotExpiryMismatch, "ya existe sin caducidad"):
+            self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
         lot.refresh_from_db()
-        self.assertEqual(lot.expires_at, date(2030, 1, 1))
+        self.assertIsNone(lot.expires_at)
+        self.assertFalse(StockMovement.objects.exists())
+
+    def test_the_answer_does_not_depend_on_stock_in_other_warehouses(self):
+        # F18 sin sonda: con stock del lote en otro almacén o sin él, la entrada recibe el mismo rechazo.
+        lot = make_lot(self.product, "L1")
+        with self.assertRaises(LotExpiryMismatch) as alone:
+            self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        other = make_warehouse("WH2", self.wh.organization)
+        StockItem.objects.create(location=make_location(other, "WH2-A-01"), product=self.product, lot=lot, on_hand=D("5"))
+        with self.assertRaises(LotExpiryMismatch) as elsewhere:
+            self.enter("1", lot_code="L1", expires_at=date(2030, 1, 1))
+        self.assertEqual(str(alone.exception), str(elsewhere.exception))
+
+    def test_entry_of_an_existing_lot_without_expiry_and_without_giving_one_is_accepted(self):
+        make_lot(self.product, "L1")
+        self.enter("1", lot_code="L1")
+        self.assertEqual(StockMovement.objects.count(), 1)
 
     def test_entry_with_a_different_expiry_is_refused_and_changes_nothing(self):
         lot = make_lot(self.product, "L1", date(2030, 1, 1))
@@ -351,37 +370,6 @@ class ConcurrencyTests(CommittingTestCase):
         wh = make_warehouse()
         locs = [make_location(wh, "WH1-A-01"), make_location(wh, "WH1-A-02")]
         make_product()
-        expiries = [date(2030, 1, 1), date(2031, 1, 1)]
-        results, barrier = [], threading.Barrier(2)
-
-        def enter(loc, expires):
-            try:
-                barrier.wait(5)
-                StockSvc().register_entry(
-                    warehouse=wh, sku="SKU-1", quantity=D("1"), location=loc, actor=user,
-                    lot_code="L1", expires_at=expires,
-                )
-                results.append(expires)
-            except LotExpiryMismatch:
-                results.append("refused")
-            finally:
-                connection.close()
-
-        threads = [threading.Thread(target=enter, args=(l, e)) for l, e in zip(locs, expiries)]
-        [t.start() for t in threads]
-        [t.join() for t in threads]
-        winner = next(r for r in results if r != "refused")
-        self.assertEqual(sorted(map(str, results)), sorted([str(winner), "refused"]))
-        self.assertEqual(Lot.objects.get(lot_code="L1").expires_at, winner)
-        self.assertEqual(StockMovement.objects.count(), 1)
-
-    def test_concurrent_entries_of_an_existing_lot_without_expiry_with_different_expiries(self):
-        import threading
-
-        user = make_user()
-        wh = make_warehouse()
-        locs = [make_location(wh, "WH1-A-01"), make_location(wh, "WH1-A-02")]
-        make_lot(make_product(), "L1")
         expiries = [date(2030, 1, 1), date(2031, 1, 1)]
         results, barrier = [], threading.Barrier(2)
 

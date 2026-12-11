@@ -18,6 +18,9 @@ from warehouses.api import check_inbound_dock
 from .models import Transfer, TransferLine, TransferStatus
 from .services import TransferSvc
 
+# Tope de líneas por petición: cada una cuesta consultas y se validan antes de comprobar el rol.
+MAX_LINES = 500
+
 
 class TransferLineSerializer(UuidSerializer):
     class Meta:
@@ -32,7 +35,13 @@ class TransferSerializer(DocumentSerializer):
     line_model = TransferLine
     location_field = "target_location"
     warehouse_field = "target_warehouse"
-    lines = TransferLineSerializer(many=True)
+    scope_fields = ("source_warehouse",)
+    lines = TransferLineSerializer(many=True, max_length=MAX_LINES)
+
+    def get_validators(self):
+        # Sin el UniqueTogetherValidator que DRF genera para (source_warehouse, code): el UNIQUE lo prueba
+        # validate_constraints, después del rol de escritura y con el error en `code`.
+        return []
 
     class Meta:
         model = Transfer
@@ -62,7 +71,7 @@ class TransferViewSet(RecentMixin, OrgViewSet):
     # Crear y editar piden MANAGER en origen (lo comprueba el recurso); cada acción pide el suyo.
     write_role = OrgRole.MANAGER
     queryset = Transfer.objects.select_related("source_warehouse", "target_warehouse").prefetch_related(
-        "lines"
+        "lines__product", "lines__target_location", "lines__reserved_item"
     ).order_by("-id")
     serializer_class = TransferSerializer
 

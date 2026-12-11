@@ -57,15 +57,12 @@ class StockSvc:
             if expires_at and lot.expires_at != expires_at:
                 if lot.expires_at:
                     raise LotExpiryMismatch(f"El lote {lot_code} caduca el {lot.expires_at}, no el {expires_at}")
-                # Solo se bloquea el lote si hay que rellenarlo (y después de la ubicación, nunca antes): así
-                # las entradas que no lo modifican no retienen su bloqueo hasta el commit. no_key: no frena
-                # las filas de stock que lo referencian con clave ajena.
-                lot = Lot.objects.select_for_update(of=("self",), no_key=True).get(pk=lot.pk)
-                if not lot.expires_at:
-                    lot.expires_at = expires_at
-                    lot.save(update_fields=["expires_at"])
-                elif lot.expires_at != expires_at:
-                    raise LotExpiryMismatch(f"El lote {lot_code} caduca el {lot.expires_at}, no el {expires_at}")
+                # Una entrada nunca rellena la caducidad de un lote que ya existía: el lote es de la organización
+                # y la caducidad la fija un gestor editándolo. La regla no mira el stock de otros almacenes,
+                # así que aceptar o rechazar no revela nada de los que no se ven.
+                raise LotExpiryMismatch(
+                    f"El lote {lot_code} ya existe sin caducidad: la fija un gestor de la organización desde el lote"
+                )
         item = self._locked_item(location, product, lot)
         item.increase(quantity)
         item.save(update_fields=["on_hand"])

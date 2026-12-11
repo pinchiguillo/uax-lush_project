@@ -40,8 +40,10 @@ class Transfer(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["organization", "code"], name="transfer_code_unique_per_org",
-                violation_error_message="Ya existe un traspaso con este código en la organización."),
+            # Por almacén de origen, que es donde hace falta rol para crearlo: un UNIQUE de la organización
+            # revelaría códigos de traspasos entre almacenes que no se ven.
+            models.UniqueConstraint(fields=["source_warehouse", "code"], name="transfer_code_unique_per_source",
+                violation_error_message="Ya existe un traspaso con este código en el almacén de origen."),
             models.CheckConstraint(
                 condition=~Q(source_warehouse=F("target_warehouse")), name="transfer_warehouses_differ",
                 violation_error_message="El almacén de origen y el de destino deben ser distintos.",

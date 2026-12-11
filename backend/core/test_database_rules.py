@@ -142,6 +142,20 @@ class DatabaseRuleTests(TestCase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             self._order("A2", channel="shopify", external_id="1001")
 
+    def test_the_same_external_id_can_exist_in_another_warehouse(self):
+        # Único por almacén: uno de la organización revelaría ids de almacenes que no se ven.
+        self._order("A1", channel="shopify", external_id="1001")
+        Order.objects.create(
+            warehouse=make_warehouse("WH2", self.wh.organization), code="A1", cutoff_at=timezone.now(),
+            destination_address="Calle Mayor 1", channel="shopify", external_id="1001",
+        )
+
+    def test_a_location_code_is_unique_per_warehouse(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            make_location(self.wh, "WH1-A-01")
+        other = make_location(make_warehouse("WH2", self.wh.organization), "WH1-A-01")
+        self.assertEqual(other.warehouse, other.zone.warehouse)
+
     def test_manual_orders_do_not_need_an_external_id(self):
         self._order("M1")
         self._order("M2")

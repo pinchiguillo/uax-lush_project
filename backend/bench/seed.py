@@ -22,7 +22,7 @@ BATCH = 5000
 
 def organization(name, products, locations):
     org = Organization.objects.create(name=name)
-    # bulk_create no pasa por save(): la organización se pone a mano, como haría Location.save().
+    # bulk_create no pasa por save(): la organización y el almacén se ponen a mano, como haría Location.save().
     Product.objects.bulk_create(
         (Product(organization=org, sku=f"SKU-{n:07}", name=f"Producto {n}") for n in range(products)),
         batch_size=BATCH)
@@ -30,7 +30,7 @@ def organization(name, products, locations):
     zones = [Zone.objects.create(warehouse=w, zone_type=ZoneType.STORAGE, name=f"Z{z}")
              for w in warehouses for z in range(5)]
     Location.objects.bulk_create(
-        (Location(zone=zones[n % len(zones)], organization=org, code=f"L-{n:07}",
+        (Location(zone=zones[n % len(zones)], warehouse=zones[n % len(zones)].warehouse, organization=org, code=f"L-{n:07}",
                   max_weight_kg=Decimal("1000"), volume_m3=Decimal("2.000")) for n in range(locations)),
         batch_size=BATCH)
     return org, warehouses

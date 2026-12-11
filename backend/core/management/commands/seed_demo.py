@@ -213,7 +213,7 @@ class Command(BaseCommand):
         )
         TransferLine.objects.create(
             transfer=transfer, product=products["PAS-004"], quantity=Decimal("100"),
-            target_location=Location.objects.get(code="BCN-02-A01-1"),
+            target_location=Location.objects.get(warehouse=bcn, code="BCN-02-A01-1"),
         )
         TransferSvc().confirm(transfer, actor)
         # Recuento abierto del pasillo A01 de Madrid.

@@ -73,8 +73,10 @@ class Location(models.Model):
     uuid = models.UUIDField(default=uuid4, unique=True, editable=False)
     zone = models.ForeignKey(Zone, on_delete=models.CASCADE, related_name="locations")
     organization = models.ForeignKey("organizations.Organization", on_delete=models.PROTECT, related_name="+")
-    # Único dentro del cliente. Las etiquetas llevan el prefijo del almacén, así que no
-    # hace falta repetir el almacén en esta tabla.
+    # Copia del almacén de la zona: un UNIQUE no puede cruzar la relación y el código es único por almacén.
+    warehouse = models.ForeignKey(Warehouse, on_delete=models.CASCADE, related_name="+")
+    # Único dentro del almacén, no de la organización: si no, quien crea una ubicación sabría si el código
+    # existe en un almacén que no ve.
     code = models.CharField(max_length=30)
     aisle = models.CharField(max_length=10, blank=True)
     module = models.CharField(max_length=10, blank=True)
@@ -89,8 +91,8 @@ class Location(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["organization", "code"], name="location_code_unique_per_org",
-                violation_error_message="Ya existe una ubicación con este código en la organización."),
+            models.UniqueConstraint(fields=["warehouse", "code"], name="location_code_unique_per_warehouse",
+                violation_error_message="Ya existe una ubicación con este código en el almacén."),
             # Regla de negocio del UC-12: un bloqueo siempre tiene un motivo.
             models.CheckConstraint(
                 condition=Q(status="AVAILABLE") | ~Q(block_reason=""),
@@ -106,15 +108,23 @@ class Location(models.Model):
     def __str__(self) -> str:
         return self.code
 
-    def save(self, *args, **kwargs):
-        # La ubicación es de la organización de su almacén; así nadie tiene que repetirla.
+    def _copy_from_zone(self) -> None:
+        # Almacén y organización salen de la zona; así nadie tiene que repetirlos y no se desalinean.
+        self.warehouse_id = self.zone.warehouse_id
         if self.organization_id is None:
             self.organization_id = self.zone.warehouse.organization_id
+
+    def save(self, *args, **kwargs):
+        self._copy_from_zone()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "zone" in update_fields:
+            kwargs["update_fields"] = {*update_fields, "warehouse"}
         super().save(*args, **kwargs)
 
-    @property
-    def warehouse(self) -> Warehouse:
-        return self.zone.warehouse
+    def validate_constraints(self, exclude=None):
+        # El serializer prueba los UNIQUE antes de guardar: el almacén tiene que ser ya el de la zona nueva.
+        self._copy_from_zone()
+        super().validate_constraints(exclude=exclude)
 
     @property
     def is_blocked(self) -> bool:

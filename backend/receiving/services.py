@@ -6,7 +6,7 @@ from common.errors import DomainError
 from inventory.services import StockSvc
 from organizations.services import audit
 
-from .models import Reception, ReceptionStatus
+from .models import INCIDENT_REASON_MAX_LENGTH, Reception, ReceptionStatus
 
 
 class ReceptionSvc:
@@ -50,6 +50,8 @@ class ReceptionSvc:
 
     @transaction.atomic
     def report_incident(self, reception: Reception, reason: str, actor) -> Reception:
+        if len(reason) > INCIDENT_REASON_MAX_LENGTH:
+            raise DomainError(f"El motivo de la incidencia no puede pasar de {INCIDENT_REASON_MAX_LENGTH} caracteres")
         locked = self._expected(reception)
         locked.status = ReceptionStatus.INCIDENT
         locked.incident_reason = reason
