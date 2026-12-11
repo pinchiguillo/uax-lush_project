@@ -62,7 +62,7 @@ TF_STATE_BUCKET ?=
 TF_DIR := infrastructure/terraform
 TF := terraform -chdir=$(TF_DIR)
 
-.PHONY: install up down clear update urls health tests build audit push publish deploy check-images tf-init check-state-bucket infra-env seed
+.PHONY: install up down clear update urls health tests build build-backend check-backend audit push publish deploy check-images tf-init check-state-bucket infra-env seed
 
 # Contraseñas de infrastructure/.env que se generan solas si faltan o están vacías.
 # POSTGRES_PASSWORD no: Postgres solo la lee al crear el volumen, y cambiarla dejaría
@@ -259,6 +259,27 @@ build: ## Construye las imágenes de producción (etapa prod) y los estáticos d
 	@for r in $(IMAGE_SERVICES); do IFS=: read n d p <<< "$$r"; \
 		docker build --platform $(PLATFORM) --target prod --build-arg VITE_APP_URL=$(VITE_APP_URL) --build-arg VITE_AUTH_URL=$(VITE_AUTH_URL) --build-arg VITE_API_URL=$(VITE_API_URL) -t lush-$$n:$(RELEASE) $$d || exit 1; \
 	done
+
+build-backend: ## Construye solo la imagen de producción del backend
+	@docker build --platform $(PLATFORM) --target prod -t lush-backend:$(RELEASE) backend
+
+# Arranca la imagen con un Postgres de usar y tirar, sin tocar el stack. /health contesta antes de
+# cargar las rutas, así que se pide también /version; y se crean los clientes de boto3, porque la
+# imagen solo lleva los datos de los servicios que se usan.
+check-backend: ## Comprueba que la imagen de producción del backend arranca y no lleva nada de más
+	@n=lush-check-$$$$; img=lush-backend:$(RELEASE); mkdir -p .logs; log=.logs/check-backend.log; \
+	extra=$$(docker run --rm $$img sh -c "find /app -name 'test*' -o -name '*testing*' -o -name '*.env' -o -name '.env*' -o -name bench; find /opt/venv/bin -name ruff -o -name 'pip*'") || exit 1; \
+	[ -z "$$extra" ] || { echo "La imagen lleva ficheros de más:"; echo "$$extra"; exit 1; }; \
+	trap 'docker stop -t 2 $$n-api $$n-pg >/dev/null 2>&1' EXIT; \
+	docker run -d --rm --name $$n-pg -e POSTGRES_DB=backoffice -e POSTGRES_USER=backoffice -e POSTGRES_PASSWORD=check postgres:17-alpine >/dev/null || exit 1; \
+	for i in $$(seq 30); do docker exec $$n-pg pg_isready -q -h 127.0.0.1 -U backoffice && break; sleep 1; done; \
+	docker run --rm --name $$n-api --network container:$$n-pg -e DJANGO_SECRET_KEY=check -e POSTGRES_HOST=127.0.0.1 -e POSTGRES_PASSWORD=check -e COGNITO_JWKS_URL=http://localhost/jwks -e COGNITO_ISSUER=http://localhost/check_1 -e COGNITO_APP_CLIENT_ID=check $$img >$$log 2>&1 & \
+	get="import urllib.request as u; [print(p, u.urlopen('http://127.0.0.1:8000'+p, timeout=2).status) for p in ('/health', '/version')]"; \
+	ok=; for i in $$(seq 60); do docker exec $$n-api python -c "$$get" 2>/dev/null && ok=1 && break; sleep 1; done; \
+	[ -n "$$ok" ] || { echo "La imagen no arranca:"; tail -n 30 $$log; exit 1; }; \
+	docker exec $$n-api python manage.py check && \
+	docker exec $$n-api python -c "import boto3; boto3.resource('s3', region_name='x'); [boto3.client(s, region_name='eu-west-1') for s in ('cognito-idp', 'sts')]" && \
+	docker image inspect -f "$$img: {{.Size}} bytes" $$img
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
 # (solo dependencias de producción, falla con high o critical) y pip-audit en el

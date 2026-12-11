@@ -386,7 +386,7 @@ class ConcurrencyTests(CommittingTestCase):
             finally:
                 connection.close()
 
-        threads = [threading.Thread(target=enter, args=(l, e)) for l, e in zip(locs, expiries)]
+        threads = [threading.Thread(target=enter, args=(l, e)) for l, e in zip(locs, expiries, strict=True)]
         [t.start() for t in threads]
         [t.join() for t in threads]
         winner = next(r for r in results if r != "refused")
