@@ -101,7 +101,7 @@ class StockOperationTests(StockApiCase):
         self.assertEqual((self.audited("location.block").count(), self.audited("location.unblock").count()), (1, 1))
 
     def test_block_reason_has_a_length_limit(self):
-        # F8: el motivo se guarda en la ubicación y en el audit log, y no tenía tope.
+        # F8: el motivo se guarda en la ubicación y no tenía tope.
         url = f"/api/locations/{self.loc.uuid}/block"
         response = self.client.post(url, {"reason": "x" * 501}, format="json")
         self.assertEqual(response.status_code, 400)

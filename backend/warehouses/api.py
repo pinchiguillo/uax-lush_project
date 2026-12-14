@@ -89,7 +89,7 @@ class LocationSerializer(UuidSerializer):
 
 
 class BlockSerializer(serializers.Serializer):
-    # El texto va a la ubicación, al audit log y vuelve en cada lista de ubicaciones.
+    # El texto se guarda en la ubicación y vuelve en cada lista de ubicaciones.
     reason = serializers.CharField(max_length=BLOCK_REASON_MAX_LENGTH)
 
 
