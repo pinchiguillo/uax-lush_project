@@ -93,3 +93,5 @@ export const signUp = (email: string, password: string) =>
 
 export const confirmSignUp = (email: string, code: string) =>
   call("ConfirmSignUp", { Username: email, ConfirmationCode: code });
+
+export const resendConfirmationCode = (email: string) => call("ResendConfirmationCode", { Username: email });

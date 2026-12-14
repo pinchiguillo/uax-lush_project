@@ -60,6 +60,7 @@ describe("Auth application", () => {
     );
     expect(html).toContain("Verificación pendiente");
     expect(html).toContain("Confirma tu correo");
+    expect(html).toContain("Si el correo es nuevo, te llegará un código");
     expect(html).toContain("Código de activación");
     expect(html).toContain('href="/login"');
     expect(html).not.toContain("/organizations");

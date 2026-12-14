@@ -17,7 +17,7 @@ from catalog.models import Product
 from common.api import OrgReadOnlyViewSet, OrgViewSet, RecentMixin, UuidRelatedField, UuidSerializer
 from common.permissions import require_role
 from organizations.models import ROLE_LEVEL, OrgRole
-from organizations.services import audit
+from organizations.services import audit, audit_many
 from warehouses.models import Location, Warehouse
 
 from .adjustments import AdjustmentSvc
@@ -184,8 +184,8 @@ class StockMovementViewSet(RecentMixin, OrgReadOnlyViewSet):
         require_role(request, OrgRole.OPERATOR, warehouse)
         with transaction.atomic():
             movements = StockSvc().register_exit(actor=request.user, **body.validated_data)
-            for movement in movements:
-                audit("stock.exit", movement, request.user, request.access.organization, warehouse_id=warehouse.pk)
+            # Una entrada por ubicación de origen, con una sola vuelta por la cabeza de la auditoría.
+            audit_many("stock.exit", [(m, warehouse.pk) for m in movements], request.user, request.access.organization)
         return Response(self.get_serializer(movements, many=True).data, status=201)
 
 
@@ -282,7 +282,8 @@ class CycleCountSerializer(UuidSerializer):
 
 
 class RejectedCountSerializer(CycleCountSerializer):
-    recount = serializers.UUIDField(read_only=True)
+    # Vacío si no quedaba nada que repetir en el almacén (CountSvc.reject).
+    recount = serializers.UUIDField(read_only=True, allow_null=True)
 
     class Meta(CycleCountSerializer.Meta):
         fields = [*CycleCountSerializer.Meta.fields, "recount"]
@@ -333,7 +334,7 @@ class CycleCountViewSet(RecentMixin, OrgViewSet):
         body = RejectionSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         rejected, recount = CountSvc().reject(count, request.user, body.validated_data["reason"])
-        rejected.recount = recount.uuid
+        rejected.recount = recount.uuid if recount else None
         return Response(RejectedCountSerializer(rejected, context=self.get_serializer_context()).data)
 
 

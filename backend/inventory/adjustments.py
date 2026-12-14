@@ -33,11 +33,12 @@ class AdjustmentSvc:
         )
         if apply_now:
             return self._apply(adjustment, actor, organization, proposed=True)
-        audit("adjustment.propose", adjustment, actor, organization, warehouse_id=warehouse.pk)
         Alert.objects.create(
             warehouse=warehouse, alert_type=AlertType.ADJUSTMENT_PENDING_APPROVAL, severity=Severity.WARNING,
             target_ref=str(adjustment.uuid),
         )
+        # La auditoría bloquea AuditHead hasta el commit, así que va la última.
+        audit("adjustment.propose", adjustment, actor, organization, warehouse_id=warehouse.pk)
         return adjustment
 
     @transaction.atomic

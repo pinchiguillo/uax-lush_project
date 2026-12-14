@@ -1,12 +1,16 @@
 """Acciones de stock y ajustes con aprobación."""
 from decimal import Decimal
 
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 
 from alerts.models import Alert, AlertType
 from audit.models import AuditLog
 from catalog.models import Category, Product
-from common.testing import make_location, make_member, make_organization, make_product, make_user, make_warehouse
+from common.testing import (
+    audit_writes, make_location, make_member, make_organization, make_product, make_user, make_warehouse,
+)
 from inventory.models import MovementType, StockAdjustment, StockItem, StockMovement, StockPolicy
 from inventory.services import StockSvc
 from organizations.models import OrgRole
@@ -57,6 +61,18 @@ class StockOperationTests(StockApiCase):
         self.assertEqual(StockItem.objects.get(location=self.loc2).on_hand, D("3"))
         for action in ("stock.entry", "stock.exit", "stock.relocate"):
             self.assertEqual(self.audited(action).count(), 1, action)
+
+    def test_exit_from_several_locations_audits_each_with_one_pass_over_the_audit_head(self):
+        # F5/F21: una entrada por ubicación de origen, pero un solo bloqueo de la cabeza global.
+        self.enter("3")
+        self.enter("4", self.loc2)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post("/api/stock-movements/exits", {
+                "warehouse": str(self.wh.uuid), "sku": "SKU-1", "quantity": "5"}, format="json")
+        self.assertEqual((response.status_code, len(response.json())), (201, 2), response.content)
+        self.assertEqual(self.audited("stock.exit").count(), 2)
+        self.assertEqual(audit_writes(queries), (1, 1))
+        self.assertIsNone(AuditLog.first_broken())
 
     def test_exit_beyond_available_is_400_and_writes_nothing(self):
         self.enter("5")
@@ -213,6 +229,21 @@ class ImportTests(StockApiCase):
         # Sin cantidad no hay entrada, pero sí política.
         self.assertFalse(StockItem.objects.filter(product__sku="NU-2").exists())
         self.assertEqual(self.audited("stock.entry").count(), 1)
+
+    def test_audits_every_entry_with_one_pass_over_the_audit_head(self):
+        # F5/F25: hasta MAX_ITEMS entradas, pero un solo bloqueo de la cabeza global para todas.
+        with CaptureQueriesContext(connection) as queries:
+            response = self.post(self.row("NU-1"), self.row("NU-2"), self.row("NU-3", location="W1-A-02"))
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(self.audited("stock.entry").count(), 3)
+        self.assertEqual(audit_writes(queries), (1, 1))
+        self.assertIsNone(AuditLog.first_broken())
+
+    def test_only_zero_quantities_write_no_audit(self):
+        with CaptureQueriesContext(connection) as queries:
+            response = self.post(self.row("NU-1", quantity="0"))
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(audit_writes(queries), (0, 0))
 
     def test_one_bad_row_writes_nothing(self):
         for bad, message in [

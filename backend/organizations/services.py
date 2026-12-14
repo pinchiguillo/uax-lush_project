@@ -41,6 +41,15 @@ def audit(action, target, actor, organization, **extra):
     )
 
 
+def audit_many(action, targets, actor, organization):
+    """Como audit, con una entrada por cada par (objeto, almacén) y una sola vuelta por la cabeza de la cadena."""
+    AuditLog.append_many([
+        {"action": action, "target_ref": str(target.uuid), "actor_id": actor.pk,
+         "organization_id": organization.pk, "warehouse_id": warehouse_id}
+        for target, warehouse_id in targets
+    ])
+
+
 def _grant_errors(role, grants):
     """Un grant de almacén no puede superar al rol de la organización: el 400 señala ese grant."""
     if grants and role == OrgRole.ADMINISTRATOR:

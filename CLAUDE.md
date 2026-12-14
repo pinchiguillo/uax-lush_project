@@ -24,6 +24,8 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 | `make update` | Para el stack, actualiza repos o dependencias y lo vuelve a levantar si estaba levantado. |
 | `make tests` | Tests en contenedores. Levanta el stack si no está y lo apaga al acabar. |
 | `make build` | Construye las imágenes de producción (etapa `prod`) como `lush-<servicio>:RELEASE`. |
+| `make build-backend` | Construye solo la imagen de producción del backend. |
+| `make check-backend` | Comprueba que esa imagen arranca y no lleva tests ni `.env`. |
 | `make audit` | En contenedores: `npm audit` (falla con high o critical) y `pip-audit` (falla con cualquier vulnerabilidad). |
 | `make push` | Pasa por `audit` y sube las imágenes a `PUBLISH_REGISTRY` (no sube nada si está vacío). |
 | `make publish` | `tests`, `build` y `push`. |
@@ -89,7 +91,7 @@ No instales nada fuera de `make install`.
     el aviso al editar es la barrera real.
   - El `grep` de Claude Code respeta `.gitignore`: todo fichero con secretos debe estar ignorado.
   - La garantía real sería el sandbox de Bash con `denyRead` (necesita `bubblewrap` y `socat`).
-- `.github/`: plantillas de issue y de PR, `CODEOWNERS` y el workflow de CI (`make tests` y `make audit`).
+- `.github/`: plantillas de issue y de PR, `CODEOWNERS` y el workflow de CI (`make tests` y `make audit`; en `main`, además, la imagen del backend).
 
 ## Convenciones
 

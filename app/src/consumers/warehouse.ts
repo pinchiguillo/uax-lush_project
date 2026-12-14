@@ -159,6 +159,8 @@ const LISTS: Partial<Record<Group, Partial<Record<keyof RawData, string>>>> = {
 // panel que cuentan pedidos o recepciones lo dicen en su etiqueta.
 const HISTORY_DAYS = 90;
 const WINDOWED = new Set<Group>(["orders", "receptions", "transfers", "counts", "movements"]);
+// Tope de pedidos por ola de la API (MAX_WAVE_ORDERS en backend/orders/api.py).
+const MAX_WAVE_ORDERS = 500;
 
 async function fetchGroup(group: Group): Promise<Partial<RawData>> {
   const entries = Object.entries(LISTS[group] ?? {}) as [keyof RawData, string][];
@@ -222,8 +224,11 @@ const need = <T>(row: T | undefined, what: string): T => {
 };
 const warehouseByCode = (code: string) => need(raw.warehouses.find((w) => w.code === code), `El almacén ${code}`);
 const productBySku = (sku: string) => need(raw.products.find((p) => p.sku === sku), `El artículo ${sku}`);
-const locationAt = (warehouse: string, visible: string) =>
-  need(raw.locations.find((l) => l.code === `${warehouse}-${visible}`), `La ubicación ${visible} de ${warehouse}`);
+// El código solo es único en su almacén: se busca dentro del almacén pedido, no en toda la organización.
+const locationAt = (warehouse: string, visible: string) => {
+  const zones = new Set(raw.zones.filter((z) => z.warehouse === warehouseByCode(warehouse).uuid).map((z) => z.uuid));
+  return need(raw.locations.find((l) => zones.has(l.zone) && l.code === `${warehouse}-${visible}`), `La ubicación ${visible} de ${warehouse}`);
+};
 const dockId = (warehouseId: string, code: string) => raw.docks.find((d) => d.warehouse === warehouseId && d.code === code)?.uuid ?? null;
 const warehouseOfLocation = (locationId: string) => raw.zones.find((z) => z.uuid === raw.locations.find((l) => l.uuid === locationId)?.zone)?.warehouse;
 // La existencia con más unidades de un producto en un almacén (ubicación opcional).
@@ -255,6 +260,14 @@ export function canManageGeneralSettings(state: WarehouseState, auth = sessionCo
 let analyticsRequest = 0;
 
 type TransferDraft = { originWh: string; destWh: string; carrier: string; vehicleType: string; pickupDate: string };
+// En sessionStorage muere con la pestaña, y con dueño: en la misma pestaña otra persona u organización no lo recupera.
+const TRANSFER_DRAFT_KEY = "estiba-transfer-draft";
+// Antes iba en localStorage, sin dueño y sin caducar: lo que quedó de entonces se borra al cargar la app.
+try { localStorage.removeItem(TRANSFER_DRAFT_KEY); } catch { /* sin almacenamiento: no hay borrador antiguo */ }
+const draftOwner = () => {
+  const { user, activeOrgId } = sessionConsumer.getSnapshot();
+  return `${user.email}|${activeOrgId}`;
+};
 
 export const warehouseConsumer = {
   getSnapshot: () => snapshot,
@@ -448,7 +461,12 @@ export const warehouseConsumer = {
       .filter((wave) => wave.orders.length);
     if (!waves.length) throw Error("No hay expediciones pendientes para lanzar.");
     try {
-      for (const wave of waves) await post("/api/orders/picking-waves", wave);
+      // Por encima del tope, en varias olas: cada una es atómica por separado, como ya lo es cada almacén.
+      for (const wave of waves) {
+        for (let i = 0; i < wave.orders.length; i += MAX_WAVE_ORDERS) {
+          await post("/api/orders/picking-waves", { ...wave, orders: wave.orders.slice(i, i + MAX_WAVE_ORDERS) });
+        }
+      }
     } finally {
       await refresh(["orders", "stock"]);
     }
@@ -540,15 +558,15 @@ export const warehouseConsumer = {
   },
 
   saveTransferDraft(draft: TransferDraft & { lines: import("../types").TransferLine[] }) {
-    localStorage.setItem("estiba-transfer-draft", JSON.stringify({ ...draft, lines: draft.lines.map(({ sku, qty }) => ({ sku, qty })) }));
+    sessionStorage.setItem(TRANSFER_DRAFT_KEY, JSON.stringify({ ...draft, owner: draftOwner(), lines: draft.lines.map(({ sku, qty }) => ({ sku, qty })) }));
   },
   clearTransferDraft() {
-    try { localStorage.removeItem("estiba-transfer-draft"); } catch { /* sin almacenamiento: no hay borrador que borrar */ }
+    try { sessionStorage.removeItem(TRANSFER_DRAFT_KEY); } catch { /* sin almacenamiento: no hay borrador que borrar */ }
   },
   restoreTransferDraft() {
-    let saved: (TransferDraft & { lines?: { sku: string; qty: number }[] }) | null = null;
-    try { saved = JSON.parse(localStorage.getItem("estiba-transfer-draft") || "null"); } catch { /* se trata como borrador no válido */ }
-    if (!saved || !Array.isArray(saved.lines)) throw Error("No hay un borrador válido guardado.");
+    let saved: (TransferDraft & { owner?: string; lines?: { sku: string; qty: number }[] }) | null = null;
+    try { saved = JSON.parse(sessionStorage.getItem(TRANSFER_DRAFT_KEY) || "null"); } catch { /* se trata como borrador no válido */ }
+    if (!saved || saved.owner !== draftOwner() || !Array.isArray(saved.lines)) throw Error("No hay un borrador válido guardado.");
     const lines = saved.lines.map((line) => {
       const base = snapshot.transferSeed.find((item) => item.sku === line.sku);
       if (!base || !Number.isInteger(line.qty) || line.qty < 0) throw Error("Borrador no válido.");

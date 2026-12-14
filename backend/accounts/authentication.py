@@ -38,7 +38,7 @@ class CognitoAuthentication(authentication.BaseAuthentication):
             # No se pudo cargar el JWKS: un 401 diría "token malo"; esto es un fallo pasajero.
             raise ServiceUnavailable() from error
         except cognito.CognitoError as error:
-            raise exceptions.AuthenticationFailed(str(error))
+            raise exceptions.AuthenticationFailed(str(error)) from error
 
         user = cognito.get_or_link_user(claims)
         if not user.is_active:

@@ -1,8 +1,10 @@
 """Capa HTTP de las recepciones. Las líneas van anidadas y el estado solo lo cambian las acciones."""
+import uuid
 from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.decorators import action
@@ -16,10 +18,12 @@ from organizations.models import OrgRole
 from warehouses.api import check_inbound_dock
 from warehouses.models import Location
 
-from .models import Reception, ReceptionLine, ReceptionStatus
+from .models import INCIDENT_REASON_MAX_LENGTH, Reception, ReceptionLine, ReceptionStatus
 from .services import ReceptionSvc
 
 QUANTITY = {"max_digits": 14, "decimal_places": 3}
+# Tope de líneas por petición: cada una cuesta consultas y las valida el servidor antes de actuar.
+MAX_LINES = 500
 
 
 class ReceptionLineSerializer(UuidSerializer):
@@ -36,7 +40,7 @@ class ReceptionSerializer(DocumentSerializer):
     location_field = "putaway_location"
     warehouse_field = "warehouse"
     scope_fields = ("warehouse",)
-    lines = ReceptionLineSerializer(many=True)
+    lines = ReceptionLineSerializer(many=True, max_length=MAX_LINES)
 
     class Meta:
         model = Reception
@@ -62,13 +66,43 @@ class ConfirmLineSerializer(serializers.Serializer):
     expires_at = serializers.DateField(required=False, allow_null=True, default=None)
     putaway_location = UuidRelatedField(queryset=Location.objects.all())
 
+    def validate_expires_at(self, value):
+        # Lo recibido ya caducado no entra como stock; y una fecha pasada en un lote compartido lo dejaría invendible.
+        if value is not None and value < timezone.localdate():
+            raise serializers.ValidationError("La caducidad no puede ser una fecha pasada.")
+        return value
+
+
+def _canonical_uuid(value: str) -> str:
+    # Mayúsculas, sin guiones o entre llaves son el mismo UUID. Lo que no es UUID lo rechaza luego el campo.
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return value
+
 
 class ConfirmSerializer(serializers.Serializer):
-    lines = ConfirmLineSerializer(many=True)
+    lines = ConfirmLineSerializer(many=True, allow_empty=False, max_length=MAX_LINES)
+
+    def to_internal_value(self, data):
+        # Las repetidas se rechazan antes de resolver ninguna: cada una costaría dos consultas para acabar en un 400.
+        lines = data.get("lines") if isinstance(data, dict) else None
+        if isinstance(lines, list) and len(lines) <= MAX_LINES:
+            # Solo texto: UUIDField acepta también un entero, que este filtro no sabría comparar.
+            if any(isinstance(item, dict) and "line" in item and not isinstance(item["line"], str) for item in lines):
+                raise serializers.ValidationError({"lines": ["Cada línea se indica con su uuid como texto."]})
+            uuids = [
+                _canonical_uuid(item["line"]) for item in lines
+                if isinstance(item, dict) and isinstance(item.get("line"), str)
+            ]
+            if len(set(uuids)) != len(uuids):
+                raise serializers.ValidationError({"lines": ["Cada línea debe aparecer una sola vez."]})
+        return super().to_internal_value(data)
 
 
 class IncidentSerializer(serializers.Serializer):
-    reason = serializers.CharField()
+    # El texto se guarda en la recepción y vuelve en cada lista y detalle de recepciones.
+    reason = serializers.CharField(max_length=INCIDENT_REASON_MAX_LENGTH)
 
 
 class ReceptionViewSet(RecentMixin, OrgViewSet):
@@ -76,7 +110,9 @@ class ReceptionViewSet(RecentMixin, OrgViewSet):
     # ?since: las pendientes y con incidencia, y las previstas o recibidas desde esa fecha.
     recent_fields = ("expected_at", "received_at")
     open_q = ~Q(status=ReceptionStatus.RECEIVED)
-    queryset = Reception.objects.select_related("warehouse", "dock").prefetch_related("lines").order_by("-id")
+    queryset = Reception.objects.select_related("warehouse", "dock").prefetch_related(
+        "lines__product", "lines__putaway_location"
+    ).order_by("-id")
     serializer_class = ReceptionSerializer
 
     def perform_destroy(self, instance):

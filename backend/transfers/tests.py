@@ -1,7 +1,9 @@
 """Traspasos: validación, reserva, ciclo completo entre almacenes, permisos y cancelación."""
 from decimal import Decimal
 
+from django.db import connection
 from django.test import skipUnlessDBFeature
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
 from rest_framework.exceptions import ValidationError
 
@@ -14,6 +16,7 @@ from common.testing import (
 from inventory.models import MovementType, StockItem, StockMovement, StockPolicy
 from inventory.services import StockSvc
 from organizations.models import OrgRole
+from transfers.api import MAX_LINES
 from transfers.models import Transfer, TransferLine, TransferStatus
 from transfers.services import TransferSvc
 
@@ -63,6 +66,54 @@ class TransferCase(APITestCase):
 
 
 class TransferTests(TransferCase):
+    def test_create_caps_the_number_of_nested_lines(self):
+        # Sin tope, cada línea costaba consultas de validación antes de que perform_create comprobase MANAGER.
+        line = {"product": str(self.product.uuid), "quantity": "1", "target_location": str(self.dst_loc.uuid)}
+        body = {
+            "code": "TR-MAX", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+            "lines": [line] * (MAX_LINES + 1),
+        }
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post("/api/transfers", body, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["lines"]["non_field_errors"][0].count(str(MAX_LINES)), 1)
+        self.assertLess(len(queries), 20)
+        self.assertFalse(Transfer.objects.exists())
+
+    def test_validate_does_not_query_per_line(self):
+        def validate_queries(transfer):
+            with CaptureQueriesContext(connection) as queries:
+                self.assertEqual(self.client.get(f"/api/transfers/{transfer.uuid}/validate").status_code, 200)
+            return len(queries)
+
+        few = validate_queries(self.transfer("1"))
+        line = {"product": str(self.product.uuid), "quantity": "1", "target_location": str(self.dst_loc.uuid)}
+        many = self.client.post("/api/transfers", {
+            "code": "TR-MANY", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+            "lines": [line] * 20,
+        }, format="json")
+        self.assertEqual(many.status_code, 201)
+        self.assertEqual(validate_queries(Transfer.objects.get(code="TR-MANY")), few)
+
+    def test_listing_transfers_does_not_query_per_line(self):
+        def listing_queries():
+            with CaptureQueriesContext(connection) as queries:
+                self.assertEqual(self.client.get("/api/transfers").status_code, 200)
+            return len(queries)
+
+        line = {"product": str(self.product.uuid), "quantity": "1", "target_location": str(self.dst_loc.uuid)}
+
+        def create(code, count):
+            body = {"code": code, "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
+                    "lines": [line] * count}
+            self.assertEqual(self.client.post("/api/transfers", body, format="json").status_code, 201)
+
+        create("TR-A", 1)
+        few = listing_queries()
+        Transfer.objects.all().delete()
+        create("TR-B", 6)
+        self.assertEqual(listing_queries(), few)
+
     def test_transfer_records_creator(self):
         response = self.client.post("/api/transfers", {
             "code": "TR-9", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.dst.uuid),
@@ -165,13 +216,15 @@ class TransferTests(TransferCase):
         self.assertEqual(self.create().status_code, 403)
         self.assertFalse(Transfer.objects.exists())
 
-    def test_warehouses_must_differ_and_code_is_unique_per_org(self):
+    def test_warehouses_must_differ_and_code_is_unique_per_source_warehouse(self):
         body = {"code": "TR-9", "source_warehouse": str(self.src.uuid), "target_warehouse": str(self.src.uuid), "lines": []}
         self.assertEqual(self.client.post("/api/transfers", body, format="json").status_code, 400)
         self.transfer()
         response = self.create()
         self.assertEqual(response.status_code, 400)
         self.assertIn("code", response.json())
+        # El mismo código desde otro origen es otro traspaso.
+        Transfer.objects.create(organization=self.org, code="TR-1", source_warehouse=self.dst, target_warehouse=self.src)
 
     def test_lines_must_target_the_target_warehouse_and_only_edit_while_draft(self):
         wrong = self.client.post("/api/transfers", {
@@ -260,7 +313,10 @@ class TransferConcurrencyTests(CommittingTestCase):
         TransferLine.objects.create(
             transfer=transfer, product=product, quantity=D("8"), target_location=make_location(dst, "DST-A-01")
         )
-        exit_ = lambda: StockSvc().register_exit(warehouse=src, sku="SKU-1", quantity=D("5"), actor=user)
+
+        def exit_():
+            return StockSvc().register_exit(warehouse=src, sku="SKU-1", quantity=D("5"), actor=user)
+
         # 8 + 5 > 10: solo cabe una. El rechazo de confirm es un ValidationError (o DomainError al reservar).
         results = run_race(lambda: TransferSvc().confirm(transfer, user), exit_)
         failures = [r for r in results if isinstance(r, Exception)]

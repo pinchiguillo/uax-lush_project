@@ -66,7 +66,7 @@ borra el volumen si los datos de desarrollo no te importan: `make down` y despu�
 
 - **Vite** (`app`, `backoffice`, `auth`): lint, build y Vitest. Cada app tiene un test de
   render (`src/App.test.tsx`) y un smoke test contra el servidor (`tests/smoke.test.ts`).
-- **Backend**: `manage.py check` y `manage.py test`: tests unitarios de los endpoints
+- **Backend**: `ruff check`, `manage.py check` y `manage.py test`: tests unitarios de los endpoints
   y smoke tests contra `/health` y `/version` del servidor levantado.
   Los de almacenamiento (`core/test_storage.py`) suben, abren la URL pública y la firmada
   contra el MinIO del stack: reciben `MINIO_URL` y las credenciales de `infrastructure/.env`
@@ -456,6 +456,8 @@ secreto, el login falla en producción aunque en desarrollo funcione.
   Las apps Vite son nginx sin privilegios (puerto 8080, fallback de SPA) con los
   estáticos de `dist`. El backend es gunicorn como usuario sin privilegios, con
   healthcheck sobre `/health`.
+- **`make build-backend`** y **`make check-backend`**: construyen solo la imagen del backend y
+  comprueban que arranca y que no lleva tests ni ficheros `.env`. El CI los ejecuta en `main`.
 - **`make audit`**: `npm audit --omit=dev --audit-level=high` en las apps y `pip-audit`
   sobre `requirements.txt` del backend, todo en contenedores. Falla con
   vulnerabilidades high o critical (y `pip-audit` con cualquiera).
@@ -463,6 +465,35 @@ secreto, el login falla en producción aunque en desarrollo funcione.
   nada. Si tiene valor, etiqueta y sube las imágenes; si el registro es ECR, hace login
   y crea los repositorios `lush-<servicio>` con tags inmutables y escaneo al subir.
 - **`make publish`**: `tests` → `build` → `push`.
+
+### Imagen de producción del backend
+
+`backend/Dockerfile` tiene tres etapas: `build` (instala las dependencias en un venv), `test` (le añade
+ruff, el código y los tests; es la que usa `make tests`) y `prod`, la que se despliega. `prod` parte de
+`python:3.14-alpine` y solo lleva lo que hace falta para servir: ocupa 226 MB (antes, 430 MB).
+
+| Fuera de `prod` | Dónde se decide |
+| --- | --- |
+| Tests, `bench/`, `ruff.toml` y `requirements.txt` | `--exclude` del `COPY` del código |
+| pip y ruff | El venv se crea sin pip y ruff solo se instala en `test` |
+| Traducciones que no son español ni inglés | `--exclude` del `COPY` del venv |
+| Servicios de AWS que no se usan | `--exclude` de `botocore/data` en el `COPY` del venv |
+| Ficheros de entorno (`.env`, `*.env`...) | `backend/.dockerignore` |
+
+**Servicios de AWS.** boto3 trae un fichero de definición por cada servicio de AWS y la imagen solo conserva
+los de S3 (que también sirve para R2), Cognito y STS. No tiene que ver con la configuración: el bucket,
+el pool y las credenciales siguen llegando por variables de entorno desde Terraform, y cambiarlos no toca
+la imagen. Postgres y Redis no pasan por boto3. Solo si el código llama a un servicio nuevo (por ejemplo,
+`boto3.client("sqs")`) hay que añadir su `COPY` en el `Dockerfile` y su cliente en `make check-backend`;
+sin eso la llamada falla en producción, aunque en desarrollo y en los tests funcione.
+
+**CI.** El job `imagen` de `.github/workflows/tests.yml` ejecuta `make build-backend` y `make check-backend`
+en `main` y en los PR hacia `main`, si antes pasan los tests (con ruff) y la auditoría. No sube la imagen.
+
+**Lint.** Las reglas de ruff están en `backend/ruff.toml` y se aplican en `make tests`, también en los PR
+a `develop`.
+
+### Versión
 
 `RELEASE` es el tag de las imágenes y sale del fichero `VERSION`, que va al repo: ningún
 `.env` local lo tapa. ECR no admite reescribir tags: sube `VERSION` en cada release. En

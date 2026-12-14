@@ -1,12 +1,17 @@
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.validators import MaxLengthValidator
 from django.db import models
 from django.db.models import Q
 
 from catalog.models import Product, Supplier
 from inventory.models import ZERO
 from warehouses.models import Dock, Location, Warehouse
+
+# Tope del motivo de una incidencia. Lo usan la API (IncidentSerializer) y ReceptionSvc.report_incident,
+# para que tampoco se salte quien llame al servicio directamente.
+INCIDENT_REASON_MAX_LENGTH = 500
 
 
 class ReceptionStatus(models.TextChoices):
@@ -25,7 +30,7 @@ class Reception(models.Model):
     dock = models.ForeignKey(Dock, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     expected_at = models.DateTimeField()
     status = models.CharField(max_length=10, choices=ReceptionStatus, default=ReceptionStatus.EXPECTED)
-    incident_reason = models.TextField(blank=True)
+    incident_reason = models.TextField(blank=True, validators=[MaxLengthValidator(INCIDENT_REASON_MAX_LENGTH)])
     asn = models.CharField(max_length=60, blank=True)
     carrier = models.CharField(max_length=80, blank=True)
     # Los rellena ReceptionSvc.confirm.

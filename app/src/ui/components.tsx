@@ -6,14 +6,12 @@ import type { IconName } from "./icons";
 export function useDebouncedValue<T>(value: T, delayMs = 150): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {
-    if (delayMs <= 0) {
-      setDebounced(value);
-      return;
-    }
+    // Sin retardo no hay nada que esperar: el valor se devuelve tal cual, sin un render más.
+    if (delayMs <= 0) return;
     const timer = window.setTimeout(() => setDebounced(value), delayMs);
     return () => window.clearTimeout(timer);
   }, [value, delayMs]);
-  return debounced;
+  return delayMs <= 0 ? value : debounced;
 }
 export function Button({
   children,

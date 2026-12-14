@@ -1,0 +1,5 @@
+# Reglas explícitas: las de por defecto cambian entre versiones de ruff.
+[lint]
+select = ["E4", "E7", "E9", "F", "B904", "B905"]
+# E741: `l` es el nombre habitual de una línea de pedido en las comprensiones.
+ignore = ["E741"]

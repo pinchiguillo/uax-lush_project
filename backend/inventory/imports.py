@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from catalog.models import Category, Product
 from common.errors import DomainError
-from organizations.services import audit
+from organizations.services import audit_many
 from warehouses.models import Location, Warehouse
 
 from .models import StockPolicy
@@ -126,7 +126,9 @@ class ImportSvc:
                     "min_qty": row["min_qty"], "max_qty": max(row["min_qty"], row["quantity"]),
                 })
             except serializers.ValidationError as error:
-                raise serializers.ValidationError({"items": [f"Artículo {row['n']}: {_first_message(error.detail)}"]})
+                raise serializers.ValidationError(
+                    {"items": [f"Artículo {row['n']}: {_first_message(error.detail)}"]}
+                ) from error
         # Las entradas, como en una recepción: todas las ubicaciones de golpe y después en su orden.
         entries = sorted((r for r in rows if r["quantity"] > 0), key=lambda r: r["location"].pk)
         self._stock._lock_locations([r["location"].pk for r in entries])
@@ -139,10 +141,9 @@ class ImportSvc:
                 ))
             except DomainError as error:
                 # Lo que cambie entre la validación y el bloqueo (una ubicación bloqueada justo ahora).
-                raise serializers.ValidationError({"items": [f"Artículo {r['n']}: {error}"]})
-        # La auditoría bloquea AuditHead: va al final, después de todas las filas de stock.
-        for movement in movements:
-            audit("stock.entry", movement, actor, self._organization, warehouse_id=movement.warehouse_id)
+                raise serializers.ValidationError({"items": [f"Artículo {r['n']}: {error}"]}) from error
+        # La auditoría bloquea AuditHead: va al final, después de todas las filas de stock, y de una vez.
+        audit_many("stock.entry", [(m, m.warehouse_id) for m in movements], actor, self._organization)
         return len(rows)
 
     def _save(self, serializer_class, data):

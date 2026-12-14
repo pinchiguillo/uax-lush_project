@@ -1,0 +1,14 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+terraform.tfvars
+*.auto.tfvars
+# (.terraform.lock.hcl SÍ se versiona)
+
+# Floci
+floci-data/
+
+.DS_Store

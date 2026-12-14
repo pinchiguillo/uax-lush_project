@@ -8,7 +8,7 @@ from common.errors import DomainError, status_label
 from inventory.lots import LotSvc
 from inventory.models import StockItem
 from inventory.services import StockSvc
-from organizations.services import audit
+from organizations.services import audit, audit_many
 
 from .models import Order, OrderLine, OrderStatus
 
@@ -45,7 +45,10 @@ class OrderService:
             line.reserved_item = self._stock.reserve(warehouse=warehouse, product=line.product, quantity=line.quantity)
             line.save(update_fields=["reserved_item"])
         for order in orders:
-            self._finish(order, OrderStatus.PICKING, "order.wave", actor)
+            order.status = OrderStatus.PICKING
+            order.save(update_fields=["status"])
+        # La auditoría bloquea AuditHead, así que va la última y de una vez para toda la ola.
+        audit_many("order.wave", [(o, o.warehouse_id) for o in orders], actor, orders[0].organization)
         return orders
 
     @transaction.atomic
