@@ -11,14 +11,10 @@ a cuentagotas retiene un worker completo; con tres, la tarea deja de responder. 
 Límite medido: gunicorn no tiene timeout de lectura por conexión en gthread, así que un cliente
 lento sigue reteniendo su hilo (el ``timeout`` solo reinicia workers sin señales de vida). Antes
 bastaban 3 conexiones lentas para tumbar una tarea; ahora hacen falta 12 (3 workers x 4 hilos).
-Por eso en ECS hay además un nginx delante (contenedor "proxy", infrastructure/nginx/prod.conf)
-que lee la petición entera antes de pasarla: con él, 60 clientes lentos no afectan a la API.
+Cerrarlo del todo exige un proxy con buffer delante (nginx con client_body_timeout).
 """
 
-import os
-
-# En ECS, un proxy nginx ocupa el 8000 y gunicorn escucha solo en local (GUNICORN_BIND, ecs.tf).
-bind = os.environ.get("GUNICORN_BIND", "0.0.0.0:8000")
+bind = "0.0.0.0:8000"
 accesslog = "-"
 
 # 3 procesos por tarea, como hasta ahora. 4 hilos por proceso = 12 peticiones simultáneas y,
