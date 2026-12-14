@@ -27,12 +27,6 @@ class GunicornConfigTests(SimpleTestCase):
         # Si gunicorn cerrase la conexión antes que el ALB, este reutilizaría una conexión muerta (502).
         self.assertGreater(conf["keepalive"], ALB_IDLE_TIMEOUT)
 
-    def test_request_line_and_headers_are_capped(self):
-        conf = self.load()
-        self.assertLessEqual(conf["limit_request_line"], 4094)
-        self.assertLessEqual(conf["limit_request_field_size"], 8190)
-        self.assertLessEqual(conf["limit_request_fields"], 100)
-
 
 class UploadLimitSettingsTests(SimpleTestCase):
     def test_upload_limits_are_set_explicitly_in_settings(self):

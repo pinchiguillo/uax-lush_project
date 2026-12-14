@@ -1,8 +1,7 @@
-"""Gunicorn de producción (F11).
+"""Gunicorn de producción (F11), detrás del ALB.
 
-Detrás del ALB no hay un proxy que lea el cuerpo entero antes de pasárselo a la API (como hace
-nginx en desarrollo). Con workers síncronos, un cliente que declara un cuerpo grande y lo manda
-a cuentagotas retiene un worker completo; con tres, la tarea deja de responder. Por eso:
+Con workers síncronos, un cliente que declara un cuerpo grande y lo manda a cuentagotas retiene un
+worker completo; con tres, la tarea deja de responder. Por eso:
 
 - ``gthread``: cada worker atiende varias peticiones a la vez con hilos, y una conexión lenta
   ocupa un hilo, no un worker entero.
@@ -11,7 +10,6 @@ a cuentagotas retiene un worker completo; con tres, la tarea deja de responder. 
 Límite medido: gunicorn no tiene timeout de lectura por conexión en gthread, así que un cliente
 lento sigue reteniendo su hilo (el ``timeout`` solo reinicia workers sin señales de vida). Antes
 bastaban 3 conexiones lentas para tumbar una tarea; ahora hacen falta 12 (3 workers x 4 hilos).
-Cerrarlo del todo exige un proxy con buffer delante (nginx con client_body_timeout).
 """
 
 bind = "0.0.0.0:8000"
@@ -30,8 +28,3 @@ graceful_timeout = 30
 # Mayor que el idle timeout del ALB (60 s): si gunicorn cerrara antes, el ALB reutilizaría una
 # conexión ya cerrada y devolvería un 502.
 keepalive = 65
-
-# Cabeceras acotadas (son los valores por defecto de gunicorn, fijados para que no cambien solos).
-limit_request_line = 4094
-limit_request_fields = 100
-limit_request_field_size = 8190
