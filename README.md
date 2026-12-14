@@ -590,6 +590,10 @@ Django usa Postgres si existe `POSTGRES_HOST` y SQLite si no (solo para correr s
     Más es `413`, por `Content-Length` y contando los bytes reales.
   - Escrituras (POST, PUT, PATCH, DELETE): 300 por minuto y usuario; más es `429`. Las lecturas no
     cuentan. Crear invitaciones tiene además un límite de 10 por minuto.
+  - `GET /api/me` devuelve como mucho 20 invitaciones pendientes, más `pending_invitations_total` y
+    `pending_invitations_has_more`; el resto se pide, paginado, en `GET /api/my-invitations`.
+  - Cada usuario puede administrar hasta 10 organizaciones a la vez (las que dejó de administrar
+    no cuentan).
   - Los contadores viven en Redis. Si Redis no responde, la petición pasa: un Redis caído no debe
     dejar a nadie sin poder escribir.
   - La IP del cliente es la última de `X-Forwarded-For` (`NUM_PROXIES = 1`): detrás del ALB y del

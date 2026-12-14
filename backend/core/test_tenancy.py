@@ -211,7 +211,8 @@ class SchemaTests(APITestCase):
         self.assertEqual(
             set(me["properties"]),
             {"uuid", "username", "email", "first_name", "last_name", "auto_enter_last_organization",
-             "last_organization", "memberships", "pending_invitations"},
+             "last_organization", "memberships", "pending_invitations", "pending_invitations_total",
+             "pending_invitations_has_more"},
         )
         ref = doc["paths"]["/api/me"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
         self.assertTrue(ref.endswith("/MeResponse"))
