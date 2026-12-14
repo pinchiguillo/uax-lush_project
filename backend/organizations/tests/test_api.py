@@ -3,6 +3,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from django.core import mail
+from django.core.cache import cache
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -25,6 +26,9 @@ def make_user_with_email(username, email):
 
 class ApiCase(APITestCase):
     def setUp(self):
+        # El límite de invitaciones por minuto cuenta en la caché, que sobrevive a los tests, y con
+        # SQLite los ids de usuario se reutilizan: sin limpiarla, un test heredaría el contador de otro.
+        cache.clear()
         self.org = make_organization("Acme")
         self.w1 = make_warehouse("W1", self.org)
         self.w2 = make_warehouse("W2", self.org)
@@ -85,6 +89,71 @@ class MeTests(ApiCase):
         self.login(ana)
         self.assertEqual(self.client.get("/api/me").json()["pending_invitations"], [])
 
+    def invite_ana(self, count):
+        """`count` invitaciones vivas a ana, de organizaciones distintas y con fechas crecientes."""
+        start = timezone.now()
+        return [
+            Invitation.objects.create(
+                organization=make_organization(f"Org {i:02}"), email="ana@lush.test", role=VIEWER,
+                invited_by=self.admin, expires_at=start + timedelta(days=7), created_at=start + timedelta(minutes=i),
+            )
+            for i in range(count)
+        ]
+
+    def test_me_caps_the_pending_invitations_and_says_how_many_there_are(self):
+        # F10: un tercero puede crear organizaciones e invitar a la víctima sin tope, y /api/me
+        # cargaba y firmaba el logo de todas.
+        ana = make_user_with_email("ana", "ana@lush.test")
+        invitations = self.invite_ana(25)
+        self.login(ana)
+        body = self.client.get("/api/me").json()
+        self.assertEqual([i["uuid"] for i in body["pending_invitations"]], [str(i.uuid) for i in invitations[:20]])
+        self.assertEqual((body["pending_invitations_total"], body["pending_invitations_has_more"]), (25, True))
+
+    def test_me_with_few_invitations_has_no_more(self):
+        ana = make_user_with_email("ana", "ana@lush.test")
+        self.invite_ana(3)
+        self.login(ana)
+        body = self.client.get("/api/me").json()
+        self.assertEqual((len(body["pending_invitations"]), body["pending_invitations_total"]), (3, 3))
+        self.assertFalse(body["pending_invitations_has_more"])
+
+    def test_the_newest_invitation_is_reachable_when_there_are_more_than_the_cap(self):
+        # Revisión: con 20 invitaciones más antiguas, una legítima que llega la 21 no puede quedar
+        # fuera de alcance. /api/me avisa de que hay más y el resto se pide en /api/my-invitations.
+        ana = make_user_with_email("ana", "ana@lush.test")
+        invitations = self.invite_ana(21)
+        newest = invitations[-1]
+        self.login(ana)
+        me = self.client.get("/api/me").json()
+        self.assertNotIn(str(newest.uuid), [i["uuid"] for i in me["pending_invitations"]])
+        self.assertTrue(me["pending_invitations_has_more"])
+        page = self.client.get("/api/my-invitations?offset=20").json()
+        self.assertEqual((page["count"], [i["uuid"] for i in page["results"]]), (21, [str(newest.uuid)]))
+        self.assertEqual(page["results"][0]["organization"]["name"], "Org 20")
+        # Y se acepta como cualquier otra.
+        self.assertEqual(self.client.post(f"/api/my-invitations/{newest.uuid}/accept").status_code, 200)
+        me = self.client.get("/api/me").json()
+        self.assertEqual((me["pending_invitations_total"], me["pending_invitations_has_more"]), (20, False))
+
+    def test_my_invitations_are_paginated_and_only_mine_alive(self):
+        ana = make_user_with_email("ana", "ana@lush.test")
+        invitations = self.invite_ana(25)
+        Invitation.objects.create(
+            organization=self.org, email="ana@lush.test", role=VIEWER, invited_by=self.admin,
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+        Invitation.objects.create(
+            organization=self.org, email="otra@lush.test", role=VIEWER, invited_by=self.admin,
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+        self.login(ana)
+        first = self.client.get("/api/my-invitations").json()
+        self.assertEqual((first["count"], len(first["results"])), (25, 20))
+        self.assertEqual(first["results"][0]["uuid"], str(invitations[0].uuid))
+        self.assertIsNotNone(first["next"])
+        self.assertEqual(len(self.client.get("/api/my-invitations?limit=500").json()["results"]), 25)
+
     def test_a_user_without_email_has_no_pending_invitations(self):
         Invitation.objects.create(
             organization=self.org, email="a@lush.test", role=VIEWER, invited_by=self.admin,
@@ -132,6 +201,37 @@ class OrganizationTests(ApiCase):
         self.assertTrue(OrganizationSettings.objects.filter(organization=org).exists())
         entry = self.actions("organization.create").get()
         self.assertEqual((entry.target_ref, entry.organization_id, entry.actor_id), (str(org.uuid), org.pk, ana.pk))
+
+    def test_a_user_cannot_create_more_than_ten_organizations(self):
+        # F10: sin tope, un tercero crea organizaciones e invita a la víctima hasta que su /api/me da timeout.
+        ana = make_user("ana")
+        self.client.force_login(ana)
+        for i in range(10):
+            response = self.client.post("/api/organizations", {"name": f"Org {i}"}, format="json")
+            self.assertEqual(response.status_code, 201, response.content)
+        response = self.client.post("/api/organizations", {"name": "Org 10"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("10 organizaciones", response.json()["detail"])
+        self.assertFalse(Organization.objects.filter(name="Org 10").exists())
+        # El tope es por usuario, y entrar en una organización por invitación no cuenta.
+        self.client.force_login(make_user("bea"))
+        self.assertEqual(self.client.post("/api/organizations", {"name": "De Bea"}, format="json").status_code, 201)
+
+    def test_stopping_administering_an_organization_frees_its_slot(self):
+        # El tope cuenta las organizaciones que administra hoy, no las que creó alguna vez: quien
+        # abandona una (la auditoría impide borrarla) puede crear otra.
+        ana = make_user("ana")
+        self.client.force_login(ana)
+        for i in range(10):
+            self.assertEqual(self.client.post("/api/organizations", {"name": f"Org {i}"}, format="json").status_code, 201)
+        self.assertEqual(self.client.post("/api/organizations", {"name": "Org 10"}, format="json").status_code, 400)
+        Membership.objects.filter(user=ana, organization__name="Org 0").delete()
+        response = self.client.post("/api/organizations", {"name": "Org 10"}, format="json")
+        self.assertEqual(response.status_code, 201, response.content)
+        # Con las 10 otra vez, vuelve a no caber, y el mensaje dice qué hacer.
+        response = self.client.post("/api/organizations", {"name": "Org 11"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("deja de administrar", response.json()["detail"])
 
     def test_create_organization_with_a_blank_name_is_400(self):
         self.assertEqual(self.client.post("/api/organizations", {"name": " "}, format="json").status_code, 400)

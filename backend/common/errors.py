@@ -14,6 +14,14 @@ class Conflict(APIException):
     default_code = "conflict"
 
 
+class PayloadTooLarge(APIException):
+    """413: el cuerpo de la petición pasa del máximo (common.limits)."""
+
+    status_code = status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    default_detail = "El cuerpo de la petición es demasiado grande."
+    default_code = "payload_too_large"
+
+
 # Nombre en español de los estados de los modelos (los valores de la base siguen en inglés).
 STATUS_LABELS = {
     "PENDING": "pendiente", "PICKING": "en preparación", "PACKED": "empaquetado", "SHIPPED": "expedido",

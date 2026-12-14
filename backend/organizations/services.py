@@ -23,6 +23,10 @@ from .models import (
 )
 
 INVITATION_DAYS = 7
+# Organizaciones que puede administrar a la vez cada usuario. Cualquiera puede invitar a cualquier
+# correo, así que sin tope un tercero crearía organizaciones sin fin para inundar a una víctima de
+# invitaciones.
+MAX_ORGANIZATIONS_PER_USER = 10
 
 
 class VersionConflict(APIException):
@@ -75,6 +79,16 @@ class AccessSvc:
 
     @transaction.atomic
     def create_organization(self, user: User, name: str) -> Organization:
+        # Bloquear al usuario serializa sus altas: dos peticiones a la vez no pasan el tope juntas.
+        User.objects.select_for_update().get(pk=user.pk)
+        # Se cuentan las organizaciones que existen hoy y que administra: las borradas o abandonadas
+        # liberan su hueco. No es un cupo de por vida.
+        administered = Membership.objects.filter(user=user, role=OrgRole.ADMINISTRATOR).count()
+        if administered >= MAX_ORGANIZATIONS_PER_USER:
+            raise DomainError(
+                f"Ya administras {administered} organizaciones, el máximo por usuario "
+                f"({MAX_ORGANIZATIONS_PER_USER}). Para crear otra, deja de administrar alguna."
+            )
         org = Organization.objects.create(name=name)
         Membership.objects.create(user=user, organization=org, role=OrgRole.ADMINISTRATOR)
         OrganizationSettings.objects.create(organization=org)

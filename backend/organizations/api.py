@@ -14,13 +14,15 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.routers import SimpleRouter
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from accounts.models import User
-from common.api import OrgAutoSchema, OrgViewSet, UuidSerializer, UuidViewSet
+from common.api import OrgAutoSchema, OrgViewSet, Pagination, UuidSerializer, UuidViewSet
 from common.images import clear_image, replace_image
 from common.permissions import OrganizationMember, require_role
 from common.storage import signed_url
+from common.throttling import FailOpenMixin
 from staff.plans import PROVINCES
 from warehouses.models import Warehouse
 
@@ -32,6 +34,29 @@ from .services import AccessSvc, audit
 from .validators import nif_error, normalize_tax_id
 
 ADMIN = OrgRole.ADMINISTRATOR
+
+# Invitaciones pendientes que devuelve /api/me. Cada una firma el logo de su organización y
+# cualquiera puede invitar a cualquier correo, así que sin tope un tercero haría que /api/me
+# de timeout. /api/me trae las primeras y dice cuántas hay en total; el resto, página a página,
+# en GET /api/my-invitations: el tope acota el coste, no esconde invitaciones.
+ME_MAX_PENDING_INVITATIONS = 20
+
+
+def pending_invitations(user):
+    """Invitaciones vivas a mi correo, de la más antigua a la más reciente."""
+    email = getattr(user, "email", "")
+    if not email:
+        return Invitation.objects.none()
+    return Invitation.objects.filter(
+        email__iexact=email, status=InvitationStatus.PENDING, expires_at__gt=timezone.now()
+    ).select_related("organization").order_by("created_at", "pk")
+
+
+def invitation_payload(invitation):
+    return {
+        "uuid": invitation.uuid, "organization": org_payload(invitation.organization), "role": invitation.role,
+        "expires_at": invitation.expires_at, "created_at": invitation.created_at,
+    }
 
 
 def logo_url(org):
@@ -83,22 +108,17 @@ def me_payload(user):
     payloads = membership_payloads(memberships)
     last = next((m["organization"]["uuid"] for m in payloads
                  if user.last_organization_id and m["organization"]["uuid"] == user.last_organization.uuid), None)
-    invitations = Invitation.objects.none()
-    if user.email:
-        invitations = Invitation.objects.filter(
-            email__iexact=user.email, status=InvitationStatus.PENDING, expires_at__gt=timezone.now()
-        ).select_related("organization").order_by("created_at")
+    invitations = pending_invitations(user)
+    total = invitations.count()
     return {
         "uuid": user.uuid, "username": user.username, "email": user.email,
         "first_name": user.first_name, "last_name": user.last_name,
         "auto_enter_last_organization": user.auto_enter_last_organization,
         "last_organization": last,
         "memberships": payloads,
-        "pending_invitations": [
-            {"uuid": i.uuid, "organization": org_payload(i.organization), "role": i.role,
-             "expires_at": i.expires_at, "created_at": i.created_at}
-            for i in invitations
-        ],
+        "pending_invitations": [invitation_payload(i) for i in invitations[:ME_MAX_PENDING_INVITATIONS]],
+        "pending_invitations_total": total,
+        "pending_invitations_has_more": total > ME_MAX_PENDING_INVITATIONS,
     }
 
 
@@ -179,7 +199,10 @@ class MeResponseSerializer(serializers.Serializer):
     auto_enter_last_organization = serializers.BooleanField()
     last_organization = serializers.UUIDField(allow_null=True)
     memberships = MeMembershipSerializer(many=True)
+    # Las primeras (hasta ME_MAX_PENDING_INVITATIONS); si has_more, el resto está en /api/my-invitations.
     pending_invitations = MePendingInvitationSerializer(many=True)
+    pending_invitations_total = serializers.IntegerField()
+    pending_invitations_has_more = serializers.BooleanField()
 
 
 class MeView(APIView):
@@ -390,12 +413,29 @@ class InvitationSerializer(serializers.ModelSerializer):
         return clean
 
 
+class InvitationCreateThrottle(FailOpenMixin, UserRateThrottle):
+    """10 invitaciones nuevas por minuto y usuario. La tasa va aquí y no en settings.py: solo la usa esta vista.
+
+    El contador vive en la caché por defecto (Redis en producción), así que vale igual con varias tareas.
+    """
+
+    scope = "invitation_create"
+    rate = "10/min"
+
+
 class InvitationViewSet(RequireAdmin, OrgViewSet):
     write_role = ADMIN
     admin_reads = True
     http_method_names = ["get", "post", "head", "options"]
     queryset = Invitation.objects.order_by("-created_at", "-pk")
     serializer_class = InvitationSerializer
+
+    def get_throttles(self):
+        # Solo al crear: listar, revocar y reenviar no inundan a nadie con invitaciones nuevas.
+        # Se suma al límite general de escrituras, no lo sustituye.
+        if self.action == "create":
+            return [*super().get_throttles(), InvitationCreateThrottle()]
+        return super().get_throttles()
 
     def perform_create(self, serializer):
         serializer.instance = AccessSvc().create_invitation(
@@ -413,6 +453,12 @@ class InvitationViewSet(RequireAdmin, OrgViewSet):
         return Response(self.get_serializer(invitation).data)
 
 
+class MyInvitationPagination(Pagination):
+    # Cada invitación firma un logo: páginas pequeñas.
+    default_limit = 20
+    max_limit = 50
+
+
 class MyInvitationViewSet(viewsets.GenericViewSet):
     """Las invitaciones de mi correo verificado: no llevan cabecera porque aún no soy de la organización."""
 
@@ -420,12 +466,19 @@ class MyInvitationViewSet(viewsets.GenericViewSet):
     lookup_field = "uuid"
     serializer_class = InvitationSerializer
     queryset = Invitation.objects.all()
+    pagination_class = MyInvitationPagination
 
     def get_queryset(self):
         email = getattr(self.request.user, "email", "")
         if getattr(self, "swagger_fake_view", False) or not email:
             return Invitation.objects.none()
         return super().get_queryset().filter(email__iexact=email)
+
+    @extend_schema(responses=MePendingInvitationSerializer(many=True))
+    def list(self, request):
+        """Todas mis invitaciones vivas, paginadas: lo que /api/me no cabe en su tope."""
+        page = self.paginate_queryset(pending_invitations(request.user))
+        return self.get_paginated_response([invitation_payload(i) for i in page])
 
     @action(detail=True, methods=["post"])
     def accept(self, request, uuid=None):

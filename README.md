@@ -613,7 +613,22 @@ Django usa Postgres si existe `POSTGRES_HOST` y SQLite si no (solo para correr s
   `ALLOWED_HOSTS`, y Django le daría 400. Las demás rutas siguen validando el `Host`.
   `/health/deep` sí hace un `SELECT 1` y responde `503` con
   `{"status": "error", "checks": {"database": "error", "cache": "ok"}}` si la base de datos no
-  contesta (sin detalles del error); es para monitorización, no para el balanceador.
+  contesta (sin detalles del error); es para monitorización, no para el balanceador. Es anónimo,
+  así que cada proceso reutiliza su resultado 5 s y hay un límite de 30 peticiones por minuto y
+  por IP (`/version` lleva el mismo límite).
+- Límites de la API (`backend/common/limits.py` y `common/throttling.py`):
+  - Cuerpo de la petición: 1 MiB en JSON y 3 MiB en multipart (las imágenes pesan hasta 2 MB).
+    Más es `413`, por `Content-Length` y contando los bytes reales.
+  - Escrituras (POST, PUT, PATCH, DELETE): 300 por minuto y usuario; más es `429`. Las lecturas no
+    cuentan. Crear invitaciones tiene además un límite de 10 por minuto.
+  - `GET /api/me` devuelve como mucho 20 invitaciones pendientes, más `pending_invitations_total` y
+    `pending_invitations_has_more`; el resto se pide, paginado, en `GET /api/my-invitations`.
+  - Cada usuario puede administrar hasta 10 organizaciones a la vez (las que dejó de administrar
+    no cuentan).
+  - Los contadores viven en Redis. Si Redis no responde, la petición pasa: un Redis caído no debe
+    dejar a nadie sin poder escribir.
+  - La IP del cliente es la última de `X-Forwarded-For` (`NUM_PROXIES = 1`): detrás del ALB y del
+    nginx del gateway hay un solo proxy que la añade.
 - En ECS la task definition no define `healthCheck`, así que ECS ignora el `HEALTHCHECK` de la
   imagen y solo cuenta el del ALB; el de la imagen sirve en local (compose) y con `docker run`.
 - `connect_timeout` es de 2 s, por debajo del timeout del healthcheck, para que una base de

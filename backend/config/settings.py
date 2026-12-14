@@ -101,6 +101,8 @@ MIDDLEWARE = [
     # Antes de CommonMiddleware y de cualquier cosa que pueda responder: el preflight
     # (OPTIONS) no lleva token y lo contesta este middleware.
     'corsheaders.middleware.CorsMiddleware',
+    # Después de CORS (el 413 lleva sus cabeceras) y antes de todo lo que pueda leer el cuerpo.
+    'common.limits.BodyLimitMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -283,6 +285,12 @@ STATIC_URL = 'static/'
 # Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
 APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
 
+# Límites de subida, fijados a propósito (F11). Solo hay multipart en las imágenes (logo y foto de
+# producto, 2 MB máx.): los ficheros pequeños se quedan en memoria y los mayores van a disco.
+# DATA_UPLOAD_MAX_MEMORY_SIZE acota lo que Django lee en memoria sin contar ficheros.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 2 * 1024 * 1024
+
 # Solo JSON: el renderer navegable de DRF usa templates.
 REST_FRAMEWORK = {
     'DEFAULT_RENDERER_CLASSES': [
@@ -301,9 +309,28 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    # F6: DRF lee el JSON del stream y se salta DATA_UPLOAD_MAX_MEMORY_SIZE. Este parser cuenta los
+    # bytes reales y rechaza con 413 lo que pase de 1 MiB (common.limits). Form y multipart los
+    # acota BodyLimitMiddleware por Content-Length (y Django, los campos de texto).
+    'DEFAULT_PARSER_CLASSES': [
+        'common.limits.BoundedJSONParser',
+        'rest_framework.parsers.FormParser',
+        'rest_framework.parsers.MultiPartParser',
+    ],
+    # F6: límite por usuario a las escrituras (common.throttling). Falla abierto si Redis cae.
+    'DEFAULT_THROTTLE_CLASSES': [
+        'common.throttling.WriteRateThrottle',
+    ],
+    # F12: un proxy delante (el ALB en producción, el gateway nginx en desarrollo) añade al final de
+    # X-Forwarded-For la IP real del cliente; lo anterior lo escribe el cliente y no cuenta. Sin
+    # esto, el límite por IP vería siempre la IP del proxy: un solo contador para todos.
+    'NUM_PROXIES': 1,
     'EXCEPTION_HANDLER': 'common.api.exception_handler',
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
+
+# Deja la caché en memoria limpia antes de cada test: los límites de peticiones cuentan en ella.
+TEST_RUNNER = 'common.test_runner.IsolatedCacheRunner'
 
 # Contrato OpenAPI en GET /api/schema (con token). El staff lo recibe entero; los demás, sin
 # /api/backoffice/ (common.schema.SchemaView).

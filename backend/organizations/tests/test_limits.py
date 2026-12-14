@@ -2,6 +2,7 @@
 import threading
 import time
 
+from django.core.cache import cache
 from django.db import connection, transaction
 from django.test import skipUnlessDBFeature
 
@@ -23,6 +24,17 @@ class LimitTests(ApiCase):
 
     def invite_post(self, email):
         return self.client.post("/api/invitations", {"email": email, "role": "MANAGER", "grants": []}, format="json")
+
+    def test_invitations_are_throttled_to_ten_per_minute(self):
+        # F10: crear invitaciones a ritmo ilimitado permite inundar a una víctima. Plan grande para
+        # que el límite de personas no corte antes que el throttling.
+        cache.clear()
+        set_plan(self.org, Plan.ENTERPRISE)
+        for i in range(10):
+            self.assertEqual(self.invite_post(f"p{i}@lush.test").status_code, 201)
+        response = self.invite_post("p10@lush.test")
+        self.assertEqual(response.status_code, 429)
+        self.assertFalse(Invitation.objects.filter(email="p10@lush.test").exists())
 
     def test_sixth_person_on_basic_is_400(self):
         # Admin + 3 miembros + 1 invitación viva = 5: la sexta persona ya no cabe.

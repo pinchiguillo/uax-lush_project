@@ -61,4 +61,4 @@ HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
 # Las migraciones corren al arrancar: con varias tareas a la vez, la primera que
 # llega aplica y las demás ven "No migrations to apply". Para un despliegue con
 # muchas réplicas, pasar a una tarea one-off de migrate.
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --access-logfile -"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn config.wsgi:application -c gunicorn.conf.py"]

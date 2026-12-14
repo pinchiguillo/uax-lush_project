@@ -1,8 +1,25 @@
+import functools
+
 import boto3
 from django.conf import settings
 from django.core.files.storage import default_storage
 from storages.backends.s3 import S3Storage
 from storages.utils import clean_name
+
+
+# Un cliente por configuración, no por URL: crear uno monta una sesión de boto3 entera y
+# /api/me firma una URL por invitación. La configuración es la clave, así que cambiar el
+# endpoint o las credenciales (los tests lo hacen) da un cliente nuevo.
+@functools.lru_cache(maxsize=4)
+def _signing_client(endpoint_url, access_key, secret_key, region_name, client_config):
+    return boto3.client(
+        's3',
+        endpoint_url=endpoint_url,
+        aws_access_key_id=access_key,
+        aws_secret_access_key=secret_key,
+        region_name=region_name,
+        config=client_config,
+    )
 
 
 def signed_url(name, expire=3600):
@@ -14,13 +31,12 @@ def signed_url(name, expire=3600):
     """
     if not isinstance(default_storage, S3Storage):
         return default_storage.url(name)
-    client = boto3.client(
-        's3',
-        endpoint_url=settings.S3_SIGNING_ENDPOINT_URL,
-        aws_access_key_id=default_storage.access_key,
-        aws_secret_access_key=default_storage.secret_key,
-        region_name=default_storage.region_name,
-        config=default_storage.client_config,
+    client = _signing_client(
+        settings.S3_SIGNING_ENDPOINT_URL,
+        default_storage.access_key,
+        default_storage.secret_key,
+        default_storage.region_name,
+        default_storage.client_config,
     )
     return client.generate_presigned_url(
         'get_object',
