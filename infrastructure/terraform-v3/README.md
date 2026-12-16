@@ -109,3 +109,25 @@ Luego pon esa URL en `app_image` dentro de `terraform.tfvars` y haz `terraform a
 - ElastiCache devuelve `localhost:6379`; desde las tareas se llega por la IP del contenedor de Floci.
 - Las transiciones de ciclo de vida de S3 se guardan pero no se aplican; la copia ya se sube con clase DEEP_ARCHIVE.
 - El correo de las alarmas (SNS) no sale de verdad.
+- **Los contenedores de una tarea no comparten red** (en Fargate sí). `cloudflared` no llega al backend por
+  `localhost`, así que en Floci la ruta del túnel apunta a `http://lush-backend:8000` y los contenedores
+  `app` llevan el alias de red `lush-backend` en `infra_v3_default`. El alias se pone a mano y **se pierde
+  cada vez que ECS reemplaza una tarea**; hay que repetirlo en la VM:
+
+  ```bash
+  for c in $(sudo docker ps --format '{{.Names}}' | grep -E '^floci-aws-ecs-.*-app$'); do
+    sudo docker network disconnect infra_v3_default $c
+    sudo docker network connect --alias lush-backend infra_v3_default $c
+  done
+  ```
+
+## Backend desplegado en la VM `lush-deploy` (#141)
+
+- API: `https://lush-api.routes.dcs.codes` (túnel `lush` de Cloudflare, ruta a `http://lush-backend:8000`).
+- Imagen: se sube al registry de Floci por túnel SSH (ver «Registry» en el README de la raíz):
+  `ssh -fN -L 5100:127.0.0.1:5100 lush-deploy` y
+  `make push-backend PUBLISH_REGISTRY=localhost:5100/000000000000/us-east-1/almacenes BACKEND_REPO=app`.
+  En `terraform.tfvars`, `app_image = "localhost:5100/000000000000/us-east-1/almacenes/app:<VERSION>"`.
+- `terraform apply` se ejecuta en la VM con el estado de `~flavii/infra_v3/envs/floci`, y el token del túnel
+  en `TF_VAR_cloudflare_tunnel_token` (nunca en ficheros).
+- Comprobación: `curl https://lush-api.routes.dcs.codes/health` (200) y `/health/deep` (todo en `ok`).
