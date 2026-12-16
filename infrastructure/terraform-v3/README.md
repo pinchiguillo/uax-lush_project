@@ -109,3 +109,27 @@ Luego pon esa URL en `app_image` dentro de `terraform.tfvars` y haz `terraform a
 - ElastiCache devuelve `localhost:6379`; desde las tareas se llega por la IP del contenedor de Floci.
 - Las transiciones de ciclo de vida de S3 se guardan pero no se aplican; la copia ya se sube con clase DEEP_ARCHIVE.
 - El correo de las alarmas (SNS) no sale de verdad.
+- **Los contenedores de una tarea no comparten red** (en Fargate sí). `cloudflared` no llega al backend por
+  `localhost`, así que en Floci la ruta del túnel apunta a `http://lush-backend:8000`. El servicio de systemd
+  `lush-tunnel-alias` (`scripts/lush-tunnel-alias.sh` y `.service`) conecta cada contenedor `app` a la red
+  `lush-tunnel` con el alias `lush-backend`, y cada `cloudflared` a esa misma red, en cuanto Floci los
+  arranca. Así sobrevive a redespliegues y a reinicios de la VM. Es una red añadida: no toca la conexión del
+  backend con Postgres y Valkey. Instalación en la VM:
+
+  ```bash
+  sudo install -m 0755 scripts/lush-tunnel-alias.sh /usr/local/bin/
+  sudo install -m 0644 scripts/lush-tunnel-alias.service /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now lush-tunnel-alias
+  journalctl -u lush-tunnel-alias   # una línea por contenedor conectado
+  ```
+
+## Backend desplegado en la VM `lush-deploy` (#141)
+
+- API: `https://lush-api.routes.dcs.codes` (túnel `lush` de Cloudflare, ruta a `http://lush-backend:8000`).
+- Imagen: se sube al registry de Floci por túnel SSH (ver «Registry» en el README de la raíz):
+  `ssh -fN -L 5100:127.0.0.1:5100 lush-deploy` y
+  `make push-backend PUBLISH_REGISTRY=localhost:5100/000000000000/us-east-1/almacenes BACKEND_REPO=app`.
+  En `terraform.tfvars`, `app_image = "localhost:5100/000000000000/us-east-1/almacenes/app:<VERSION>"`.
+- `terraform apply` se ejecuta en la VM con el estado de `~flavii/infra_v3/envs/floci`, y el token del túnel
+  en `TF_VAR_cloudflare_tunnel_token` (nunca en ficheros).
+- Comprobación: `curl https://lush-api.routes.dcs.codes/health` (200) y `/health/deep` (todo en `ok`).

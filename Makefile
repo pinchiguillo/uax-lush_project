@@ -291,10 +291,12 @@ scan-backend: ## Analiza la imagen del backend con Trivy (falla con high o criti
 		| tee .logs/trivy-backend.txt; exit $${PIPESTATUS[0]}
 
 # Solo sube una imagen que acaba de pasar el análisis. Un tag ya subido no se reescribe (en ECR
-# además es inmutable): para publicar otra imagen hay que subir VERSION.
+# además es inmutable): para publicar otra imagen hay que subir VERSION. BACKEND_REPO es el
+# repositorio dentro del registry; en el ECR de Floci del servidor, `app` (ver README).
+BACKEND_REPO ?= lush-backend
 push-backend: scan-backend ## Analiza la imagen del backend y la sube a PUBLISH_REGISTRY sin reescribir un tag
 	@[ -n "$(PUBLISH_REGISTRY)" ] || { echo "Falta PUBLISH_REGISTRY (por ejemplo, ghcr.io/pinchiguillo)."; exit 1; }; \
-	dst=$(PUBLISH_REGISTRY)/lush-backend:$(RELEASE); \
+	dst=$(PUBLISH_REGISTRY)/$(BACKEND_REPO):$(RELEASE); \
 	if docker manifest inspect $$dst >/dev/null 2>&1; then echo "$$dst ya existe y no se reescribe. Sube VERSION para publicar otra imagen."; exit 0; fi; \
 	docker tag lush-backend:$(RELEASE) $$dst && docker push $$dst
 

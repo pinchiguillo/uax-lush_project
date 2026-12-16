@@ -64,3 +64,52 @@ variable "alarm_email" {
   description = "Correo de las alarmas (en Floci no se envía)."
   default     = ""
 }
+
+# ---- Backend: valores que en Floci no son los de AWS
+variable "cors_allowed_origins" {
+  type        = list(string)
+  description = "Orígenes de los frontends que pueden llamar a la API."
+  default     = []
+}
+
+variable "db_sslmode" {
+  type        = string
+  description = "sslmode de Postgres (el RDS de Floci no ofrece TLS)."
+  default     = "prefer"
+}
+
+variable "cache_tls" {
+  type        = bool
+  description = "TLS hacia la caché (el ElastiCache de Floci no lo ofrece)."
+  default     = false
+}
+
+variable "cache_auth" {
+  type        = bool
+  description = "Token AUTH hacia la caché (el Valkey de Floci no tiene contraseña)."
+  default     = false
+}
+
+variable "cache_host" {
+  type        = string
+  description = "Host de la caché visto desde la tarea (Floci devuelve localhost)."
+  default     = null
+}
+
+variable "cognito_issuer" {
+  type        = string
+  description = "`iss` de los tokens de Floci: http://localhost:4566/<pool>."
+  default     = null
+}
+
+variable "cognito_jwks_url" {
+  type        = string
+  description = "JWKS de Floci alcanzable desde la tarea."
+  default     = null
+}
+
+variable "aws_endpoint_url" {
+  type        = string
+  description = "Endpoint de Floci alcanzable desde la tarea."
+  default     = null
+}

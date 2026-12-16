@@ -7,9 +7,19 @@ enable_tunnel = false
 # enable_tunnel = true
 # El token NO va aquí: export TF_VAR_cloudflare_tunnel_token="eyJh..."
 
-# 3) Tu imagen de Django (local o en el ECR de Floci) y su puerto:
-# app_image = "almacenes-django:dev"
+# 3) La imagen del backend en el ECR de Floci (make push-backend, ver el README de la raíz) y su puerto:
+# app_image = "000000000000.dkr.ecr.us-east-1.localhost:4566/almacenes/app:0.1.0"
 # app_port  = 8000
 
 # 4) Si Floci da error con las NACL, desactívalas:
 # enable_nacls = false
+
+# 5) Backend: lo que en Floci no coincide con AWS. Las IP son de la red de Docker de Floci en la
+#    VM lush-deploy (16 dic 2026): Floci en 172.18.0.2 y Valkey en 172.18.0.4, sin TLS ni
+#    contraseña. Pueden cambiar si se recrean los contenedores: compruébalas con
+#    `ip neigh` y un PING al 6379 antes de aplicar.
+# cache_host       = "172.18.0.4"
+# cognito_issuer   = "http://localhost:4566/us-east-1_359ab53d4"   # el iss con el que firma Floci
+# cognito_jwks_url = "http://172.18.0.2:4566/us-east-1_359ab53d4/.well-known/jwks.json"
+# aws_endpoint_url = "http://172.18.0.2:4566"
+# cors_allowed_origins = ["https://app.tudominio.com"]
