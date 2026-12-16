@@ -1,0 +1,97 @@
+# Repite en cada PR las comprobaciones locales: make tests y make audit.
+# Linux obligatorio: make tests usa docker run --network host.
+name: Tests
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+# Una ejecución nueva en la misma rama cancela la anterior.
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      # Vite 8 necesita Node 24 y make up arranca las apps Vite en el host.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      # Crea los .env desde las plantillas (infrastructure/.env lleva el
+      # POSTGRES_PASSWORD de ejemplo) y ejecuta npm ci en las apps.
+      - name: Instalar
+        run: make install
+
+      # Levanta el stack con Docker, pasa los tests de cada proyecto y lo apaga.
+      - name: Tests
+        run: make tests
+
+  # En un job aparte: un aviso nuevo de seguridad no se confunde con tests rotos, y
+  # cada uno puede ser un check obligatorio por separado.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Auditoría de dependencias
+        run: make audit
+
+  # La imagen de producción del backend, solo en main (o en el PR que va a main) y solo
+  # si pasan los tests, el lint y la auditoría. Se analiza siempre; se sube a GHCR solo
+  # con el push a main y si el análisis pasa.
+  imagen:
+    if: github.ref == 'refs/heads/main' || github.base_ref == 'main'
+    needs: [tests, audit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # packages: write para subir a GHCR con el GITHUB_TOKEN, sin secretos propios.
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUBLISH_REGISTRY: ghcr.io/${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Construir
+        run: make build-backend
+
+      - name: Comprobar que arranca
+        run: make check-backend
+
+      - name: Analizar
+        if: github.event_name != 'push'
+        run: make scan-backend
+
+      - name: Entrar en GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # push-backend vuelve a pasar por scan-backend: no se sube nada sin analizar.
+      - name: Analizar y subir
+        if: github.event_name == 'push'
+        run: make push-backend
+
+      - name: Guardar el informe del análisis
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trivy-backend
+          path: .logs/trivy-backend.txt
+          if-no-files-found: ignore

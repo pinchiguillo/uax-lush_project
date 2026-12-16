@@ -1,0 +1,22 @@
+/*
+ * UUID de las semillas copiados a mano: si cambian las semillas, los tests fallan.
+ */
+export const ORG = {
+  "ORG-0412": "7973966a-63d8-435a-bcd3-7a2da852d556",
+  "ORG-0341": "f9c2627d-7971-424e-a9f7-1fea3b485967",
+  "ORG-0377": "c1617665-0b7c-468f-bae7-5335cee667e1",
+  "ORG-0326": "44cf2925-05a2-44ad-aaa8-9df37572f466",
+  "ORG-0738": "b125a9ea-b44d-4cec-a7cc-a5f869667251",
+  "ORG-0198": "f16ea9c7-c7b4-453f-b94c-6e90340b9692",
+  "ORG-0466": "6f7a3e75-aa65-4d61-aa18-e1a1482061a7",
+  "ORG-0749": "9e443c41-c862-4420-a5df-347ecb2b7aa0",
+  "ORG-0731": "294db2fb-7366-4477-bf88-39a73fcfd507",
+  "ORG-0484": "e2488de2-1d0b-4a1d-b1b0-8f80b959b8d7",
+  "ORG-0742": "1c42f4ee-4d0f-40ff-93a7-6559d7e3352d",
+  "ORG-0219": "421dd57b-6bf8-4a45-8120-1db09e42680f",
+  "ORG-0726": "19428333-b59e-4012-829f-51a52b75d205",
+  "ORG-0184": "79336f1d-86aa-4ab6-bab3-a68163550ecd",
+} as const;
+
+/* Un UUID v4 válido que no es de ninguna organización. */
+export const UNKNOWN_ID = "d3b07384-d9a1-4c1e-8f3a-5b1c2e4a6f70";

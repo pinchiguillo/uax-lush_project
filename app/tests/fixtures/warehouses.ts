@@ -1,0 +1,140 @@
+import type { FloorConfig, WarehouseSummary } from "../../src/types";
+import type { Seed } from "./seed";
+import { defaultFloorConfig as baseFloorConfig } from "../../src/consumers/config";
+
+// En la semilla, MAD-01 conserva sus muelles; la configuración por defecto no los trae.
+const defaultFloorConfig: FloorConfig = {
+  ...baseFloorConfig,
+  inboundDocks: ["M-E1", "M-E2", "M-E3", "M-E4", "M-E5"],
+  outboundDocks: ["M-S1", "M-S2", "M-S3", "M-S4"],
+};
+
+export const warehouses: Seed<WarehouseSummary>[] = [
+  {
+    code: "MAD-01",
+    n: 1,
+    name: "Coslada",
+    city: "Madrid",
+    locs: "4.200 ubicaciones",
+    occ: 86,
+    shipped: 142,
+    packed: 38,
+    picking: 22,
+    pending: 18,
+    late: 9,
+    rec: "3 de 5",
+    low: 14,
+    out: 2,
+    active: true,
+  },
+  {
+    code: "BCN-02",
+    n: 2,
+    name: "Zona Franca",
+    city: "Barcelona",
+    locs: "3.600 ubicaciones",
+    occ: 71,
+    shipped: 128,
+    packed: 14,
+    picking: 10,
+    pending: 8,
+    late: 4,
+    rec: "2 de 2",
+    low: 6,
+    out: 0,
+    active: true,
+  },
+  {
+    code: "VLC-03",
+    n: 3,
+    name: "Riba-roja",
+    city: "Valencia",
+    locs: "2.400 ubicaciones",
+    occ: 64,
+    shipped: 96,
+    packed: 6,
+    picking: 4,
+    pending: 4,
+    late: 2,
+    rec: "1 de 3",
+    low: 5,
+    out: 0,
+    active: true,
+  },
+  {
+    code: "SVQ-04",
+    n: 4,
+    name: "Dos Hermanas",
+    city: "Sevilla",
+    locs: "1.800 ubicaciones",
+    occ: 96,
+    shipped: 46,
+    packed: 1,
+    picking: 1,
+    pending: 0,
+    late: 8,
+    rec: "0 de 1",
+    low: 12,
+    out: 10,
+    active: true,
+  },
+];
+
+export const floorConfigByWarehouse: Record<string, FloorConfig> = {
+  "MAD-01": defaultFloorConfig,
+  "BCN-02": {
+    ...defaultFloorConfig,
+    inboundDocks: ["M-E1", "M-E2", "M-E3", "M-E4"],
+    outboundDocks: ["M-S1", "M-S2", "M-S3"],
+    zones: {
+      receptionPct: 48,
+      qualityPct: 20,
+      storagePct: 74,
+      coldPct: 82,
+      pickingPct: 68,
+      expeditionPct: 41,
+    },
+  },
+  "VLC-03": {
+    ...defaultFloorConfig,
+    inboundDocks: ["M-E1", "M-E2", "M-E3"],
+    outboundDocks: ["M-S1", "M-S2", "M-S3"],
+    zones: {
+      receptionPct: 42,
+      qualityPct: 18,
+      storagePct: 66,
+      coldPct: 54,
+      pickingPct: 61,
+      expeditionPct: 38,
+    },
+  },
+  "SVQ-04": {
+    ...defaultFloorConfig,
+    inboundDocks: ["M-E1", "M-E2", "M-E3"],
+    outboundDocks: ["M-S1", "M-S2"],
+    zones: {
+      receptionPct: 72,
+      qualityPct: 34,
+      storagePct: 96,
+      coldPct: 70,
+      pickingPct: 91,
+      expeditionPct: 62,
+    },
+  },
+};
+
+export const abcClassBySku: Record<string, "A" | "B" | "C"> = {
+  "CJ-6040-DC": "A",
+  "CJ-4030-SC": "A",
+  "FS-500-TR": "A",
+  "PR-ESQ-35": "A",
+  "BL-ZIP-23": "B",
+  "ET-100-150": "B",
+  "CN-48-MRR": "B",
+  "PL-1208-EU": "B",
+  "GU-NIT-L": "C",
+  "FL-BUR-10": "C",
+  "PE-FRA-RJ": "C",
+  "FJ-PP-16": "C",
+};
+

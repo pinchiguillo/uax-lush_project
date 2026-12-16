@@ -38,6 +38,12 @@ data "aws_iam_policy_document" "ecs_tasks_assume" {
       type        = "Service"
       identifiers = ["ecs-tasks.amazonaws.com"]
     }
+    # Solo tareas de esta cuenta (confused deputy): el rol de la tarea puede deshabilitar cuentas.
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
   }
 }
 
@@ -51,13 +57,16 @@ resource "aws_iam_role_policy_attachment" "task_execution_base" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
 }
 
-# Solo puede leer los dos secretos que inyecta en el contenedor.
+# Solo puede leer los secretos que inyecta en el contenedor. El de R2 va con la clave por
+# defecto de Secrets Manager (lo comprueba secrets.tf), así que no hace falta kms:Decrypt.
 data "aws_iam_policy_document" "task_execution_secrets" {
   statement {
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
       aws_secretsmanager_secret.django_secret_key.arn,
-      aws_db_instance.postgres.master_user_secret[0].secret_arn,
+      aws_secretsmanager_secret.postgres_password.arn,
+      aws_secretsmanager_secret.redis_url.arn,
+      data.aws_secretsmanager_secret.r2_credentials.arn,
     ]
   }
 }
@@ -68,6 +77,41 @@ resource "aws_iam_role_policy" "task_execution_secrets" {
   policy = data.aws_iam_policy_document.task_execution_secrets.json
 }
 
+# Rol de la propia API (no el de arranque): las acciones del backoffice sobre las cuentas de
+# Cognito (bloquear, cerrar sesiones, MFA, contraseña), solo sobre el pool de la app.
+data "aws_caller_identity" "current" {}
+
+locals {
+  # cognito_issuer = https://cognito-idp.<región>.amazonaws.com/<pool> (validado en variables.tf).
+  cognito_pool     = regex("^https://cognito-idp\\.([a-z0-9-]+)\\.amazonaws\\.com/([a-z0-9-]+_[A-Za-z0-9]+)$", var.cognito_issuer)
+  cognito_pool_arn = "arn:aws:cognito-idp:${local.cognito_pool[0]}:${data.aws_caller_identity.current.account_id}:userpool/${local.cognito_pool[1]}"
+}
+
+resource "aws_iam_role" "task" {
+  name               = "${local.name}-backend-task"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+data "aws_iam_policy_document" "task_cognito_admin" {
+  statement {
+    actions = [
+      "cognito-idp:AdminGetUser",
+      "cognito-idp:AdminDisableUser",
+      "cognito-idp:AdminEnableUser",
+      "cognito-idp:AdminUserGlobalSignOut",
+      "cognito-idp:AdminSetUserMFAPreference",
+      "cognito-idp:AdminResetUserPassword",
+    ]
+    resources = [local.cognito_pool_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "task_cognito_admin" {
+  name   = "cognito-admin-backoffice"
+  role   = aws_iam_role.task.id
+  policy = data.aws_iam_policy_document.task_cognito_admin.json
+}
+
 resource "aws_ecs_task_definition" "backend" {
   family                   = "${local.name}-backend"
   requires_compatibilities = ["FARGATE"]
@@ -75,6 +119,7 @@ resource "aws_ecs_task_definition" "backend" {
   cpu                      = var.task_cpu
   memory                   = var.task_memory
   execution_role_arn       = aws_iam_role.task_execution.arn
+  task_role_arn            = aws_iam_role.task.arn
 
   runtime_platform {
     cpu_architecture        = var.cpu_architecture
@@ -98,18 +143,39 @@ resource "aws_ecs_task_definition" "backend" {
 
     environment = [
       { name = "DJANGO_DEBUG", value = "0" },
-      # 127.0.0.1 hace falta para el healthcheck de la imagen.
-      { name = "DJANGO_ALLOWED_HOSTS", value = join(",", concat(["127.0.0.1", aws_lb.main.dns_name], var.allowed_hosts)) },
+      # 127.0.0.1 hace falta para el healthcheck de la imagen; el dominio público llega en allowed_hosts (obligatoria).
+      { name = "DJANGO_ALLOWED_HOSTS", value = "127.0.0.1,${aws_lb.main.dns_name},${var.allowed_hosts}" },
       { name = "POSTGRES_HOST", value = aws_db_instance.postgres.address },
       { name = "POSTGRES_PORT", value = tostring(aws_db_instance.postgres.port) },
       { name = "POSTGRES_DB", value = var.db_name },
       { name = "POSTGRES_USER", value = var.db_username },
+      # RDS fuerza TLS (rds.force_ssl=1); 'require' hace que el cliente también lo exija.
+      { name = "POSTGRES_SSLMODE", value = "require" },
+      # Cognito (Bearer). Obligatorias y validadas en el plan: ver variables.tf.
+      { name = "COGNITO_ISSUER", value = var.cognito_issuer },
+      { name = "COGNITO_APP_CLIENT_ID", value = var.cognito_app_client_id },
+      { name = "COGNITO_JWKS_URL", value = var.cognito_jwks_url },
+      # /version devuelve la release desplegada (VERSION, vía make deploy).
+      { name = "APP_VERSION", value = var.image_tag },
+      # Los front que pueden llamar a la API y el enlace de los correos de invitación.
+      { name = "CORS_ALLOWED_ORIGINS", value = var.cors_allowed_origins },
+      { name = "APP_PUBLIC_URL", value = var.app_public_url },
+      # Ficheros en Cloudflare R2 por su API S3. R2 exige la región "auto".
+      { name = "S3_ENDPOINT_URL", value = var.s3_endpoint_url },
+      { name = "S3_PUBLIC_URL", value = var.s3_public_url },
+      { name = "S3_BUCKET", value = var.s3_bucket },
+      { name = "S3_REGION", value = "auto" },
     ]
 
     secrets = [
       { name = "DJANGO_SECRET_KEY", valueFrom = aws_secretsmanager_secret.django_secret_key.arn },
-      # Campo "password" del JSON que guarda RDS.
-      { name = "POSTGRES_PASSWORD", valueFrom = "${aws_db_instance.postgres.master_user_secret[0].secret_arn}:password::" },
+      # Secreto con la contraseña en texto plano (secrets.tf), no un JSON.
+      { name = "POSTGRES_PASSWORD", valueFrom = aws_secretsmanager_secret.postgres_password.arn },
+      # rediss:// con el token de Valkey (secrets.tf).
+      { name = "REDIS_URL", valueFrom = aws_secretsmanager_secret.redis_url.arn },
+      # Token de R2: campos del JSON del secreto que se crea antes del primer despliegue.
+      { name = "S3_ACCESS_KEY_ID", valueFrom = "${data.aws_secretsmanager_secret.r2_credentials.arn}:access_key_id::" },
+      { name = "S3_SECRET_ACCESS_KEY", valueFrom = "${data.aws_secretsmanager_secret.r2_credentials.arn}:secret_access_key::" },
     ]
 
     logConfiguration = {
@@ -155,18 +221,35 @@ resource "aws_ecs_service" "backend" {
   # (y el circuit breaker vuelve a la revisión anterior) en vez de dar éxito a ciegas.
   wait_for_steady_state = true
 
+  # Las tareas leen la contraseña de Postgres y REDIS_URL al arrancar y la task definition solo
+  # lleva sus ARN: si cambia el valor de alguno (rotar la contraseña, o token o endpoint nuevos),
+  # esto fuerza un despliegue para que los vuelvan a leer.
+  force_new_deployment = true
+  triggers = {
+    postgres_password = aws_secretsmanager_secret_version.postgres_password.version_id
+    redis_url         = aws_secretsmanager_secret_version.redis_url.version_id
+  }
+
   # El número de tareas lo manda el autoescalado, no Terraform.
   lifecycle {
     ignore_changes = [desired_count]
   }
 
   # Sin estas dependencias, el servicio puede crearse antes de que exista el listener
-  # HTTPS (con certificado) o de que el rol pueda leer los secretos.
+  # HTTPS (con certificado), de que el rol pueda leer los secretos o de que la API tenga
+  # permiso sobre Cognito (sin él, las acciones del backoffice darían 503 al estrenar el rol).
+  # La task definition solo apunta al ARN de cada secreto, no a su valor: sin las versiones,
+  # las tareas arrancarían sin poder leer la contraseña de Postgres, o sin REDIS_URL mientras
+  # ElastiCache se crea (tarda minutos), y el circuit breaker revertiría el despliegue.
   depends_on = [
     aws_lb_listener.http,
     aws_lb_listener.https,
     aws_iam_role_policy_attachment.task_execution_base,
     aws_iam_role_policy.task_execution_secrets,
+    aws_iam_role_policy.task_cognito_admin,
+    aws_secretsmanager_secret_version.postgres_password,
+    aws_secretsmanager_secret_version.django_secret_key,
+    aws_secretsmanager_secret_version.redis_url,
   ]
 }
 

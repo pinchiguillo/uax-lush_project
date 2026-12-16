@@ -1,0 +1,16 @@
+.venv
+**/__pycache__
+**/*.pyc
+db.sqlite3
+media
+.ruff_cache
+# Ningún fichero de entorno, real o plantilla: las imágenes no llevan secretos.
+**/.env
+**/.env.*
+**/*.env
+**/.envrc
+.git
+.gitignore
+.dockerignore
+Dockerfile*
+docker-compose.yml

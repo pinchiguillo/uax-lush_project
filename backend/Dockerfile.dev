@@ -1,0 +1,18 @@
+# Imagen de desarrollo. No lleva código: el directorio se monta en /app (ver
+# infrastructure/compose.yml o `docker run -v`), así los cambios se ven al momento y el
+# runserver recarga solo.
+FROM python:3.14-slim
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    DJANGO_DEBUG=1
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt && rm /tmp/requirements.txt
+
+WORKDIR /app
+EXPOSE 8000
+
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
