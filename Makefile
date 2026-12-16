@@ -62,7 +62,7 @@ TF_STATE_BUCKET ?=
 TF_DIR := infrastructure/terraform
 TF := terraform -chdir=$(TF_DIR)
 
-.PHONY: install up down clear update urls health tests build build-backend check-backend scan-backend push-backend audit push publish deploy check-images tf-init check-state-bucket infra-env seed
+.PHONY: install up down clear update urls health tests build build-backend check-backend scan-backend push-backend audit push publish deploy check-images tf-init check-state-bucket infra-env seed remote-tests
 
 # Contraseñas de infrastructure/.env que se generan solas si faltan o están vacías.
 # POSTGRES_PASSWORD no: Postgres solo la lee al crear el volumen, y cambiarla dejaría
@@ -238,6 +238,16 @@ tests: ## Tests en contenedores; levanta el stack si no está y lo apaga al acab
 seed: ## Crea la organización de demostración en la API que está levantada: make seed EMAIL=tu@correo
 	@[ -n "$(EMAIL)" ] || { echo "Falta EMAIL: make seed EMAIL=tu@correo"; exit 1; }
 	@$(COMPOSE_NOSECRET) exec -T api python manage.py seed_demo --email "$(EMAIL)"
+
+# Tests de conexión contra el servidor desplegado (backend/core/test_remote.py), desde local y en
+# la imagen de test. Sin REMOTE_URL se omiten. El usuario del test con token llega del entorno del
+# shell (REMOTE_COGNITO_ENDPOINT, REMOTE_COGNITO_CLIENT_ID, REMOTE_TEST_USERNAME y
+# REMOTE_TEST_PASSWORD), nunca de un fichero del repo. --network host: el Cognito de Floci se
+# alcanza por un túnel SSH a localhost:4566.
+remote-tests: ## Tests de conexión contra el servidor: make remote-tests REMOTE_URL=https://...
+	@docker build -q --target test -t lush-backend-test backend >/dev/null || exit 1
+	@docker run --rm --network host -e REMOTE_URL="$(REMOTE_URL)" -e REMOTE_COGNITO_ENDPOINT -e REMOTE_COGNITO_CLIENT_ID \
+		-e REMOTE_TEST_USERNAME -e REMOTE_TEST_PASSWORD lush-backend-test python manage.py test core.test_remote --noinput -v 2
 
 check-state-bucket:
 	@[ -n "$(TF_STATE_BUCKET)" ] || { echo "Falta TF_STATE_BUCKET (bucket S3 del estado de Terraform)"; exit 1; }
