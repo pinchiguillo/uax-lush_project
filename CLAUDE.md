@@ -26,6 +26,8 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 | `make build` | Construye las imágenes de producción (etapa `prod`) como `lush-<servicio>:RELEASE`. |
 | `make build-backend` | Construye solo la imagen de producción del backend. |
 | `make check-backend` | Comprueba que esa imagen arranca y no lleva tests ni `.env`. |
+| `make scan-backend` | Analiza esa imagen con Trivy; falla con high o critical (informe en `.logs/`). |
+| `make push-backend` | Pasa por `scan-backend` y sube la imagen a `PUBLISH_REGISTRY` sin reescribir un tag ya subido. |
 | `make audit` | En contenedores: `npm audit` (falla con high o critical) y `pip-audit` (falla con cualquier vulnerabilidad). |
 | `make push` | Pasa por `audit` y sube las imágenes a `PUBLISH_REGISTRY` (no sube nada si está vacío). |
 | `make publish` | `tests`, `build` y `push`. |

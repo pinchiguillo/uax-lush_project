@@ -458,6 +458,9 @@ secreto, el login falla en producción aunque en desarrollo funcione.
   healthcheck sobre `/health`.
 - **`make build-backend`** y **`make check-backend`**: construyen solo la imagen del backend y
   comprueban que arranca y que no lleva tests ni ficheros `.env`. El CI los ejecuta en `main`.
+- **`make scan-backend`** y **`make push-backend`**: analizan la imagen del backend con Trivy (falla con
+  high o critical; informe en `.logs/trivy-backend.txt`) y, si pasa, la suben a `PUBLISH_REGISTRY`.
+  Un tag ya subido no se reescribe.
 - **`make audit`**: `npm audit --omit=dev --audit-level=high` en las apps y `pip-audit`
   sobre `requirements.txt` del backend, todo en contenedores. Falla con
   vulnerabilidades high o critical (y `pip-audit` con cualquiera).
@@ -475,7 +478,7 @@ ruff, el código y los tests; es la que usa `make tests`) y `prod`, la que se de
 | Fuera de `prod` | Dónde se decide |
 | --- | --- |
 | Tests, `bench/`, `ruff.toml` y `requirements.txt` | `--exclude` del `COPY` del código |
-| pip y ruff | El venv se crea sin pip y ruff solo se instala en `test` |
+| pip y ruff | El venv se crea sin pip, el pip de la base se desinstala y ruff solo se instala en `test` |
 | Traducciones que no son español ni inglés | `--exclude` del `COPY` del venv |
 | Servicios de AWS que no se usan | `--exclude` de `botocore/data` en el `COPY` del venv |
 | Ficheros de entorno (`.env`, `*.env`...) | `backend/.dockerignore` |
@@ -487,8 +490,17 @@ la imagen. Postgres y Redis no pasan por boto3. Solo si el código llama a un se
 `boto3.client("sqs")`) hay que añadir su `COPY` en el `Dockerfile` y su cliente en `make check-backend`;
 sin eso la llamada falla en producción, aunque en desarrollo y en los tests funcione.
 
-**CI.** El job `imagen` de `.github/workflows/tests.yml` ejecuta `make build-backend` y `make check-backend`
-en `main` y en los PR hacia `main`, si antes pasan los tests (con ruff) y la auditoría. No sube la imagen.
+**CI.** El job `imagen` de `.github/workflows/tests.yml` corre en `main` y en los PR hacia `main`, si
+antes pasan los tests (con ruff) y la auditoría: construye la imagen, comprueba que arranca y la analiza
+con Trivy. El informe queda como artefacto `trivy-backend` de la ejecución.
+
+**Registry.** Con el push a `main`, y solo si el análisis pasa, la imagen se sube a GHCR como
+`ghcr.io/pinchiguillo/lush-backend:<VERSION>`, con el `GITHUB_TOKEN` del workflow (sin secretos propios).
+El paquete es privado, como el repositorio. Si el tag ya existe no se reescribe: para publicar otra
+imagen hay que subir `VERSION`. Para descargarla desde otra máquina (el servidor de despliegue), hace
+falta un token de GitHub con `read:packages`:
+`echo <token> | docker login ghcr.io -u <usuario> --password-stdin` y
+`docker pull ghcr.io/pinchiguillo/lush-backend:<VERSION>`.
 
 **Lint.** Las reglas de ruff están en `backend/ruff.toml` y se aplican en `make tests`, también en los PR
 a `develop`.
