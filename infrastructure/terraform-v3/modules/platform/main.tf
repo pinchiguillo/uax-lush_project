@@ -51,6 +51,8 @@ module "cognito" {
   name          = var.name
   callback_urls = ["https://${var.app_hostname}/auth/callback"]
   logout_urls   = ["https://${var.app_hostname}/"]
+
+  allow_self_signup = var.cognito_allow_self_signup
 }
 
 # ---------------------------------------------------------------- Datos

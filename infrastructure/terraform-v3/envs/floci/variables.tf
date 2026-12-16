@@ -113,3 +113,9 @@ variable "aws_endpoint_url" {
   description = "Endpoint de Floci alcanzable desde la tarea."
   default     = null
 }
+
+variable "cognito_allow_self_signup" {
+  type        = bool
+  description = "Alta desde el frontend (develop-floci es un entorno de pruebas: se permite)."
+  default     = true
+}

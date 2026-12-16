@@ -90,7 +90,7 @@ variable "enable_tunnel" {
 
 variable "cloudflare_tunnel_token" {
   type        = string
-  description = "Token del túnel. Pásalo con TF_VAR_cloudflare_tunnel_token, no lo escribas en ficheros."
+  description = "Token del túnel. Por TF_VAR_cloudflare_tunnel_token o, en la VM de Floci, en envs/floci/tunnel.auto.tfvars (600, fuera de Git); nunca en el repo."
   sensitive   = true
   default     = "sin-tunel"
 }
@@ -168,4 +168,10 @@ variable "aws_endpoint_url" {
   type        = string
   description = "Endpoint de la API de AWS para el backend (Floci). null = AWS real."
   default     = null
+}
+
+variable "cognito_allow_self_signup" {
+  type        = bool
+  description = "Alta desde el frontend (SignUp). false = solo altas por un administrador."
+  default     = false
 }
