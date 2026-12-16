@@ -62,7 +62,7 @@ TF_STATE_BUCKET ?=
 TF_DIR := infrastructure/terraform
 TF := terraform -chdir=$(TF_DIR)
 
-.PHONY: install up down clear update urls health tests build build-backend check-backend audit push publish deploy check-images tf-init check-state-bucket infra-env seed
+.PHONY: install up down clear update urls health tests build build-backend check-backend scan-backend push-backend audit push publish deploy check-images tf-init check-state-bucket infra-env seed
 
 # Contraseñas de infrastructure/.env que se generan solas si faltan o están vacías.
 # POSTGRES_PASSWORD no: Postgres solo la lee al crear el volumen, y cambiarla dejaría
@@ -280,6 +280,23 @@ check-backend: ## Comprueba que la imagen de producción del backend arranca y n
 	docker exec $$n-api python manage.py check && \
 	docker exec $$n-api python -c "import boto3; boto3.resource('s3', region_name='x'); [boto3.client(s, region_name='eu-west-1') for s in ('cognito-idp', 'sts')]" && \
 	docker image inspect -f "$$img: {{.Size}} bytes" $$img
+
+# Vulnerabilidades conocidas y secretos de la imagen, con Trivy en un contenedor. Falla con high o
+# critical, como make audit. La base de datos de Trivy se guarda en un volumen para no bajarla cada vez.
+TRIVY_IMAGE := aquasec/trivy:0.77.0
+scan-backend: ## Analiza la imagen del backend con Trivy (falla con high o critical; informe en .logs/)
+	@mkdir -p .logs; \
+	docker run --rm -v /var/run/docker.sock:/var/run/docker.sock:ro -v lush-trivy-cache:/root/.cache $(TRIVY_IMAGE) \
+		image --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 --no-progress lush-backend:$(RELEASE) \
+		| tee .logs/trivy-backend.txt; exit $${PIPESTATUS[0]}
+
+# Solo sube una imagen que acaba de pasar el análisis. Un tag ya subido no se reescribe (en ECR
+# además es inmutable): para publicar otra imagen hay que subir VERSION.
+push-backend: scan-backend ## Analiza la imagen del backend y la sube a PUBLISH_REGISTRY sin reescribir un tag
+	@[ -n "$(PUBLISH_REGISTRY)" ] || { echo "Falta PUBLISH_REGISTRY (por ejemplo, ghcr.io/pinchiguillo)."; exit 1; }; \
+	dst=$(PUBLISH_REGISTRY)/lush-backend:$(RELEASE); \
+	if docker manifest inspect $$dst >/dev/null 2>&1; then echo "$$dst ya existe y no se reescribe. Sube VERSION para publicar otra imagen."; exit 0; fi; \
+	docker tag lush-backend:$(RELEASE) $$dst && docker push $$dst
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
 # (solo dependencias de producción, falla con high o critical) y pip-audit en el

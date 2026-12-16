@@ -3,7 +3,6 @@ import json
 from io import BytesIO
 from unittest import mock
 
-from django.test import override_settings
 from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework.test import APITestCase
 
