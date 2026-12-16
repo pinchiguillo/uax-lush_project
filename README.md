@@ -79,6 +79,26 @@ está levantado entero, `make tests` lo levanta, ejecuta los tests y lo apaga au
 fallen. Si ya estaba levantado, solo ejecuta los tests. Los contenedores usan
 `--network host`, así que el flujo está pensado para Linux.
 
+### Tests contra el servidor desplegado
+
+`make remote-tests REMOTE_URL=https://lush-api.routes.dcs.codes` lanza desde local
+`backend/core/test_remote.py` contra el servidor real: `/health`, `/version`, `/health/deep` (base
+de datos, caché y almacenamiento), `/api/me` sin token (401) y `/api/me` con un token real de
+Cognito (200). Sin `REMOTE_URL` se omiten. Las peticiones llevan User-Agent propio: Cloudflare
+bloquea el de urllib.
+
+El test con token usa un usuario del entorno, que se pasa por variables del shell y nunca va al
+repositorio: uno dado de alta desde `auth` o el del seed (`infrastructure/terraform-v3/scripts/seed-floci.sh`).
+En el entorno develop-floci, Cognito está publicado en `https://lush-cognito.routes.dcs.codes`
+(ver el README de `infrastructure/terraform-v3`):
+
+```bash
+export REMOTE_COGNITO_ENDPOINT=https://lush-cognito.routes.dcs.codes REMOTE_COGNITO_CLIENT_ID=<client id del pool>
+export REMOTE_TEST_USERNAME=<correo del usuario>
+read -rsp "Contraseña: " REMOTE_TEST_PASSWORD && export REMOTE_TEST_PASSWORD
+make remote-tests REMOTE_URL=https://lush-api.routes.dcs.codes
+```
+
 ## Autenticación: Cognito (Bearer)
 
 La API autentica cada petición con el token de Cognito (ADR-011, revisado en #54). El
