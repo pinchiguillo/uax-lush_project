@@ -110,15 +110,17 @@ Luego pon esa URL en `app_image` dentro de `terraform.tfvars` y haz `terraform a
 - Las transiciones de ciclo de vida de S3 se guardan pero no se aplican; la copia ya se sube con clase DEEP_ARCHIVE.
 - El correo de las alarmas (SNS) no sale de verdad.
 - **Los contenedores de una tarea no comparten red** (en Fargate sí). `cloudflared` no llega al backend por
-  `localhost`, así que en Floci la ruta del túnel apunta a `http://lush-backend:8000` y los contenedores
-  `app` llevan el alias de red `lush-backend` en `infra_v3_default`. El alias se pone a mano y **se pierde
-  cada vez que ECS reemplaza una tarea**; hay que repetirlo en la VM:
+  `localhost`, así que en Floci la ruta del túnel apunta a `http://lush-backend:8000`. El servicio de systemd
+  `lush-tunnel-alias` (`scripts/lush-tunnel-alias.sh` y `.service`) conecta cada contenedor `app` a la red
+  `lush-tunnel` con el alias `lush-backend`, y cada `cloudflared` a esa misma red, en cuanto Floci los
+  arranca. Así sobrevive a redespliegues y a reinicios de la VM. Es una red añadida: no toca la conexión del
+  backend con Postgres y Valkey. Instalación en la VM:
 
   ```bash
-  for c in $(sudo docker ps --format '{{.Names}}' | grep -E '^floci-aws-ecs-.*-app$'); do
-    sudo docker network disconnect infra_v3_default $c
-    sudo docker network connect --alias lush-backend infra_v3_default $c
-  done
+  sudo install -m 0755 scripts/lush-tunnel-alias.sh /usr/local/bin/
+  sudo install -m 0644 scripts/lush-tunnel-alias.service /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now lush-tunnel-alias
+  journalctl -u lush-tunnel-alias   # una línea por contenedor conectado
   ```
 
 ## Backend desplegado en la VM `lush-deploy` (#141)
