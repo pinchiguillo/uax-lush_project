@@ -313,6 +313,8 @@ push-backend: scan-backend ## Analiza la imagen del backend y la sube a PUBLISH_
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
 # (solo dependencias de producción, falla con high o critical) y pip-audit en el
 # backend. Necesita red para consultar las bases de vulnerabilidades.
+# CVE-2026-137940 (Pillow) se ignora: no hay versión corregida y solo afecta a ImageMath,
+# que el backend no usa. Quitar la excepción cuando Pillow publique el arreglo.
 audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
 		if [ -f $$d/package.json ] && [ ! -f $$d/Dockerfile ]; then \
@@ -323,7 +325,7 @@ audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 		fi; \
 		if [ -f $$d/manage.py ]; then \
 			docker run --rm -v "$$PWD/$$d/requirements.txt":/work/requirements.txt:ro python:3.14-slim \
-				sh -c "pip install -q --disable-pip-version-check --root-user-action=ignore pip-audit==2.10.1 && pip-audit -r /work/requirements.txt" || exit 1; \
+				sh -c "pip install -q --disable-pip-version-check --root-user-action=ignore pip-audit==2.10.1 && pip-audit --ignore-vuln CVE-2026-137940 -r /work/requirements.txt" || exit 1; \
 		fi; \
 	done
 
