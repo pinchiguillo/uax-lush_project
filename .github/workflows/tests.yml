@@ -84,9 +84,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # push-backend vuelve a pasar por scan-backend: no se sube nada sin analizar.
+      # El registro va como argumento: el .env que crea el Makefile lo deja vacío y pisa el entorno.
       - name: Analizar y subir
         if: github.event_name == 'push'
-        run: make push-backend
+        run: make push-backend PUBLISH_REGISTRY="$PUBLISH_REGISTRY"
 
       - name: Guardar el informe del análisis
         if: always()
