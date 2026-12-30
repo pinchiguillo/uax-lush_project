@@ -51,6 +51,8 @@ module "cognito" {
   name          = var.name
   callback_urls = ["https://${var.app_hostname}/auth/callback"]
   logout_urls   = ["https://${var.app_hostname}/"]
+
+  allow_self_signup = var.cognito_allow_self_signup
 }
 
 # ---------------------------------------------------------------- Datos
@@ -77,6 +79,41 @@ module "cache" {
 }
 
 # ---------------------------------------------------------------- Cómputo
+# ---------------------------------------------------------------- Secretos del backend
+# Lo que la app (backend Django) recibe además de los de RDS. REDIS_URL lleva el token
+# dentro, así que va entero como secreto: ECS no sabe componer una variable con un secreto.
+resource "random_password" "django_secret_key" {
+  length  = 50
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "django_secret_key" {
+  name                    = "${var.name}/django-secret-key"
+  kms_key_id              = module.secrets.kms_key_arn
+  recovery_window_in_days = var.protect_data ? 7 : 0
+}
+
+resource "aws_secretsmanager_secret_version" "django_secret_key" {
+  secret_id     = aws_secretsmanager_secret.django_secret_key.id
+  secret_string = random_password.django_secret_key.result
+}
+
+resource "aws_secretsmanager_secret" "redis_url" {
+  name                    = "${var.name}/redis-url"
+  kms_key_id              = module.secrets.kms_key_arn
+  recovery_window_in_days = var.protect_data ? 7 : 0
+}
+
+resource "aws_secretsmanager_secret_version" "redis_url" {
+  secret_id     = aws_secretsmanager_secret.redis_url.id
+  secret_string = "${var.cache_tls ? "rediss" : "redis"}://${var.cache_auth ? ":${module.cache.auth_token}@" : ""}${coalesce(var.cache_host, module.cache.host)}:${module.cache.port}/0"
+}
+
+locals {
+  # En AWS salen de los módulos; en Floci cambian (ver envs/floci/terraform.tfvars.example).
+  cognito_issuer = coalesce(var.cognito_issuer, module.cognito.issuer)
+}
+
 module "ecs_cluster" {
   source = "../ecs_cluster"
   name   = var.name
@@ -84,6 +121,8 @@ module "ecs_cluster" {
     module.database.master_secret_arn,
     module.secrets.tunnel_token_arn,
     module.cache.auth_secret_arn,
+    aws_secretsmanager_secret.django_secret_key.arn,
+    aws_secretsmanager_secret.redis_url.arn,
   ]
   kms_key_arn = module.secrets.kms_key_arn
 }
@@ -103,22 +142,31 @@ module "app" {
   min_count          = var.min_tasks
   max_count          = var.max_tasks
 
-  environment = {
-    DB_HOST        = module.database.address
-    DB_PORT        = tostring(module.database.port)
-    DB_NAME        = module.database.db_name
-    REDIS_HOST     = module.cache.host
-    REDIS_PORT     = tostring(module.cache.port)
-    REDIS_TLS      = "true"
-    COGNITO_ISSUER = module.cognito.issuer
-    COGNITO_CLIENT = module.cognito.client_id
-    COGNITO_DOMAIN = module.cognito.domain
-  }
+  # Los nombres son los que lee backend/config/settings.py.
+  environment = merge(
+    {
+      DJANGO_DEBUG          = "0" # sin depender de que la imagen sea la etapa prod
+      DJANGO_ALLOWED_HOSTS  = var.app_hostname
+      APP_PUBLIC_URL        = "https://${var.app_hostname}"
+      CORS_ALLOWED_ORIGINS  = join(",", var.cors_allowed_origins)
+      POSTGRES_HOST         = module.database.address
+      POSTGRES_PORT         = tostring(module.database.port)
+      POSTGRES_DB           = module.database.db_name
+      POSTGRES_SSLMODE      = var.db_sslmode
+      COGNITO_ISSUER        = local.cognito_issuer
+      COGNITO_JWKS_URL      = coalesce(var.cognito_jwks_url, "${local.cognito_issuer}/.well-known/jwks.json")
+      COGNITO_APP_CLIENT_ID = module.cognito.client_id
+      COGNITO_USER_POOL_ID  = module.cognito.user_pool_id
+    },
+    # Solo en Floci: boto3 (cognito_admin) habla con el emulador en vez de con AWS.
+    var.aws_endpoint_url == null ? {} : { COGNITO_ENDPOINT_URL = var.aws_endpoint_url },
+  )
 
   secrets = {
-    DB_USER        = "${module.database.master_secret_arn}:username::"
-    DB_PASSWORD    = "${module.database.master_secret_arn}:password::"
-    REDIS_PASSWORD = module.cache.auth_secret_arn
+    POSTGRES_USER     = "${module.database.master_secret_arn}:username::"
+    POSTGRES_PASSWORD = "${module.database.master_secret_arn}:password::"
+    DJANGO_SECRET_KEY = aws_secretsmanager_secret.django_secret_key.arn
+    REDIS_URL         = aws_secretsmanager_secret.redis_url.arn
   }
 }
 

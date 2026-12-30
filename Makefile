@@ -62,7 +62,7 @@ TF_STATE_BUCKET ?=
 TF_DIR := infrastructure/terraform
 TF := terraform -chdir=$(TF_DIR)
 
-.PHONY: install up down clear update urls health tests build build-backend check-backend scan-backend push-backend audit push publish deploy check-images tf-init check-state-bucket infra-env seed
+.PHONY: install up down clear update urls health tests build build-backend check-backend scan-backend push-backend audit push publish deploy check-images tf-init check-state-bucket infra-env seed remote-tests
 
 # Contraseñas de infrastructure/.env que se generan solas si faltan o están vacías.
 # POSTGRES_PASSWORD no: Postgres solo la lee al crear el volumen, y cambiarla dejaría
@@ -239,6 +239,16 @@ seed: ## Crea la organización de demostración en la API que está levantada: m
 	@[ -n "$(EMAIL)" ] || { echo "Falta EMAIL: make seed EMAIL=tu@correo"; exit 1; }
 	@$(COMPOSE_NOSECRET) exec -T api python manage.py seed_demo --email "$(EMAIL)"
 
+# Tests de conexión contra el servidor desplegado (backend/core/test_remote.py), desde local y en
+# la imagen de test. Sin REMOTE_URL se omiten. El usuario del test con token llega del entorno del
+# shell (REMOTE_COGNITO_ENDPOINT, REMOTE_COGNITO_CLIENT_ID, REMOTE_TEST_USERNAME y
+# REMOTE_TEST_PASSWORD), nunca de un fichero del repo. --network host: el Cognito de Floci se
+# alcanza por un túnel SSH a localhost:4566.
+remote-tests: ## Tests de conexión contra el servidor: make remote-tests REMOTE_URL=https://...
+	@docker build -q --target test -t lush-backend-test backend >/dev/null || exit 1
+	@docker run --rm --network host -e REMOTE_URL="$(REMOTE_URL)" -e REMOTE_COGNITO_ENDPOINT -e REMOTE_COGNITO_CLIENT_ID \
+		-e REMOTE_TEST_USERNAME -e REMOTE_TEST_PASSWORD lush-backend-test python manage.py test core.test_remote --noinput -v 2
+
 check-state-bucket:
 	@[ -n "$(TF_STATE_BUCKET)" ] || { echo "Falta TF_STATE_BUCKET (bucket S3 del estado de Terraform)"; exit 1; }
 
@@ -291,16 +301,20 @@ scan-backend: ## Analiza la imagen del backend con Trivy (falla con high o criti
 		| tee .logs/trivy-backend.txt; exit $${PIPESTATUS[0]}
 
 # Solo sube una imagen que acaba de pasar el análisis. Un tag ya subido no se reescribe (en ECR
-# además es inmutable): para publicar otra imagen hay que subir VERSION.
+# además es inmutable): para publicar otra imagen hay que subir VERSION. BACKEND_REPO es el
+# repositorio dentro del registry; en el ECR de Floci del servidor, `app` (ver README).
+BACKEND_REPO ?= lush-backend
 push-backend: scan-backend ## Analiza la imagen del backend y la sube a PUBLISH_REGISTRY sin reescribir un tag
 	@[ -n "$(PUBLISH_REGISTRY)" ] || { echo "Falta PUBLISH_REGISTRY (por ejemplo, ghcr.io/pinchiguillo)."; exit 1; }; \
-	dst=$(PUBLISH_REGISTRY)/lush-backend:$(RELEASE); \
+	dst=$(PUBLISH_REGISTRY)/$(BACKEND_REPO):$(RELEASE); \
 	if docker manifest inspect $$dst >/dev/null 2>&1; then echo "$$dst ya existe y no se reescribe. Sube VERSION para publicar otra imagen."; exit 0; fi; \
 	docker tag lush-backend:$(RELEASE) $$dst && docker push $$dst
 
 # Auditoría de dependencias dentro de contenedores: npm audit en las apps Vite
 # (solo dependencias de producción, falla con high o critical) y pip-audit en el
 # backend. Necesita red para consultar las bases de vulnerabilidades.
+# CVE-2026-137940 (Pillow) se ignora: no hay versión corregida y solo afecta a ImageMath,
+# que el backend no usa. Quitar la excepción cuando Pillow publique el arreglo.
 audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 	@for r in $(SERVICES); do IFS=: read n d p <<< "$$r"; \
 		if [ -f $$d/package.json ] && [ ! -f $$d/Dockerfile ]; then \
@@ -311,7 +325,7 @@ audit: ## Audita las dependencias (npm audit y pip-audit) en contenedores
 		fi; \
 		if [ -f $$d/manage.py ]; then \
 			docker run --rm -v "$$PWD/$$d/requirements.txt":/work/requirements.txt:ro python:3.14-slim \
-				sh -c "pip install -q --disable-pip-version-check --root-user-action=ignore pip-audit==2.10.1 && pip-audit -r /work/requirements.txt" || exit 1; \
+				sh -c "pip install -q --disable-pip-version-check --root-user-action=ignore pip-audit==2.10.1 && pip-audit --ignore-vuln CVE-2026-137940 -r /work/requirements.txt" || exit 1; \
 		fi; \
 	done
 

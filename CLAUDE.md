@@ -1,4 +1,4 @@
-# lush_project
+# Lush Project
 
 Monorepo con dos frontends Vite (React + TypeScript), una API Django + DRF e
 infraestructura (compose de desarrollo y Terraform). El detalle está en
@@ -28,7 +28,7 @@ infraestructura (compose de desarrollo y Terraform). El detalle está en
 | `make check-backend` | Comprueba que esa imagen arranca y no lleva tests ni `.env`. |
 | `make scan-backend` | Analiza esa imagen con Trivy; falla con high o critical (informe en `.logs/`). |
 | `make push-backend` | Pasa por `scan-backend` y sube la imagen a `PUBLISH_REGISTRY` sin reescribir un tag ya subido. |
-| `make audit` | En contenedores: `npm audit` (falla con high o critical) y `pip-audit` (falla con cualquier vulnerabilidad). |
+| `make audit` | En contenedores: `npm audit` (falla con high o critical) y `pip-audit` (falla con cualquier vulnerabilidad, salvo las excepciones anotadas en el `Makefile`). |
 | `make push` | Pasa por `audit` y sube las imágenes a `PUBLISH_REGISTRY` (no sube nada si está vacío). |
 | `make publish` | `tests`, `build` y `push`. |
 | `make deploy` | No construye: sube la imagen ya construida por `make publish` y ejecuta `terraform apply` (exige `PUBLISH_REGISTRY`, `TF_STATE_BUCKET`, las `TF_VAR_*` de Cognito, R2 y los front, `TF_VAR_allowed_hosts` y, en `prod`, `TF_VAR_certificate_arn`; lista en el README). |

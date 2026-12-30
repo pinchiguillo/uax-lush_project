@@ -90,7 +90,7 @@ variable "enable_tunnel" {
 
 variable "cloudflare_tunnel_token" {
   type        = string
-  description = "Token del túnel. Pásalo con TF_VAR_cloudflare_tunnel_token, no lo escribas en ficheros."
+  description = "Token del túnel. Por TF_VAR_cloudflare_tunnel_token o, en la VM de Floci, en envs/floci/tunnel.auto.tfvars (600, fuera de Git); nunca en el repo."
   sensitive   = true
   default     = "sin-tunel"
 }
@@ -119,4 +119,59 @@ variable "alarm_email" {
   type        = string
   description = "Correo que recibe las alarmas. Vacío = sin suscripción."
   default     = ""
+}
+
+# ---- Backend (variables de backend/config/settings.py)
+variable "cors_allowed_origins" {
+  type        = list(string)
+  description = "Orígenes de los frontends que pueden llamar a la API (https://...)."
+  default     = []
+}
+
+variable "db_sslmode" {
+  type        = string
+  description = "sslmode de Postgres: require en RDS; prefer si el emulador no ofrece TLS."
+  default     = "require"
+}
+
+variable "cache_tls" {
+  type        = bool
+  description = "rediss:// (TLS, ElastiCache real) o redis:// (emulador sin TLS)."
+  default     = true
+}
+
+variable "cache_auth" {
+  type        = bool
+  description = "Mandar el token AUTH a la caché. false si el emulador no la protege (redis-py falla si se manda)."
+  default     = true
+}
+
+variable "cache_host" {
+  type        = string
+  description = "Host de la caché visto desde la tarea. null = el endpoint del módulo (en Floci devuelve localhost, que no sirve)."
+  default     = null
+}
+
+variable "cognito_issuer" {
+  type        = string
+  description = "`iss` de los tokens. null = el de AWS (https://cognito-idp.<región>.amazonaws.com/<pool>)."
+  default     = null
+}
+
+variable "cognito_jwks_url" {
+  type        = string
+  description = "URL del JWKS alcanzable desde la tarea. null = <issuer>/.well-known/jwks.json."
+  default     = null
+}
+
+variable "aws_endpoint_url" {
+  type        = string
+  description = "Endpoint de la API de AWS para el backend (Floci). null = AWS real."
+  default     = null
+}
+
+variable "cognito_allow_self_signup" {
+  type        = bool
+  description = "Alta desde el frontend (SignUp). false = solo altas por un administrador."
+  default     = false
 }

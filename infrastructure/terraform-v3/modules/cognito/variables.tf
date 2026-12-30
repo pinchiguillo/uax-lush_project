@@ -13,6 +13,12 @@ variable "logout_urls" {
   description = "URLs de retorno tras cerrar sesión."
 }
 
+variable "allow_self_signup" {
+  type        = bool
+  description = "Permite el alta desde el frontend (SignUp). false = solo altas por un administrador."
+  default     = false
+}
+
 variable "groups" {
   type        = list(string)
   description = "Grupos (roles) de usuarios."
