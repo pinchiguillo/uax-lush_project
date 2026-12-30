@@ -1,4 +1,4 @@
-# lush_project
+# Lush Project
 
 Monorepo con dos frontends Vite (React + TypeScript), una API Django + DRF e
 infraestructura (compose de desarrollo y Terraform). El detalle está en
