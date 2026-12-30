@@ -35,8 +35,10 @@ ENV PATH="/opt/venv/bin:$PATH" \
 # Enlaza el paquete de GHCR con el repositorio: hereda su visibilidad (privada) y permisos.
 LABEL org.opencontainers.image.source=https://github.com/pinchiguillo/uax-lush_project
 
+# La imagen base va por detrás de los parches de Alpine: sin actualizar, Trivy la rechaza.
 # El pip de la imagen base no se usa en producción y trae un setuptools con CVE-2025-47273.
-RUN adduser -S -D -H -u 10001 -h /app app \
+RUN apk upgrade --no-cache \
+ && adduser -S -D -H -u 10001 -h /app app \
  && python -m pip uninstall -q -y pip
 
 # Del venv se queda fuera lo que no se usa: las traducciones que no son español ni

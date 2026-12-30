@@ -283,7 +283,7 @@ STATIC_URL = 'static/'
 # API (Django REST framework)
 
 # Versión que devuelve /version. Se puede sobrescribir con APP_VERSION.
-APP_VERSION = os.environ.get('APP_VERSION', '0.1.0')
+APP_VERSION = os.environ.get('APP_VERSION', '0.1.1')
 
 # Límites de subida, fijados a propósito (F11). Solo hay multipart en las imágenes (logo y foto de
 # producto, 2 MB máx.): los ficheros pequeños se quedan en memoria y los mayores van a disco.

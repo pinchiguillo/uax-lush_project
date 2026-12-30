@@ -109,3 +109,56 @@ Luego pon esa URL en `app_image` dentro de `terraform.tfvars` y haz `terraform a
 - ElastiCache devuelve `localhost:6379`; desde las tareas se llega por la IP del contenedor de Floci.
 - Las transiciones de ciclo de vida de S3 se guardan pero no se aplican; la copia ya se sube con clase DEEP_ARCHIVE.
 - El correo de las alarmas (SNS) no sale de verdad.
+- **Los contenedores de una tarea no comparten red** (en Fargate sí). `cloudflared` no llega al backend por
+  `localhost`, así que en Floci la ruta del túnel apunta a `http://lush-backend:8000`. El servicio de systemd
+  `lush-tunnel-alias` (`scripts/lush-tunnel-alias.sh` y `.service`) conecta cada contenedor `app` a la red
+  `lush-tunnel` con el alias `lush-backend`, y cada `cloudflared` a esa misma red, en cuanto Floci los
+  arranca. Así sobrevive a redespliegues y a reinicios de la VM. Es una red añadida: no toca la conexión del
+  backend con Postgres y Valkey. Instalación en la VM:
+
+  ```bash
+  sudo install -m 0755 scripts/lush-tunnel-alias.sh /usr/local/bin/
+  sudo install -m 0644 scripts/lush-tunnel-alias.service /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now lush-tunnel-alias
+  journalctl -u lush-tunnel-alias   # una línea por contenedor conectado
+  ```
+
+## Entorno develop-floci: la VM `lush-deploy` (#141, #142)
+
+Es un entorno de desarrollo: Floci en la VM, publicado por el túnel `lush` de Cloudflare.
+
+| Hostname | Destino | Qué es |
+| --- | --- | --- |
+| `https://lush-api.routes.dcs.codes` | `http://lush-backend:8000` | API del backend (tareas de ECS) |
+| `https://lush-cognito.routes.dcs.codes` | Worker `lush-cognito-floci` → `http://floci:4566` | Cognito para los frontends |
+
+**Worker de Cognito (solo develop-floci).** En AWS el frontend llama directamente al Cognito público de
+Amazon. Floci no lo emula: no está publicado, no responde a la petición previa de CORS (`OPTIONS` da 405) y su
+`4566` es la API entera de AWS sin autenticación real (Secrets Manager, ECS, `Admin*`...). El Worker
+(`cognito-worker/worker.js`) va delante de la ruta del túnel: contesta el `OPTIONS`, añade CORS para los
+frontends y solo deja pasar las operaciones que usa `auth/` y las claves públicas (JWKS); el resto da 403.
+La ruta del túnel envía `Host: localhost:4566`, que es como Floci elige Cognito. No existe en AWS ni en Terraform.
+
+- **Desplegarlo:** en el panel de Cloudflare, Workers → `lush-cognito-floci` → Edit code (pegar
+  `worker.js`) → Deploy. Ruta del Worker: `lush-cognito.routes.dcs.codes/*` en la zona `dcs.codes`. La URL
+  `workers.dev` está desactivada. Crear la ruta del Worker **antes** que la del túnel: sin él, Floci quedaría
+  expuesto entero.
+- **Altas:** `cognito_allow_self_signup = true` solo en Floci. El correo de verificación no sale: Floci lo
+  guarda en su SES emulado, `GET http://localhost:4566/_aws/ses` en la VM (o por túnel SSH).
+- **Datos de prueba:** `sudo scripts/seed-floci.sh <correo>` en la VM crea el usuario en Cognito y la
+  organización de demostración. Rol de backoffice: `docker exec <tarea app> python manage.py grant_staff <correo> admin`.
+- **Frontends en local contra este entorno:** `VITE_API_URL=https://lush-api.routes.dcs.codes`,
+  `VITE_COGNITO_ENDPOINT=https://lush-cognito.routes.dcs.codes/` y el `client_id` del pool, en los puertos
+  5290 (app), 5291 (backoffice) y 5292 (auth), que son los orígenes que admiten el Worker y el CORS de la API.
+
+### Backend
+
+- API: `https://lush-api.routes.dcs.codes` (túnel `lush` de Cloudflare, ruta a `http://lush-backend:8000`).
+- Imagen: se sube al registry de Floci por túnel SSH (ver «Registry» en el README de la raíz):
+  `ssh -fN -L 5100:127.0.0.1:5100 lush-deploy` y
+  `make push-backend PUBLISH_REGISTRY=localhost:5100/000000000000/us-east-1/almacenes BACKEND_REPO=app`.
+  En `terraform.tfvars`, `app_image = "localhost:5100/000000000000/us-east-1/almacenes/app:<VERSION>"`.
+- `terraform apply` se ejecuta en la VM con el estado de `~flavii/infra_v3/envs/floci`. El token del túnel
+  está en `envs/floci/tunnel.auto.tfvars` de la VM (permisos 600, fuera de Git; `*.auto.tfvars` está en el
+  `.gitignore`). Ya estaba en texto plano en el `terraform.tfstate`, que guarda el valor del secreto.
+- Comprobación: `curl https://lush-api.routes.dcs.codes/health` (200) y `/health/deep` (todo en `ok`).

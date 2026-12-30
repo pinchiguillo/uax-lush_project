@@ -1,0 +1,13 @@
+# Alias de red del túnel lush para las tareas de ECS de Floci (ver lush-tunnel-alias.sh).
+[Unit]
+Description=Alias lush-backend para el túnel de Cloudflare en las tareas de ECS de Floci
+After=docker.service
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/local/bin/lush-tunnel-alias.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

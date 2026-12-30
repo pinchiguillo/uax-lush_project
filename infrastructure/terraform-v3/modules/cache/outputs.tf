@@ -13,6 +13,12 @@ output "auth_secret_arn" {
   value       = aws_secretsmanager_secret.auth.arn
 }
 
+output "auth_token" {
+  description = "Token AUTH (para componer el REDIS_URL de la app, que va entero a Secrets Manager)."
+  value       = random_password.auth.result
+  sensitive   = true
+}
+
 output "id" {
   description = "ID del replication group (para las alarmas)."
   value       = aws_elasticache_replication_group.this.id
